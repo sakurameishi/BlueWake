@@ -3,7 +3,8 @@ extends Node3D
 ## all explosions, trails, hits and sea impacts, including concurrent salvos.
 
 enum { SMOKE, GLOW, WAKE, RING }
-const CAP := 380
+# One bounded pool for simultaneous batteries, long torpedo runs and fires.
+const CAP := 720
 const WHITE := Color("e7f7ef")
 const FIRE := Color("ff8425")
 const HOT := Color("fff3b8")
@@ -127,6 +128,64 @@ func flash(pos: Vector3, size: float) -> void:
 	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*4.29,0.16,FIRE,0.69)
 	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*2.42,0.119,HOT,0.2)
 	_emit(GLOW,pos,Vector3.ZERO,Vector2(8.82,0.72)*size,0.09,HOT,0.24,0.0,_rng.randf_range(-0.32,0.32))
+
+func _battery_scale(kind: String) -> float:
+	return 1.0 if kind=="battleship" else (0.69 if kind=="cruiser" else 0.46)
+
+func broadside(source: Vector3, direction: Vector3, kind: String) -> void:
+	var scale_ := _battery_scale(kind)
+	var axis := direction.normalized()
+	var lateral := axis.cross(Vector3.UP).normalized()
+	# The hot jet grows down the bore line. Gas rolls out to both sides,
+	# then the cooler smoke rises and blows clear of the departing ship.
+	for i in 3:
+		var point := source+axis*(1.2+4.2*i)*scale_
+		var v := axis*(32.0+12.0*i)*scale_
+		_emit(GLOW,point,v,Vector2.ONE*(29.0-2.0*i)*scale_,0.24-i*0.026,FIRE,0.87)
+		_emit(GLOW,point,v,Vector2.ONE*(17.0-2.0*i)*scale_,0.13,HOT,0.33)
+	for side: float in [-1.0,1.0]:
+		for j in 3:
+			var offset := axis*(3.0+4.4*j)+lateral*side*(2.1+j)
+			var p := source+(offset+_scatter()*1.5)*scale_
+			var wind := Vector3(1.9,2.7,0.7)+scale_*(axis*3.0+lateral*side*2.5+_scatter()*1.4)
+			var soot := Color("655e56c9") if j==0 else Color("aba497a3")
+			_emit(SMOKE,p,wind,Vector2.ONE*(9.7+2.5*j)*scale_,_rng.randf_range(3.1,4.6),soot,1.64,0,_rng.randf()*TAU,side*0.47)
+	# The blast briefly scours a widening patch of sea below the muzzle.
+	var wash := source+axis*18*scale_
+	wash.y = 0.49
+	_emit(RING,wash,Vector3(axis.x,0,axis.z)*6,Vector2.ONE*13*scale_,1.25,Color("d7eef8ae"),2.9)
+
+func shell_splash(point: Vector3, kind: String) -> void:
+	var size := _battery_scale(kind)
+	var surf := Vector3(point.x,0.46,point.z)
+	var spray := Color("e1f5ffcf")
+	_emit(WAKE,surf,Vector3.ZERO,Vector2.ONE*11*size,4.8,WHITE,1.52)
+	_emit(RING,surf,Vector3.ZERO,Vector2.ONE*8*size,5.4,WHITE,5.37)
+	# A heavy shell throws a tall centre column above a wider spray skirt.
+	# Keep the base down at sea level while the crown breaks up and falls.
+	for i in 6:
+		var radial := Vector3.FORWARD.rotated(Vector3.UP,TAU*i/6.0)
+		var rise := _rng.randf_range(21.0,25.5)*sqrt(size)
+		var vel := (Vector3.UP*rise+radial*_rng.randf_range(0.5,2.1)*size)
+		_emit(SMOKE,surf+radial*0.55,vel,Vector2(5.3,16.0)*size,rise*0.196,spray,0.41,9.81,_rng.randf_range(-0.21,0.21))
+		var fan := (Vector3.UP*_rng.randf_range(9.6,14.2)+radial*_rng.randf_range(2.5,6.4))*sqrt(size)
+		_emit(SMOKE,surf,fan,Vector2(5.8,11.3)*size,fan.y*0.19,WHITE,0.36,9.81,_rng.randf_range(-0.42,0.42))
+
+func fish_launch(point: Vector3, direction: Vector3) -> void:
+	var course := Vector3(direction.x,0,direction.z).normalized()
+	var surf := Vector3(point.x,0.45,point.z)
+	for i in 5:
+		var v := course*_rng.randf_range(3.1,9.5)+Vector3.UP*_rng.randf_range(3.5,6.9)+_scatter()*1.4
+		_emit(SMOKE,surf,v,Vector2(1.9,3.9),1.22,WHITE,0.52,9.81,_rng.randf_range(-0.62,0.62))
+	_emit(RING,surf,course*2.6,Vector2.ONE*4.5,1.96,WHITE,1.89)
+	_emit(WAKE,surf,course*1.5,Vector2.ONE*5.0,2.8,WHITE,0.82)
+
+func fish_wake(point: Vector3, velocity: Vector3) -> void:
+	# Overlapping slivers of propeller wash lie flat in world space.
+	var p := Vector3(point.x,0.45,point.z)
+	var angle := atan2(-velocity.x,-velocity.z)
+	var length := maxf(5.8,velocity.length()*0.21)
+	_emit(WAKE,p,Vector3.ZERO,Vector2(1.75,length),1.95,WHITE,0.95,0,angle)
 
 func smoke(pos: Vector3, size: float, burning: bool, light: bool=false) -> void:
 	var tone := ASH.darkened(_rng.randf_range(0.0,0.36)) if burning else Color("6b7378")
@@ -473,8 +532,13 @@ func _shot_mesh(k: String) -> ArrayMesh:
 		r = 0.234
 		len_ = 4.86
 	if k=="shell":
-		r = 0.59
-		len_ = 15.73
+		# Dense incandescent head and a narrower orange streak behind it.
+		head = Color("fff9d1")
+		tail = Color("ff963b")
+		r = 0.71
+		len_ = 16.5
+		_band(st,Vector2(-1.1,0.0),Vector2(0.3,0.85),HOT,HOT,6)
+		_band(st,Vector2(0.3,0.85),Vector2(3.5,0.0),HOT,tail,6)
 	var faded := tail
 	faded.a = 0
 	_band(st,Vector2(offset-0.21,0.0),Vector2(offset,r),head,head,5)

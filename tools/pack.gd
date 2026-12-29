@@ -7,7 +7,7 @@ func _initialize():
 		quit(2)
 		return
 	for file in DirAccess.get_files_at("res://"):
-		if file.get_extension() in ["gd","tscn","gdshader","png","godot"]:
+		if file.get_extension() in ["gd","tscn","gdshader","png","godot","wav"]:
 			var full := "res://"+file
 			var result:=p.add_file(full,full)
 			print(file," ",result)

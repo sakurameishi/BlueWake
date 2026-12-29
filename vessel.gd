@@ -39,22 +39,32 @@ var roll_moment := 0.0
 var breach_total := 0.0
 var label:String
 var target := Vector3.ZERO
+var surface_id := -1
+var tubes_cd := 0.0
+var spreads := 0
+var evasion := 0.0
+var helm := 0.0
+var speed_order := 1.0
+var rudder_order := 0.0
+var surface_slot := 0
+var home_deck := false
 var launch_clock := 66.0
 var reserve := 3
 
 func setup(mesh, type:String, allied:bool, xyz:Vector3, angle:float, swap_sides:=false):
 	kind = type
 	friendly = allied
+	home_deck = allied and type=="carrier"
 	pos = xyz
 	model = mesh
 	model.build(type,allied!=swap_sides)
 	zones = model.zones()
 	boxes = model.hit_boxes()
-	label = ("母舰 · 朝凪" if swap_sides else "母舰 · 曙光") if friendly else ("美军" if swap_sides else "日军")+NAMES[kind]
+	label = ("母舰 · 朝凪" if swap_sides else "母舰 · 曙光") if home_deck else ("美军" if friendly!=swap_sides else "日军")+NAMES[kind]
 	length = SPEC[kind][0]
 	beam = SPEC[kind][1]
-	armour = SPEC[kind][2] * (1.65 if friendly else 1.0)
-	cruise = 11.0 if friendly else SPEC[kind][3]
+	armour = SPEC[kind][2] * (1.65 if home_deck else 1.0)
+	cruise = 11.0 if home_deck else SPEC[kind][3]
 	height = SPEC[kind][5]
 	course = Basis(Vector3.UP,angle)
 	vel = -course.z * cruise
@@ -113,7 +123,7 @@ func damage(k:String, pt:Vector3, weapon:String, factor:=1.0) -> Array:
 	var zone := clampi(floori((pt.z/length+0.5)*5.0),0,4)
 	var deep := compartment_name(pt.z)
 	var mul := factor / armour
-	if friendly: mul *= 0.46
+	if home_deck: mul *= 0.46
 	if weapon=="gun":
 		if k in ["guns","bridge","aa","deck"]: break_part(k,(0.065 if k!="deck" else 0.003)*mul,lost)
 		return lost
@@ -194,14 +204,15 @@ func update(d:float, g):
 			sinking = true
 			sink_trim=clampf(_trim_moment()*0.86,-0.47,0.47)
 			g.ship_down(self)
-		vel = -course.z * cruise * (0.17+0.83*parts.engine) * (0.72+0.28*parts.stern) * (1-0.18*flood)
+		vel = -course.z * cruise * speed_order * (0.17+0.83*parts.engine) * (0.72+0.28*parts.stern) * (1-0.18*flood)
 		if parts.engine<=0: vel = Vector3.ZERO
-		if not friendly:
+		if g.fleet!=null and not g.combat and not home_deck: vel = g.home.vel
+		if not home_deck:
 			pos.y = -flood*1.3
 			# +Z roll lifts starboard. Flooding on +X must lower it.
 			list = move_toward(list,-side*flood*0.089,d*0.025)
 			trim = move_toward(trim,_trim_moment()*0.045,d*0.009)
-		if friendly and parts.deck>0.07 and parts.bridge>0 and fire<0.26:
+		if home_deck and parts.deck>0.07 and parts.bridge>0 and fire<0.26:
 			parts.deck=minf(1,parts.deck+0.0025*d)
 		fire = maxf(fire-d*0.010,0)
 		if g.combat: g.war.naval_fire(self,d)

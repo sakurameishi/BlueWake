@@ -31,6 +31,7 @@ func spawn(k:String, pos:Vector3, v:Vector3, team:int, life:float):
 func gun_dir() -> Vector3: return -g.f.body.z
 
 func muzzle(aircraft:Node3D, player:=false)->Vector3:
+	if not player: g.sound.at("aa",aircraft.position,0.85)
 	var node=aircraft.get_node_or_null("MuzzleFlash")
 	if node==null:
 		node=Muzzle.new()
@@ -95,6 +96,8 @@ func impact(y:float=0.0) -> Vector3:
 
 func naval_fire(s,d:float):
 	if s.sinking: return
+	var fleet:bool=g.fleet!=null
+	if fleet: g.fleet.fire(s)
 	if s.friendly:
 		var nearest := 2150.0
 		var best
@@ -104,10 +107,12 @@ func naval_fire(s,d:float):
 				best = a
 				nearest = dist
 		if best!=null:
-			s.target = best.pos
+			if s.surface_id<0: s.target = best.pos
 			if s.aa_clock<=0 and s.parts.aa>0:
-				s.aa_clock = 0.72
-				var origin:Vector3 = s.pos+Vector3(-14,15,-28)
+				s.aa_clock = 0.72 if s==g.home else s.SPEC[s.kind][4]*1.45
+				var origin:Vector3 = s.pos+Vector3(-14,15,-28) if s==g.home else s.pos+s.course*Vector3(-s.beam*0.4,s.height+2,-s.length*0.18)
+				g.sound.at("aa",origin)
+				if fleet: g.fx.flash(origin,1.34)
 				spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
 		return
 	# Suppress blind launches, ship position leaks and remote artillery until contact.
@@ -132,7 +137,7 @@ func naval_fire(s,d:float):
 			aa_point = ally.pos
 			aa_vel = ally.vel
 			range_air = dist
-	s.target = aa_point if range_air<1920 else g.home.pos
+	if s.surface_id<0: s.target = aa_point if range_air<1920 else g.home.pos
 	if s.aa_clock<=0 and s.parts.aa>0 and range_air<1920:
 		var mult := 1.0 if s.parts.bridge>0 else 2.4
 		s.aa_clock = s.SPEC[s.kind][4]*mult/maxf(0.5,s.parts.aa)*randf_range(0.75,1.2)
@@ -142,6 +147,8 @@ func naval_fire(s,d:float):
 		var v := intercept(src,aa_point,aa_vel,460,(29.0 if flak else 19.0)*mult)
 		spawn("flak" if flak else "aa",src,v,2,range_air/460.0 if flak else 2.0)
 		g.fx.flash(src,1.32)
+		g.sound.at("aa",src)
+	if fleet: return
 	if s.gun_clock<=0 and s.parts.guns>0 and range_ship<(6100 if s.kind=="battleship" else 3200):
 		s.gun_clock = (34 if s.kind=="battleship" else 43)*(1 if s.parts.bridge>0 else 2)
 		var source:Vector3 = s.pos+s.course*Vector3(15 if s.kind=="carrier" else 0,s.height+4,-s.length*0.27)
@@ -150,6 +157,7 @@ func naval_fire(s,d:float):
 		var v:Vector3 = (goal-source)/t+Vector3.UP*4.905*t
 		spawn("shell",source,v,2,t+4)
 		g.fx.flash(source,2.1)
+		g.sound.at("heavy" if s.kind=="battleship" else "medium",source)
 
 func intercept(origin:Vector3, point:Vector3, v:Vector3, speed:float, spread:float) -> Vector3:
 	var lead := point
@@ -186,8 +194,12 @@ func advance(s,d:float) -> bool:
 	if s.wet:
 		s.travel += a.distance_to(b)
 		if s.trail<=0:
-			g.fx.foam(b+Vector3.UP*0.68,1.55)
-			s.trail = 0.1
+			if s.get("marine",false):
+				g.fx.fish_wake(b,s.v)
+				s.trail=0.12
+			else:
+				g.fx.foam(b+Vector3.UP*0.68,1.55)
+				s.trail=0.1
 	elif k=="rocket" and s.trail<=0 and s.life>4.8:
 		s.trail = 0.034
 		g.fx.smoke(a,0.8,false,true)
@@ -212,6 +224,7 @@ func advance(s,d:float) -> bool:
 		var dist:float = nearest.distance_to(g.f.p)
 		if k=="flak" and s.life<=0:
 			g.fx.explode(b,5.6,true)
+			g.sound.at("flak",b)
 			if b.distance_to(g.f.p)<26: damage_pilot(b,0.095)
 			for ally in g.allies:
 				if ally.dead or ally.gone or ally.staged: continue
@@ -232,6 +245,9 @@ func advance(s,d:float) -> bool:
 				first=near.distance_squared_to(a)
 				nearest=near
 		if hit!=null:
+			if k=="flak":
+				g.fx.explode(nearest,5.6,true)
+				g.sound.at("flak",nearest)
 			if hit==g.f: damage_pilot(nearest,0.14 if k=="enemy" else 0.16)
 			else: hit.hit(nearest,k,g)
 			return true
@@ -245,16 +261,28 @@ func advance(s,d:float) -> bool:
 				g.fx.splash(b,3)
 				return true
 			var where:Vector3 = hit[1]
-			var lost:Array = ship.damage(hit[0],where,k)
+			var scale_hit:float=s.get("scale_hit",1.0)
+			# The flagship's protection applies to artillery and ship-launched
+			# torpedoes only. Aircraft ordnance keeps its usual striking power.
+			if s.get("marine",false) and ship.kind=="carrier": scale_hit*=0.70
+			var lost:Array = ship.damage(hit[0],where,k,scale_hit)
 			var contact:Vector3 = ship.model.transform*where
 			if k!="gun":
 				ship.model.mark_hit(hit[0],where,k)
 				g.wreckage.naval_hit(ship,where,hit[0],k,lost,g.fx)
-				g.sound.play("boom",clampf(220/g.f.p.distance_to(contact),0.10,1.0))
+				g.sound.at("boom",contact,1.0 if k!="rocket" else 0.72)
 			else: g.fx.flash(contact,1.1)
-			if ship.friendly:
+			if s.get("marine",false):
+				g.fleet.hits[int(s.team==1)]+=1
+				if k=="torpedo": g.fleet.torpedo_hits[int(s.team==1)]+=1
+			if ship==g.home:
 				g.f.notify("母舰中弹  /  "+ship.CNAME[hit[0]],2.4)
 				if k=="torpedo": g.ops.radio(g.carrier_name()+"  /  遭鱼雷命中，损管组堵漏中")
+			elif s.get("marine",false):
+				if k=="torpedo" or "magazine" in lost:
+					g.ops.radio("舰队  /  "+ship.label+(" 弹药库殉爆" if "magazine" in lost else " 遭鱼雷命中"))
+			elif ship.friendly:
+				if k=="torpedo": g.ops.radio("舰队  /  "+ship.label+" 遭鱼雷命中")
 			elif s.team==1:
 				allied_hits+=1
 				allied_ship_hits[ship]=int(allied_ship_hits.get(ship,0))+1
@@ -276,8 +304,13 @@ func advance(s,d:float) -> bool:
 			s.v = s.v.normalized()*26
 			s.life = 55.0 if s.team==2 else 99.0
 			g.fx.splash(b,2.5)
+			g.sound.at("launch",b)
 			return false
-		g.fx.splash(b,0.62 if k in ["gun","aa","enemy","escort"] else 4.5)
+		if s.get("marine",false):
+			g.fx.shell_splash(b,s.battery)
+		else:
+			g.fx.splash(b,0.62 if k in ["gun","aa","enemy","escort"] else 4.5)
+		if k in ["shell","raid","bomb","rocket"]: g.sound.at("splash",b,0.55 if k=="rocket" else 1.0)
 		return true
 	return s.life<=0
 

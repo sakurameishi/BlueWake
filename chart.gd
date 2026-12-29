@@ -17,6 +17,9 @@ var _allied := []
 var _hostiles := []
 var _origin := Vector2.ZERO
 var _k := 1.0
+var _tracks := {}
+var _friendly_count := 0
+var _enemy_count := 0
 
 func _init(game):
 	g = game
@@ -46,16 +49,32 @@ func click(p:Vector2) -> void:
 func _flat(v:Vector3) -> Vector2:
 	return Vector2(v.x,v.z)
 
+# Four-second fixes, retained across chart openings for this sortie only.
+func sample_tracks():
+	for ship in g.ships:
+		if ship.gone or ship.sinking: continue
+		if not _tracks.has(ship): _tracks[ship]=[]
+		var fixes:Array=_tracks[ship]
+		fixes.append(ship.pos)
+		if fixes.size()>12: fixes.pop_front()
+
 func _fit() -> void:
 	_allied.clear()
 	_hostiles.clear()
+	_friendly_count=0
+	_enemy_count=0
 	for plane in g.planes:
 		if not plane.dead and not plane.gone: _hostiles.append(plane)
 	for plane in g.allies:
 		if not plane.dead and not plane.gone and not plane.staged: _allied.append(plane)
-	if g.ops.contact:
-		for ship in g.ships:
-			if not ship.friendly and not ship.sinking and not ship.gone: _hostiles.append(ship)
+	for ship in g.ships:
+		if not g.ops.visible_target(ship) or ship.gone: continue
+		if ship.friendly:
+			_friendly_count+=1
+			if ship!=g.home: _allied.append(ship)
+		else:
+			_enemy_count+=1
+			_hostiles.append(ship)
 	var area := Rect2(_flat(g.home.pos),Vector2.ZERO).expand(_flat(g.f.p))
 	for obj in _hostiles+_allied:
 		area = area.expand(_flat(obj.pos))
@@ -85,7 +104,8 @@ func _pick(p:Vector2, pool:Array, radius:=16.0):
 
 func target_at(p:Vector2):
 	_fit()
-	return _pick(p,_hostiles)
+	var contact=_pick(p,_hostiles+_allied+[g.home])
+	return contact if contact in _hostiles else null
 
 func _bearing(vec:Vector3) -> int:
 	return posmod(roundi(rad_to_deg(atan2(vec.x,-vec.z))),360)
@@ -101,13 +121,26 @@ func _fit_text(ui,x:float,y:float,text:String,width:float,sz:int,color:Color,fon
 		s+="…"
 	ui.txt(x,y,s,n,color,font)
 
-func _heading(ui,mouse:Vector2):
+func _surface_target(ship):
+	if ship.surface_id<0 or ship.surface_id>=g.ships.size(): return null
+	var target=g.ships[ship.surface_id]
+	if target.gone or target.sinking or target.friendly==ship.friendly: return null
+	return target
+
+func _heading(ui,mouse:Vector2,focus):
 	ui.box(0,0,1440,810,Color("041522f5"))
 	ui.box(40,24,5,68,ui.GOLD)
 	ui.txt(64,55,"海空作战图",30,ui.IVORY,ui.bold)
 	ui.txt(65,82,"第 27 舰载航空队",15,ui.DIM)
 	ui.line(254,31,254,85,ui.GRID)
 	ui.txt(283,52,g.ops.title,19,ui.GOLD,ui.bold)
+	if g.ops.id=="fleet":
+		ui.txt(410,52,"我方战舰  %d" % _friendly_count,16,ui.BLUE,ui.bold)
+		ui.txt(535,52,"敌方战舰  %d" % _enemy_count,16,ui.ALERT,ui.bold)
+		if focus in g.ships:
+			var target=_surface_target(focus)
+			if target!=null:
+				_fit_text(ui,663,52,focus.label+"  →  "+target.label,304,16,ui.IVORY,ui.regular)
 	_fit_text(ui,283,82,g.ops.objective(),666,18,ui.GOOD if g.ops.done else ui.IVORY,ui.regular)
 	ui.box(997,50,4,16,ui.GOLD)
 	ui.box(1005,50,4,16,ui.GOLD)
@@ -140,16 +173,21 @@ func _legend(ui):
 	_arrow(ui,Vector2(68,135),0,11,ui.GOLD)
 	ui.txt(86,141,"本机",15,ui.IVORY)
 	_hull(ui,Vector2(160,135),0,11,ui.BLUE)
-	ui.txt(178,141,"母舰",15,ui.IVORY)
+	ui.txt(178,141,"友舰" if g.ops.id=="fleet" else "母舰",15,ui.IVORY)
 	_arrow(ui,Vector2(252,135),0,10,ui.BLUE)
 	ui.txt(270,141,"友机",15,ui.IVORY)
-	ui.gem(Vector2(344,135),7,ui.GOLD,1.6)
-	ui.txt(362,141,"护送目标",15,ui.IVORY)
+	if g.ops.id=="fleet":
+		_fish(ui,Vector2(347,135),Vector2.RIGHT,ui.IVORY,16)
+		ui.txt(362,141,"舰射鱼雷",15,ui.IVORY)
+	else:
+		ui.gem(Vector2(344,135),7,ui.GOLD,1.6)
+		ui.txt(362,141,"护送目标",15,ui.IVORY)
 	ui.gem(Vector2(465,135),7,ui.ALERT,2)
 	ui.txt(483,141,"敌机",15,ui.IVORY)
 	_hull(ui,Vector2(557,135),0,11,ui.ALERT)
 	ui.txt(575,141,"敌舰",15,ui.IVORY)
-	ui.txt(959,141,"悬停查看情报  ·  点击敌方目标锁定",15,ui.DIM,ui.regular,2)
+	var hint:="悬停查看交战方向  ·  点击敌方目标锁定" if g.ops.id=="fleet" else "悬停查看情报  ·  点击敌方目标锁定"
+	ui.txt(959,141,hint,15,ui.DIM,ui.regular,2)
 
 func _paper(ui):
 	ui.draw_rect(MAP,SEA)
@@ -195,10 +233,49 @@ func _search(ui):
 	ui.txt(p.x,p.y+32,"尚未定位敌舰",14,ui.IVORY,ui.regular,1,true)
 
 
-func _plot(ui,hover):
+func _fish(ui,p:Vector2,dir:Vector2,c:Color,trail:float):
+	for side in [-1,1]:
+		ui.draw_line(p,p-dir*trail+dir.orthogonal()*side*3,Color(c,0.64),1.2,true)
+	ui.draw_line(p-dir*2,p+dir*5,ui.INK,5,true)
+	ui.draw_line(p-dir*2,p+dir*5,c,2.7,true)
+	ui.draw_circle(p+dir*5,1.4,ui.IVORY)
+
+func _engagements(ui,focus):
+	var bounds:=MAP.grow(-5)
+	for ship in g.ships:
+		if ship.sinking or ship.gone: continue
+		var p:=_xy(ship.pos)
+		var c:Color=ui.BLUE if ship.friendly else ui.ALERT
+		var fixes:Array=_tracks.get(ship,[])
+		for i in fixes.size():
+			var start:=_xy(fixes[i])
+			var end:=_xy(fixes[i+1]) if i+1<fixes.size() else p
+			if not bounds.has_point(start) or not bounds.has_point(end): continue
+			ui.draw_line(start,end,Color(c,0.15+0.46*i/fixes.size()),2.0,true)
+		# Only highlight fire involving the inspected vessel. Showing every
+		# pairing at once obscures nearby aircraft and incoming torpedoes.
+		var target=_surface_target(ship)
+		if target==null or (ship!=focus and target!=focus): continue
+		var dest:=_xy(target.pos)
+		if p.distance_to(dest)<44: continue
+		var dir:=p.direction_to(dest)
+		var offset:=dir.orthogonal()*3
+		ui.draw_dashed_line(p+offset+dir*14,dest+offset-dir*16,Color(c,0.77),1.5,5.0)
+		_arrow(ui,dest+offset-dir*20,dir.angle()+PI/2,6,c)
+	for shot in g.war.shots:
+		if shot.k!="torpedo" or not shot.wet or not shot.get("marine",false): continue
+		var p:=_xy(shot.pos)
+		if not MAP.grow(-8).has_point(p): continue
+		var dir:=_flat(shot.v).normalized()
+		var trail:=clampf(shot.travel*_k,6,24)
+		if not bounds.has_point(p-dir*trail): trail=5
+		_fish(ui,p,dir,ui.ALERT if shot.team==2 else ui.BLUE,trail)
+
+func _plot(ui,hover,focus):
 	var f:=_xy(g.f.p)
 	var base:=_xy(g.home.pos)
 	if not g.ops.contact: _search(ui)
+	if g.ops.id=="fleet": _engagements(ui,focus)
 	if g.selected in _hostiles:
 		ui.draw_dashed_line(f,_xy(g.selected.pos),Color("ffebaf9a"),1.3,7.0)
 	elif g.navigate:
@@ -206,7 +283,9 @@ func _plot(ui,hover):
 	var heading:=Vector2.UP.rotated(g.f.heading)
 	ui.draw_line(f,f+heading*32,ui.GOLD,1.8,true)
 	ui.ring(base,22,Color("80d9ed75"),1.2)
-	_hull(ui,base,0,15,ui.BLUE)
+	if g.ops.id=="fleet":
+		ui.draw_line(base,base+_flat(g.home.vel).normalized()*25,ui.BLUE,1.6,true)
+	_hull(ui,base,_flat(-g.home.course.z).angle()+PI/2,15,ui.BLUE)
 	var together:=f.distance_to(base)<35
 
 	for obj in _hostiles+_allied:
@@ -252,8 +331,8 @@ func _labels(ui,hover):
 	if g.selected in _hostiles and g.selected!=hover: tags.append(g.selected)
 	if g.home!=hover: tags.append(g.home)
 	for a in _allied:
-		if a.vip and a!=hover: tags.append(a)
-	for s in _hostiles:
+		if a not in g.ships and a.vip and a!=hover: tags.append(a)
+	for s in _hostiles+_allied:
 		if s in g.ships and s not in tags: tags.append(s)
 	for obj in tags:
 		var p:=_xy(obj.pos)
@@ -286,10 +365,7 @@ func _labels(ui,hover):
 				break
 			if placed: break
 
-func _readout(ui,hover):
-	var obj=hover
-	if obj==null and g.selected in _hostiles: obj=g.selected
-	if obj==null: obj=g.home
+func _readout(ui,obj):
 	var ship:bool=obj in g.ships
 	var c:Color=ui.ALERT if obj in _hostiles else ui.BLUE
 	var delta:Vector3=obj.pos-g.f.p
@@ -305,9 +381,11 @@ func _readout(ui,hover):
 		ui.txt(545,623,"航速  %.0f 节" % (speed*1.944),16,ui.IVORY)
 		var status:="航行中"
 		if obj.parts.engine<=0: status="动力丧失"
+		elif obj.parts.guns<=0: status="主炮失效"
 		elif obj.parts.aa<=0: status="防空失效"
 		elif obj.flood>0.12: status="舰体进水"
 		elif obj.parts.deck<=0.07: status="甲板损毁"
+		elif g.ops.id=="fleet": status="航向  %03d°" % _bearing(-obj.course.z)
 		ui.txt(683,623,status,16,c)
 	else:
 		ui.txt(545,623,"高度  %d 米" % roundi(obj.pos.y),16,ui.IVORY)
@@ -382,12 +460,13 @@ func _orders(ui,mouse:Vector2):
 func draw(ui) -> void:
 	_fit()
 	var mouse:Vector2=ui.get_local_mouse_position()
-	var hover=_pick(mouse,_hostiles)
-	if hover==null: hover=_pick(mouse,_allied+[g.home])
-	_heading(ui,mouse)
+	var hover=_pick(mouse,_hostiles+_allied+[g.home])
+	var focus=hover
+	if focus==null: focus=g.selected if g.selected in _hostiles else g.home
+	_heading(ui,mouse,focus)
 	_legend(ui)
 	_paper(ui)
-	_plot(ui,hover)
-	_readout(ui,hover)
+	_plot(ui,hover,focus)
+	_readout(ui,focus)
 	_radio(ui)
 	_orders(ui,mouse)

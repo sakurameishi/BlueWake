@@ -35,7 +35,7 @@ func press(code:int):
 		if confirm or code==JOY_BUTTON_START: g.crash.skip()
 		return
 	if g.mode!="flying":
-		var count:=6 if g.mode=="hangar" else (3 if g.mode=="pause" else 2)
+		var count:=7 if g.mode=="hangar" else (3 if g.mode=="pause" else 2)
 		if up or down: cursor=posmod(cursor+(-1 if up else 1),count)
 		elif code==JOY_BUTTON_Y: g.open_controls()
 		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()

@@ -21,7 +21,7 @@ func sweep(a:Vector3,b:Vector3,dt:float,include_home:bool) -> Array:
 	var nearest:=INF
 	var result:=[]
 	for ship in g.ships:
-		if ship.sinking or (ship.friendly and not include_home): continue
+		if ship.sinking or (ship==g.home and not include_home): continue
 		# Account for the moving hull in the ship's current frame.
 		var start:Vector3=a+ship.vel*dt
 		var hit:Array=ship.segment(start,b,1.45)
@@ -61,7 +61,7 @@ func _apply(hit:Array,velocity:Vector3,player:bool,stores:float)->Vector3:
 		report="坠入海面"
 	g.wreckage.impact(p,velocity,ship,player,g.fx)
 	if player or g.f.p.distance_to(p)<480:
-		g.sound.play("boom",0.88 if player else 0.42)
+		g.sound.at("boom" if ship!=null else "splash",p,0.95 if player else 0.63)
 	return p
 
 func falling_ai(a,old:Vector3,d:float)->bool:

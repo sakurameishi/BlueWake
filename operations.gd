@@ -1,12 +1,13 @@
 extends RefCounted
 # Player objectives and intelligence are kept separate from flight / damage.
-const IDS := ["strike","defend","escort","recon"]
-const NAMES := {"strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","training":"着舰训练"}
+const IDS := ["strike","defend","escort","recon","fleet"]
+const NAMES := {"strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
 	"strike":"击沉敌方航母，挂索归舰",
 	"defend":"抵御三波空袭，击落至少两架攻击机",
 	"escort":"护送轰炸机完成攻击，掩护撤离",
 	"recon":"查明敌舰位置，组织对舰打击",
+	"fleet":"击沉敌方航母，守住母舰并返航",
 	"training":"修正航迹，完成挂索与甲板整备"
 }
 const HINT := {
@@ -14,9 +15,10 @@ const HINT := {
 	"defend":"打开战术图派出巡逻机，优先截击低空雷击机。",
 	"escort":"保护蓝色双菱形标记的两架轰炸机，至少护回一架。",
 	"recon":"飞往搜索区，或先派侦察机。确认位置后才能派遣攻击队。",
+	"fleet":"可绕过护航圈直袭旗舰。按 O 查看炮战和鱼雷航迹。",
 	"training":"按 H 放尾钩，可用 L 修正下滑线。停稳后按 R 整备。"
 }
-const BONUS := {"strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"双机均完成撤离","recon":"亲自率先发现敌航母","training":"未使用进场辅助"}
+const BONUS := {"strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"双机均完成撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
 var g
 var id:String
 var title:String
@@ -63,6 +65,10 @@ func radio(text:String):
 
 func deploy():
 	if id=="training": return
+	if id=="fleet":
+		g.fleet.deploy()
+		radio("旗舰决战  /  可绕过护航圈直袭敌航母，击沉后返舰。")
+		return
 	var origin:=Vector3(235,0,-5160)
 	if id=="recon":
 		search_point=Vector3(_rng.randf_range(-2600,2600),0,-6470)
@@ -115,7 +121,7 @@ func visible_target(unit)->bool:
 
 func recommended():
 	if done and g.home!=null: return g.home
-	if id=="strike" or (id=="recon" and contact):
+	if id in ["strike","fleet"] or (id=="recon" and contact):
 		if visible_target(g.flagship): return g.flagship
 	var nearest
 	var priority:=INF
@@ -135,6 +141,7 @@ func objective()->String:
 	if id=="training": return "完成阻拦着舰并整备"
 	if done: return "返回" + g.carrier_name() + "，完成阻拦着舰"
 	match id:
+		"fleet": return "击沉敌航母  ·  己方 %d  /  敌方 %d 艘" % [g.fleet.afloat(true),g.fleet.afloat(false)]
 		"defend":
 			if wave==0: return "拦截三波来袭攻击机"
 			if wave==3 and threat_count==0:
@@ -156,9 +163,10 @@ func complete():
 	radio(g.carrier_name() + "  /  舰尾开放进场，航向 000°。")
 
 func on_sink(ship):
+	if ship.friendly: return
 	if id=="recon" and not contact: return
 	radio("观察哨  /  确认击沉敌方"+ship.label+"。")
-	if ship==g.flagship and id in ["strike","recon"]:
+	if ship==g.flagship and id in ["strike","recon","fleet"]:
 		complete()
 	elif ship==g.selected: g.pick()
 
@@ -277,6 +285,7 @@ func bonus()->bool:
 	match id:
 		"training": return not assisted
 		"strike": return g.f.aces>0
+		"fleet": return not g.fleet.guard.sinking
 		"recon": return spotted_self
 		"defend": return intercepts>=4
 		"escort": return escaped==2

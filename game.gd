@@ -5,6 +5,8 @@ const Marine=preload("res://ships.gd")
 const Enemy=preload("res://bandit.gd")
 const Frame=preload("res://airframes.gd")
 const Battle=preload("res://combat.gd")
+const Surface=preload("res://surface.gd")
+var fleet
 const Sea=preload("res://seascape.gd")
 const Effects=preload("res://effects.gd")
 const Sound=preload("res://sound.gd")
@@ -74,7 +76,7 @@ func _ready():
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
-			for code in ["strike","defend","escort","recon","training","jp_strike","jp_defend","jp_escort","jp_recon","jp_training"]:
+			for code in ["strike","defend","escort","recon","training","fleet","jp_fleet","jp_strike","jp_defend","jp_escort","jp_recon","jp_training"]:
 				records[code]=clampi(int(cfg.get_value("stars",code,0)),0,3)
 	sky=Sea.new()
 	add_child(sky)
@@ -113,6 +115,7 @@ func flip_side():
 	pilot.cursor=last
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	sound.reset_scene()
 	if world!=null: world.free()
 	world = Node3D.new()
 	add_child(world)
@@ -129,6 +132,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	loadout=0
 	guns_safe=false
 	war = Battle.new(self)
+	fleet = Surface.new(self) if sortie=="fleet" and not drill else null
 	fx=Effects.new()
 	world.add_child(fx)
 	t=0
@@ -194,8 +198,10 @@ func ship_down(ship):
 		war.sinks+=1
 		if ops.contact: f.notify("确认击沉  /  "+ship.label,4)
 		ops.on_sink(ship)
-	else:
+	elif ship==home:
 		f.fail("母舰沉没，任务失败")
+	else:
+		ops.radio("舰队  /  "+ship.label+" 沉没。")
 
 func open_chart():
 	if mode!="flying" or practice: return
@@ -283,13 +289,17 @@ func steering(keys:Vector2,stick:Vector2)->Vector2:
 	return (keys*controls.key_gain+stick*controls.pad_gain).clampf(-1.6,1.6)
 
 func choose(i:int):
-	if i==6: open_controls()
-	elif i==7: flip_side()
+	if i==(8 if mode=="hangar" else 6):
+		open_controls()
+		return
+	if i==7:
+		flip_side()
+		return
 	if mode=="hangar":
 		if i==0: restart(false)
-		elif i>=1 and i<4: restart(false,false,Ops.IDS[i])
-		elif i==4: restart(true)
-		elif i==5: get_tree().quit()
+		elif i>=1 and i<Ops.IDS.size(): restart(false,false,Ops.IDS[i])
+		elif i==5: restart(true)
+		elif i==6: get_tree().quit()
 	elif mode=="pause":
 		if i==0: resume_game()
 		elif i==1: restart(practice,false,ops.id)
@@ -347,13 +357,13 @@ func _input(ev):
 		if key in [KEY_ESCAPE,KEY_O]: close_chart()
 		else: chart.key(key)
 		return
-	if mode=="hangar" and key>=KEY_1 and key<=KEY_4:
+	if mode=="hangar" and key>=KEY_1 and key<=KEY_5:
 		choose(key-KEY_1)
 		return
 	if mode!="flying":
 		match key:
 			KEY_ENTER,KEY_KP_ENTER: choose(0)
-			KEY_T: if mode=="hangar": choose(4)
+			KEY_T: if mode=="hangar": choose(5)
 			KEY_R: if mode=="pause": choose(1)
 			KEY_ESCAPE:
 				if mode=="pause": resume_game()
@@ -451,6 +461,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	t+=d
 	seconds+=d
 	if mode=="crash":
+		if fleet!=null and combat: fleet.step(d)
 		for s in ships: s.update(d,self)
 		airborne_units(d)
 		war.step(d)
@@ -460,7 +471,9 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		return
 	if guidance: assist(d)
 	if f.launches>0 and not practice: combat=true
+	if fleet!=null and combat: fleet.step(d)
 	for s in ships: s.update(d,self)
+	if fleet!=null and combat and frames%240==0: chart.sample_tracks()
 	if not combat and not practice:
 		# Keep deferred air formations relative to the flight deck before the first launch.
 		for a in planes+allies:
@@ -483,7 +496,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		if selected in planes and (selected.dead or selected.gone): selected=ops.recommended()
 		if f.state=="air":
 			contact=crash.sweep(old,f.p,d,false)
-			if not contact.is_empty(): f.die("撞上敌舰")
+			if not contact.is_empty(): f.die("撞上友舰" if contact[0]!=null and contact[0].friendly else "撞上敌舰")
 		if not home.usable() and not home.sinking: f.fail("母舰飞行甲板失去作业能力")
 	war.step(d)
 	ops.tick(d)
@@ -530,6 +543,7 @@ func _process(d:float):
 	if mode in ["flying","hangar","crash"]:
 		look(d)
 		sky.tick(t if mode!="hangar" else menu_time,cam.position)
+	sound.field(self,d)
 	sound.motor(f.rpm,mode=="flying" and f.state!="service" and f.hp.engine>0)
 	ui.queue_redraw()
 

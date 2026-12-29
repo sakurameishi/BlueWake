@@ -61,15 +61,17 @@ func badge(x:float,y:float):
 			var u:=o+Vector2(side*23,-7+7*j)
 			draw_line(u,u+Vector2(side*(30-j*7),-3),IVORY,3,true)
 func button_rect(i:int) -> Rect2:
-	if i==6: return Rect2(1160,49,210,52) if g.mode=="hangar" else Rect2(753,101,231,56)
+	if i==8: return Rect2(1160,49,210,52)
+	if i==6 and g.mode=="pause": return Rect2(753,101,231,56)
 	if i==7: return Rect2(783,49,364,52)
-	if g.mode=="hangar": return Rect2(82,427+i*55,425,46)
+	if g.mode=="hangar": return Rect2(82,430+i*47,425,42)
 	if g.mode=="pause": return Rect2(152,513+i*61,342,48)
 	return Rect2(497,510+i*64,446,52)
 func button_at(p:Vector2) -> int:
-	if g.mode in ["hangar","pause"] and button_rect(6).has_point(p): return 6
+	if g.mode=="pause" and button_rect(6).has_point(p): return 6
+	if g.mode=="hangar" and button_rect(8).has_point(p): return 8
 	if g.mode=="hangar" and button_rect(7).has_point(p): return 7
-	for i in (6 if g.mode=="hangar" else (2 if g.mode in ["clear","lost"] else 3)):
+	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost"] else 3)):
 		if button_rect(i).has_point(p): return i
 	return -1
 func button(i:int,title:String,key:String):
@@ -109,8 +111,9 @@ func crash_view():
 	txt(1380,788,("ENTER   /   A      查看战报" if impacted else ("快进中" if g.crash.accelerating else "ENTER   /   A      快进")),16,IVORY,regular,2)
 
 func settings_link():
-	var r:=button_rect(6)
-	var hot:=hovered==6
+	var key:=8 if g.mode=="hangar" else 6
+	var r:=button_rect(key)
+	var hot:=hovered==key
 	draw_rect(r,GOLD if hot else Color("0a2131ed"))
 	draw_rect(r,GRID,false,1)
 	txt(r.position.x+21,r.get_center().y+6,"操纵设置",18,INK if hot else IVORY,bold)
@@ -148,26 +151,28 @@ func hangar():
 	txt(79,191,"碧 海 归 航",69,IVORY,bold)
 	txt(85,235,"B L U E    W A K E",30,GOLD,digits)
 	line(85,267,505,267,GRID)
-	var codes:=["strike","defend","escort","recon","training"]
-	var idx:=hovered if hovered>=0 and hovered<5 else 0
+	var codes:=Ops.IDS+["training"]
+	var idx:=hovered if hovered>=0 and hovered<codes.size() else 0
 	var code:String=codes[idx]
 	txt(85,303,"1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	txt(85,344,Ops.BRIEF[code],21,IVORY,bold)
-	txt(85,382,"完成任务后，返回"+g.carrier_name()+"阻拦着舰。" if idx!=4 else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
-	for i in 5:
-		button(i,["破晓行动   ·   对舰","长空警戒   ·   防空","同翼远征   ·   护航","海雾寻踪   ·   侦察","着舰训练"][i],["1 / ENTER","2","3","4","T"][i])
+	txt(85,382,"完成任务后，返回"+g.carrier_name()+"阻拦着舰。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
+	for i in codes.size():
+		var title:String=Ops.NAMES[codes[i]]
+		if codes[i]!="training": title+="   ·   "+["对舰","防空","护航","侦察","海战"][i]
+		button(i,title,["1 / ENTER","2","3","4","5","T"][i])
 		var n:int=g.records.get(g.record_id(codes[i]),0)
 		if n>0:
 			var color:=INK if (i==0 and not g.pilot.menu_active) or hovered==i else GOLD
-			for k in n: gem(Vector2(337+k*16,450+i*55),4.2,color,2.4)
-	button(5,"结束游戏","")
+			for k in n: gem(Vector2(337+k*16,button_rect(i).get_center().y),4.2,color,2.4)
+	button(6,"结束游戏","")
 	txt(84,785,"M  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     F2 操纵设置     /     F3 画质",15,DIM)
 	plaque(708,631,662,116,Color("081c2be3"))
 	box(708,631,4,116,GOLD)
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.2.0   /   TEST 06",14,DIM,digits,2)
+	txt(1347,664,"0.3.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -250,12 +255,14 @@ func radar():
 		if not g.ops.visible_target(obj): continue
 		var world:Vector3=obj.pos-f.p
 		var loc:=Vector2(world.x,world.z).rotated(-f.heading)*90/op_range
-		var friend:bool=obj==g.home
+		var friend:bool=is_ship and obj.friendly
 		var point:=mid+loc.limit_length(90)
-		if loc.length()>90 and obj!=g.selected and not friend: continue
+		if loc.length()>90 and obj!=g.selected and obj!=g.home: continue
 		var color:=BLUE if friend else ALERT
 		if is_ship:
-			box(point.x-3,point.y-4,6,9,color)
+			var direction:=Vector2(-obj.course.z.x,-obj.course.z.z).rotated(-f.heading)
+			draw_line(point-direction*3,point+direction*4,color,4,true)
+			if obj==g.home: ring(point,7,BLUE,1.2)
 		else:
 			gem(point,4.6,ALERT,2)
 		if obj==g.selected: ring(point,9.5,GOLD,1)
@@ -362,7 +369,7 @@ func status_panel():
 			txt(47,199,msg,sz,IVORY)
 	if not g.ops.visible_target(o): return
 	var ship:bool=o in g.ships
-	var clr:=BLUE if o==g.home else ALERT
+	var clr:=BLUE if ship and o.friendly else ALERT
 	plaque(1110,28,298,185 if ship else 125)
 	box(1404,28,4,45,clr)
 	txt(1127,56,o.label,18,clr,bold)
@@ -433,7 +440,7 @@ func markers():
 		var distance:float = f.p.distance_to(o.pos)
 		if o==g.home and distance<200: continue
 		if o!=g.selected and distance>5500: continue
-		var c:=BLUE if o==g.home else ALERT
+		var c:=BLUE if ship and o.friendly else ALERT
 		var focus:bool=o==g.selected
 		var q:Vector3 = o.pos+Vector3.UP*(o.height+5 if ship else 0)
 		track(q,c,o.label,distance,2 if focus else 0)
@@ -444,7 +451,7 @@ func markers():
 			if inside(p):
 				if inside(projection(o.pos)): draw_line(projection(o.pos),p,Color("fff7de77"),1.0,true)
 				ring(p,8,IVORY)
-		if ship and focus and distance<3400 and o!=g.home and g.war.weapon=="torpedo":
+		if ship and focus and distance<3400 and not o.friendly and g.war.weapon=="torpedo":
 			var time:=distance/26.0
 			for i in 3:
 				time=(o.pos+o.vel*time-f.p).length()/26.0

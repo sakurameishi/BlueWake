@@ -18,6 +18,7 @@ const BONE := Color("d6d6c6")
 const COPPER := Color("ad854d")
 const RED := Color("ad382c")
 const SIDES := [-1.0, 1.0]
+const TRAIN_LIMIT := 2.38
 const PARTS := ["bridge", "engine", "bow", "stern", "deck", "aa", "guns", "magazine"]
 
 static var _models: Dictionary = {}
@@ -43,6 +44,7 @@ var _indices := PackedInt32Array()
 var _pivot := Vector3.ZERO
 var _section := ""
 var _facing := 0.0
+var _muzzle_offset := Vector3.ZERO
 var _tint: Color
 var _timber: Color
 
@@ -101,7 +103,7 @@ func build(kind: String, friendly: bool) -> void:
 		elif data[2] != "":
 			node.name = data[2].capitalize()
 			node.visible = data[2] != "scar"
-			_moving.append([node, data[1], data[2], data[3]])
+			_moving.append([node, data[1], data[2], data[3], data[4]])
 		else:
 			node.name = "Hull"
 		add_child(node)
@@ -227,6 +229,29 @@ func _plating_point(p:Vector3,side:float,sections:Array) -> Vector3:
 				return p
 	return p
 
+func _bearing(aim: Vector3, pivot: Vector3, home: float) -> float:
+	var dir := aim - pivot
+	return wrapf(atan2(-dir.x,-dir.z) - home,-PI,PI)
+
+# Hull-local aim and muzzle positions. A mount on the far side of the
+# superstructure cannot contribute to a bow-on or stern-on salvo.
+func salvo_origins(aim: Vector3) -> Array:
+	var result: Array[Vector3] = []
+	if aim.length_squared() <= 1.0:
+		return result
+	for data in _moving:
+		var muzzle: Vector3 = data[4]
+		if muzzle == Vector3.ZERO:
+			continue
+		var node: MeshInstance3D = data[0]
+		var bearing := _bearing(aim,data[1],data[3])
+		if absf(bearing) > TRAIN_LIMIT or node.material_override == _burnt:
+			continue
+		# Resolve the final lead correction before sampling the actual barrels.
+		node.rotation.y = bearing
+		result.append(node.transform * muzzle)
+	return result
+
 func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 	for data in _moving:
 		var node: MeshInstance3D = data[0]
@@ -257,11 +282,10 @@ func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 			node.rotation = Vector3.ZERO
 		if group == "guns" and _style != "carrier" and is_finite(home):
 			# Each mount is laid out facing its end of the ship, and cannot traverse through the tower.
-			var dir := aim - pivot
 			var target := 0.0
 			if aim.length_squared() > 1.0:
-				target = clampf(wrapf(atan2(-dir.x, -dir.z) - home, -PI, PI), -2.38, 2.38)
-			node.rotation.y = lerp_angle(node.rotation.y, target, 0.048)
+				target = clampf(_bearing(aim,pivot,home),-TRAIN_LIMIT,TRAIN_LIMIT)
+			node.rotation.y = lerpf(node.rotation.y,target,0.085)
 		if group == "radar":
 			node.rotation.y = t * 0.83 if parts.get("bridge", 1.0) > 0.0 else 0.0
 			node.visible = parts.get("bridge", 1.0) > 0.0
@@ -298,7 +322,8 @@ func _finish() -> void:
 		mesh.surface_set_material(0,soot)
 	else:
 		mesh.surface_set_material(0, _steel)
-	_buffers.append([mesh, _pivot, _section, _facing])
+	_buffers.append([mesh, _pivot, _section, _facing, _muzzle_offset])
+	_muzzle_offset = Vector3.ZERO
 	_vertices = PackedVector3Array()
 	_normals = PackedVector3Array()
 	_colors = PackedColorArray()
@@ -755,7 +780,22 @@ func _turret(z: float, raised: bool, s: float, count: int) -> void:
 		_rod(root,muzzle,0.58*s,DARK,7,0.36*s)
 		_rod(root,root.lerp(muzzle,0.14),1.07*s,Color("b4ad99"),7,0.67*s)
 		_rod(root.lerp(muzzle,0.12),root.lerp(muzzle,0.37),0.68*s,RIM,7,0.61*s)
-		_rod(root.lerp(muzzle,0.96),muzzle+Vector3(0,0,side*0.13)*s,0.39*s,BLACK,7)
+		var tip := muzzle+Vector3(0,0,side*0.13)*s
+		_rod(root.lerp(muzzle,0.96),tip,0.39*s,BLACK,7)
+		_muzzle_offset += (tip-p)/count
+
+func _torpedo_bank(side: float) -> void:
+	# Triple tubes under the aft director, clear of the swivel guns.
+	var seat := Vector3(side*_beam*0.398,_height+1.0,_length*0.145)
+	var across := Vector3.RIGHT*side*_beam
+	_box(seat,Vector3(_beam*0.227,0.28,2.9),RIM)
+	for i in range(-1,2):
+		var tube := seat+Vector3(0,0.51,i*0.89)
+		_rod(tube-across*0.107,tube+across*0.118,0.365,STEEL,8)
+		_rod(tube+across*0.114,tube+across*0.122,0.397,DARK,8)
+		_rod(tube+across*0.122,tube+across*0.123,0.308,BLACK,8)
+	for t in [-0.05,0.06]:
+		_box(seat+across*t+Vector3.UP*0.93,Vector3(0.16,0.16,2.71),LIGHT)
 
 func _surface_ship() -> void:
 	var bb := _style == "battleship"
@@ -835,8 +875,11 @@ func _surface_ship() -> void:
 		if not dd:
 			for j: float in [-0.059,0.061]:
 				_aa_mount(top+Vector3(side*7.34*s,0.2,j*_length),0.86*k,side)
+	_begin("guns",top,INF)
+	if not bb:
+		for side: float in SIDES:
+			_torpedo_bank(side)
 	if not dd:
-		_begin("guns",top,INF)
 		for side: float in SIDES:
 			_secondary(top+Vector3(side*7.39*s,0.11,0),0.97*k,side)
 	if dd:
