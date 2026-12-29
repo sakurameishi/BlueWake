@@ -63,6 +63,7 @@ var navigate := false
 var zoom := false
 var view := 0
 var chase_heading := 0.0
+var online
 var sim_only := false
 var frames := 0
 var t := 0.0
@@ -105,6 +106,7 @@ func _ready():
 	ui=Dashboard.new()
 	ui.g=self
 	layer.add_child(ui)
+	online=preload("res://net_client.gd").new(self)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	look(0.0)
 	sky.tick(0.0,cam.position)
@@ -164,14 +166,18 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	flagship=null
 	f=Flight.new()
 	f.japanese=japanese
+	if online!=null and online.active: online.prepare()
 	f.respot(home,drill)
 	if ops.id in Ops.LAND:
 		land=IslandOps.new()
 		world.add_child(land)
 		chart=preload("res://ground_chart.gd").new(self)
 		apply_loadout()
-	ops.deploy()
-	selected=ops.recommended()
+	if online!=null and online.active:
+		online.build_scene()
+	else:
+		ops.deploy()
+		selected=ops.recommended()
 	if drill:
 		f.p += Vector3(44,12,0)
 		f.hook=0
@@ -289,7 +295,7 @@ func pick(delta:=1):
 	for enemy in planes:
 		if not enemy.dead and not enemy.gone: choices.append(enemy)
 	for ship in ships:
-		if not ship.friendly and ops.visible_target(ship): choices.append(ship)
+		if not f.runway and not ship.friendly and ops.visible_target(ship): choices.append(ship)
 	if choices.is_empty():
 		selected=home
 		navigate=true
@@ -299,6 +305,9 @@ func pick(delta:=1):
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="flying" and not headless:
+		if online!=null and online.active:
+			guns_safe=true
+			return
 		pause_game()
 
 func pause_game():
@@ -394,6 +403,24 @@ func replace_aircraft():
 	f.notify("替补机已就位  /  B 松开轮刹，Shift 全油门起飞",5)
 	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else "战斗继续，另有一架备用。"))
 
+func _finish_service():
+	# Keep the battle, pilot credit, remaining lives and old projectiles.
+	# AI targeting the pilot retains its Flight reference.
+	apply_loadout()
+	war.cooldown=0
+	war.heavy_cd=0
+	war.hit_time=0
+	war.last_hit=""
+	guns_safe=true
+	smoke_t=0
+	view=0
+	zoom=false
+	rear=false
+	guidance=false
+	navigate=false
+	selected=ops.recommended()
+	f.notify("新机就位  /  满油满弹，按 B 松开轮刹",4)
+
 func _resolve_sortie(old:Vector3,d:float,contact:Array):
 	if f.state=="dead":
 		if not f.mission_failed:
@@ -402,11 +429,15 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 		else: _debrief("clear" if ops.stars>0 else "lost")
 		return
 	if practice:
-		if f.recoveries>0 and f.state=="deck":
+		if f.recoveries>0 and f.state=="parked":
 			ops.grade(true)
 			_debrief("clear")
 		return
-	if not ops.done: return
+	if not ops.done:
+		if f.state=="parked" and f.begin_service(home):
+			guidance=false
+			guns_safe=true
+		return
 	if f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05):
 		ops.grade(f.state=="parked")
 		_debrief("clear")
@@ -415,6 +446,9 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 		_debrief("victory")
 
 func choose(i:int):
+	if mode=="hangar" and i==11:
+		online.open()
+		return
 	if i==(8 if mode=="hangar" else 6):
 		open_controls()
 		return
@@ -448,6 +482,8 @@ func choose(i:int):
 
 func _input(ev):
 	if headless and sim_only: return
+	if online!=null and online.handle(ev): return
+	if mode=="flying" and f.state=="service": return
 	if mode=="controls":
 		controls.handle(ev)
 		return
@@ -498,7 +534,7 @@ func _input(ev):
 		elif key in [KEY_ESCAPE,KEY_O]: close_chart()
 		else: chart.key(key)
 		return
-	if mode=="hangar" and key in [KEY_6,KEY_7]:
+	if mode=="hangar" and key in [KEY_6,KEY_7,KEY_8]:
 		choose(9+key-KEY_6)
 		return
 	if mode=="hangar" and key>=KEY_1 and key<=KEY_5:
@@ -518,6 +554,7 @@ func _input(ev):
 	flight_key(key)
 
 func flight_key(key:int):
+	if online!=null and online.active and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
 		KEY_0:
@@ -594,6 +631,7 @@ func wave_off():
 
 func _physics_process(d:float):
 	if sim_only: return
+	if online!=null and (mode=="connect" or online.active): online.poll()
 	if mode=="crash":
 		# Fast forward still integrates every collision at the normal physics rate.
 		var times:=1
@@ -652,7 +690,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	var before:String = f.state
 	f.step(d,home,throttle,turn,rudder,dive,boost,braking,guidance)
 	if before=="air" and f.state!="air": guidance=false
-	if before=="service" and f.state=="deck": apply_loadout()
+	if before=="service" and f.state=="deck": _finish_service()
 	if before!="air" and f.state=="air" and not practice and not ops.done:
 		navigate=false
 		if selected==home or not ops.visible_target(selected): selected=ops.recommended()
@@ -689,6 +727,7 @@ func sync_model():
 	_sync_wires()
 
 func _sync_wires():
+	if f.runway: return
 	var lift:=0.0
 	var pull:=0.0
 	match f.state:
@@ -700,8 +739,8 @@ func _sync_wires():
 			lift=1.0
 			pull=1.0
 		"service":
-			pull=smoothstep(8.5,10.0,f.timer)
-			lift=smoothstep(7.5,8.5,f.timer)
+			pull=smoothstep(Flight.SERVICE_UNHOOK,Flight.SERVICE_TIME,f.timer)
+			lift=smoothstep(Flight.SERVICE_FLAT,Flight.SERVICE_UNHOOK,f.timer)
 	var engaged:int=f.cable if pull>0.0 else -1
 	var guest:=false
 	if engaged<0 and not practice:
@@ -750,7 +789,7 @@ func _process(d:float):
 		sky.tick(t if mode!="hangar" else menu_time,cam.position)
 	sound.field(self,d)
 	ambience.step(self,d)
-	sound.motor(f.rpm,mode=="flying" and f.state!="service" and f.hp.engine>0 and f.fuel>0)
+	sound.motor(f.rpm,mode=="flying" and f.state not in ["service","queued","dead"] and f.hp.engine>0 and f.fuel>0)
 	ui.queue_redraw()
 
 func look(d:float):
@@ -773,7 +812,7 @@ func look(d:float):
 		cam.position=f.p+Vector3(12.4+phase*0.55,4.15+0.32*phase,-13.85+phase*0.45)
 		cam.look_at(to_global(f.p+Vector3(4.95,0.53,0)))
 		return
-	aircraft.visible=view!=1 or rear
+	aircraft.visible=(view!=1 or rear) and f.state not in ["queued","dead"]
 	# Let the boom trail a curved path, without delaying the pilot's sight,
 	# changing the aircraft transform or carrying drift into other views.
 	if d<=0 or f.state!="air" or view==1 or rear or zoom:

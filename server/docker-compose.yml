@@ -1,0 +1,27 @@
+services:
+  bluewake:
+    image: bluewake-server:0.8.0-test.1
+    platform: linux/amd64
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "27888:27888/udp"
+    environment:
+      BLUEWAKE_PORT: "27888"
+      BLUEWAKE_PASSWORD: "${BLUEWAKE_PASSWORD:?Set a room password in .env}"
+    healthcheck:
+      test: ["CMD-SHELL", "grep -Eq '^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-Fa-f]+:6CF0[[:space:]]' /proc/net/udp /proc/net/udp6 2>/dev/null"]
+      interval: 3s
+      timeout: 2s
+      start_period: 4s
+      retries: 4
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

@@ -230,7 +230,9 @@ func arrest():
 		tick(1)
 		if f.state!="wire": break
 	tick(24)
-	check(f.state=="parked" and f.recoveries==1 and neutral(),"stopped with surfaces centered")
+	check(f.state=="service" and f.recoveries==1 and f.brakes and is_zero_approx(f.ground_v) and neutral(),"stopped with surfaces centered during blackout")
+	tick(36)
+	check(f.state=="deck" and f.brakes and f.recoveries==1 and neutral(),"replacement aircraft starts with centered surfaces")
 
 func run():
 	g=Game.new()

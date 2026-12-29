@@ -1,5 +1,7 @@
 """Build a portable Blue Wake Windows x64 zip and verify the extracted game."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 import hashlib
 from pathlib import Path
 import re
@@ -12,8 +14,11 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 def run(exe, cwd, log, *args):
+    profile = log.parent / (log.stem + "-profile")
+    profile.mkdir(exist_ok=True)
     result = subprocess.run(
         [str(exe), "--headless", "--audio-driver", "Dummy", "--log-file", str(log), *args],
+        env=dict(os.environ, APPDATA=str(profile), LOCALAPPDATA=str(profile)),
         cwd=cwd, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     report = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
@@ -43,11 +48,13 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.7.0-test.1")
+    cli.add_argument("--version", default="0.8.0-test.1")
+    cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
+                     help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
     exe = options.godot.resolve(strict=True)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9a-zA-Z.-]+)?", options.version):
-        cli.error("Expected a version such as 0.7.0-test.1")
+        cli.error("Expected a version such as 0.8.0-test.1")
     if exe.stem.endswith("_console") or exe.with_suffix(".pck").exists():
         cli.error("Provide a standalone Godot Windows x64 editor executable without a companion PCK")
     dest = options.output.resolve()
@@ -65,6 +72,8 @@ def main():
         start = (docs / "start-here.txt").read_text(encoding="utf-8")
         write_txt(source / "先读我.txt", start.replace("{version}", options.version))
         manual = (docs / "flight-manual.md").read_text(encoding="utf-8").replace("**", "")
+        manual = re.sub(r"v\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?", "v" + options.version, manual, count=1)
+        manual = manual.replace("[Linux 部署说明](../server/README.md)", "Linux 服务端压缩包中的 README.md")
         manual = re.sub(r"(?m)^#+ ", "", manual)
         manual = re.sub(r"(?m)^\|[ \-:|]+\|\s*\n", "", manual)
         manual = "\n".join(row.strip("| ") if row.startswith("|") else row
@@ -89,7 +98,7 @@ def main():
         if "res://main.tscn" not in report:
             raise RuntimeError("Packaged game did not load its main scene")
         print("Boot OK", flush=True)
-        for suite, marker in [("regression", "RESULT "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
+        suites = [("regression", "RESULT "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
                               ("sortie_state", "SORTIE STATE "), ("wing_ai", "WING AI "),
                               ("handling", "HANDLING "), ("rudder", "RUDDER "),
                               ("flight_surfaces", "FLIGHT SURFACES "), ("crash", "CRASH "), ("naval", "NAVAL "),
@@ -101,12 +110,25 @@ def main():
                               ("fortifications", "FORTIFICATIONS "), ("land", "LAND "),
                               ("field_aa", "FIELD AA "), ("air_support", "AIR SUPPORT "),
                               ("deck_cycle", "DECK CYCLE "), ("air_battle", "AIR BATTLE "),
-                              ("island_sortie", "ISLAND SORTIES 4 / 4")]:
+                              ("island_sortie", "ISLAND SORTIES 4 / 4"),
+                              ("runway", "RUNWAY "), ("net_combat", "NET COMBAT "),
+                              ("net_match", "NET MATCH "), ("net_fragments", "NET FRAGMENTS ")]
+
+        def verify_suite(suite, marker):
             report = run(app, game, work / f"{suite}.log",
                          "--script", str(PROJECT / "tests" / f"{suite}.gd"))
             if marker not in report:
                 raise RuntimeError(report)
             print(next(line for line in report.splitlines() if marker in line), flush=True)
+
+        # Queue full-length sorties first. Workers have isolated user data,
+        # and every suite reads the same unmodified extracted binary and pack.
+        heavy = ["island_sortie", "operations", "fleet", "mission", "deck_cycle"]
+        suites.sort(key=lambda s: heavy.index(s[0]) if s[0] in heavy else len(heavy))
+        with ThreadPoolExecutor(max_workers=options.jobs) as pool:
+            results = [pool.submit(verify_suite, *entry) for entry in suites]
+            for result in as_completed(results):
+                result.result()
         (work / name).replace(archive)
     checksum = digest(archive)
     dest.joinpath(name + ".sha256").write_bytes(f"{checksum}  {name}\n".encode("ascii"))

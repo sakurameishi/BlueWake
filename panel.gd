@@ -65,6 +65,7 @@ func button_rect(i:int) -> Rect2:
 	if i==6 and g.mode=="pause": return Rect2(753,101,231,56)
 	if i==7: return Rect2(783,49,364,52)
 	if g.mode=="hangar":
+		if i==11: return Rect2(525,567,325,51)
 		if i in [9,10]: return Rect2(525,430+(i-9)*63,325,55)
 		return Rect2(82,430+i*47,425,42)
 	if g.mode=="pause": return Rect2(152,513+i*61,342,48)
@@ -74,7 +75,7 @@ func button_at(p:Vector2) -> int:
 	if g.mode=="hangar" and button_rect(8).has_point(p): return 8
 	if g.mode=="hangar" and button_rect(7).has_point(p): return 7
 	if g.mode=="hangar":
-		for i in [9,10]:
+		for i in [9,10,11]:
 			if button_rect(i).has_point(p): return i
 	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost","reserve","victory"] else 3)):
 		if button_rect(i).has_point(p): return i
@@ -96,13 +97,20 @@ func button(i:int,title:String,key:String):
 func _draw():
 	draws+=1
 	if g==null or not g.f: return
+	if g.mode=="flying" and g.f.state=="service" and (g.online==null or not g.online.active or g.online.state.winner<0):
+		draw_rect(get_viewport_rect(),Color.BLACK)
+		return
 	hovered=g.pilot.cursor if g.pilot.menu_active else button_at(get_local_mouse_position())
 	match g.mode:
 		"hangar": hangar()
 		"chart": g.chart.draw(self)
 		"pause": manual()
 		"clear","lost","reserve","victory": result()
-		"flying": instruments()
+		"flying":
+			if g.online!=null and g.online.active:
+				if g.f.state not in ["dead","queued"] and g.online.state.winner<0: instruments()
+				g.online.draw_overlay(self)
+			else: instruments()
 		"controls": g.controls.draw(self)
 		"crash": crash_view()
 
@@ -162,8 +170,9 @@ func hangar():
 	txt(85,303,"1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	var brief:String=Ops.BRIEF[code]
 	if g.japanese and code in Ops.LAND: brief="守住"+Ops.NAMES[code]+"的三处阵地，击退登陆部队"
+	if hovered==11: brief="航母决战或机场空战，双方各四架，AI 补位"
 	txt(85,344,brief,21,IVORY,bold)
-	txt(85,382,"每关 3 架飞机，完成目标即可获胜，返舰自选。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
+	txt(85,382,"输入服务器地址和房间口令加入。" if hovered==11 else "每关 3 架飞机，完成目标即可获胜，返舰自选。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
 	for i in codes.size():
 		var title:String=Ops.NAMES[codes[i]]
 		if codes[i]!="training": title+="   ·   "+["对舰","防空","护航","侦察","海战"][i]
@@ -179,14 +188,20 @@ func hangar():
 		button(9+j,Ops.NAMES[campaign]+"   ·   "+("二月" if j==0 else "四月"),str(j+6))
 		for k in g.records.get(g.record_id(campaign),0):
 			gem(Vector2(729+k*14,button_rect(9+j).get_center().y),4,INK if hovered==9+j else GOLD,2)
+	button(11,"联机对战   ·   4 对 4","8")
 	button(6,"结束游戏","")
 	txt(84,785,"M  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     F2 操纵设置     /     F3 画质",15,DIM)
 	plaque(708,631,662,116,Color("081c2be3"))
 	box(708,631,4,116,GOLD)
+	if hovered==11:
+		txt(738,664,"多人对战    /    海空战区",17,GOLD,bold)
+		txt(738,697,"击沉敌方航母，或从陆地机场起飞争夺制空权。",17,IVORY)
+		txt(738,727,"损失后 10 秒补机    ·    安全降落后 1 秒换机",15,DIM)
+		return
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.7.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.8.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -195,7 +210,7 @@ func manual():
 	txt(152,146,"飞行暂停",36,IVORY,bold)
 	txt(153,181,"FLIGHT MANUAL    /    27",16,GOLD,digits)
 	txt(153,246,"返 航 程 序",19,BLUE,bold)
-	var notes = ["01   N 标出母舰及舰尾进场点","02   从舰尾向北对正，航向 000°","03   减速至约 184 km/h，放轮、襟翼、钩","04   瞄准舰艉白线内侧，下沉率约 3 m/s","05   漏索立刻全油门，挂索停稳按 R"]
+	var notes = ["01   N 标出母舰及舰尾进场点","02   从舰尾向北对正，航向 000°","03   减速至约 184 km/h，放轮、襟翼、钩","04   瞄准舰艉白线内侧，下沉率约 3 m/s","05   漏索全油门复飞，停稳自动换机或结算"]
 	for i in notes.size(): txt(153,289+38*i,notes[i],16,IVORY)
 	button(0,"继续飞行","ESC")
 	button(1,"结算胜利" if g.ops.stars>0 else "重新开始本关","R")
@@ -387,6 +402,9 @@ func stores():
 			txt(x+37,753,["","127 mm","250 kg","直航"][i],14,DIM)
 
 func status_panel():
+	if g.online!=null and g.online.active:
+		g.online.draw_status(self)
+		return
 	var f=g.f
 	var w=g.war
 	var o=g.selected
@@ -549,7 +567,7 @@ func markers():
 		else:
 			for z in [1350,1000,700,470,290,166]:
 				if diff.z<z+60: continue
-				var height:float=17.55+(z-98)*0.079
+				var height:float=17.55+maxf(0,z-(425 if f.runway else 98))*0.079
 				var center:Vector3=g.home.pos+Vector3(0,height,z)
 				var a:=projection(center+Vector3.LEFT*10)
 				var b:=projection(center+Vector3.RIGHT*10)
@@ -637,6 +655,11 @@ func landing():
 	var f=g.f
 	var diff:Vector3=f.p-g.home.pos
 	var high:float=diff.y-17.55-maxf(0,(diff.z-98)*0.079)
+	if f.runway:
+		plaque(436,129,568,76)
+		txt(720,157,"对准跑道 000°    中线 %+.1f m    下沉 %.1f m/s" % [diff.x,-f.vel.y],17,IVORY,bold,1)
+		txt(720,186,"G 放轮   F 放襟翼   触地后减油门并按住 B 轮刹   无需尾钩",16,GOLD,regular,1)
+		return
 	if diff.z>2700 or diff.z<120 or absf(diff.x)>330 or absf(f.heading)>0.64:
 		txt(720,159,"绕到舰尾绿色进场点  /  高度 136 m  ·  向北 000° 对正",16,GOOD,bold,1,true)
 		return
@@ -673,18 +696,16 @@ func instruments():
 	match f.state:
 		"deck":
 			tip=("右摇杆推满油门，再按 A 松开轮刹" if g.pilot.menu_active else "按住 Shift 推满油门，再按 B 松开轮刹") if f.brakes else "保持全油门，达到离舰速度后自动抬头"
+			if f.runway and not f.brakes: tip="保持全油门，沿跑道加速后自动抬头"
 			if f.brakes and not g.practice:
 				var y:=524 if g.view==1 else 624
 				var bind:="按下左摇杆" if g.pilot.menu_active else "J"
 				var order:="Back" if g.pilot.menu_active else "O"
-				txt(720,y,bind+"  挂载 · "+g.loadout_name()+"    /    "+order+"  战术图与友机派遣",16,IVORY,bold,1,true)
-		"rollout": tip="等待挂索   /   若漏索，按住 Shift 立即复飞"
+				var stores_info:String="机场截击 · 机炮与火箭" if f.runway else bind+"  挂载 · "+g.loadout_name()
+				txt(720,y,stores_info+"    /    "+order+("  战绩" if g.online!=null and g.online.active else "  战术图与友机派遣"),16,IVORY,bold,1,true)
+		"rollout": tip="收油并按住轮刹至停稳   /   全油门复飞" if f.runway else "等待挂索   /   若漏索，按住 Shift 立即复飞"
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
-		"parked": tip="已停稳   /   按 "+("A" if g.pilot.menu_active else "R")+" 关车、维修并重新挂载"
-		"service":
-			tip=("检查机体及修复" if f.timer>5 else "拖回起飞位并补充挂载")+"    %.1f s" % f.timer
-			box(489,585 if g.view==1 else 678,462,4,GRID)
-			box(489,585 if g.view==1 else 678,462*(1-f.timer/10),4,GOOD)
+		"parked": tip="阻拦完成  /  飞机已停稳"
 		"air":
 			if f.stall>0.15: tip="失速警告   /   压低机头，推满油门"
 			elif f.p.y<18 and f.vel.y< -1.8: tip="高度过低  /  拉起"

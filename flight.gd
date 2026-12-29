@@ -9,6 +9,16 @@ const AXLES := [Vector3(-1.66,-1.365,-1.22), Vector3(1.66,-1.365,-1.22), Vector3
 const RADII := Vector3(0.351,0.351,0.201)
 const STROKE := Vector3(0.25,0.25,0.145)
 const WIRES = [99.0, 89.0, 79.0, 69.0, 59.0]
+# Remaining seconds. The hook lets go after 0.25 s and the pendants
+# reach the deck after 0.50 s, before the next aircraft is spotted.
+const SERVICE_TIME := 1.0
+const SERVICE_UNHOOK := 0.75
+const SERVICE_FLAT := 0.5
+const RUNWAY_HALF_WIDTH := 36.0
+const RUNWAY_HALF_LENGTH := 630.0
+const AIRFIELD_HALF_WIDTH := 220.0
+const AIRFIELD_HALF_LENGTH := 730.0
+const RUNWAY_AMMO := {"gun":720, "rocket":4, "bomb":0, "torpedo":0}
 const PURCHASE_X := 15.26
 const WIRE_Y := 16.12
 const WIRE_RADIUS := 0.024
@@ -39,6 +49,7 @@ var rudder_angle := 0.0
 var slip := 0.0
 var yaw_rate := 0.0
 var japanese := false
+var runway := false
 var mission_failed := false
 # Keys and stick fly a continuous turn. While rolling out the pointer rides
 # the current track, until the mouse or approach director gives a new course.
@@ -94,7 +105,9 @@ var message := ""
 var message_time := 0.0
 
 func respot(home, practice := false):
-	p = home.pos + Vector3(0, HEIGHT, 107)
+	p = home.pos + Vector3(0, HEIGHT, 525 if runway else 107)
+	timer = 0.0
+	reason = ""
 	pitch = 0
 	bank = 0
 	roll_rate = 0
@@ -118,7 +131,7 @@ func respot(home, practice := false):
 	cable = -1
 	fuel = 1
 	hp = HEALTH.duplicate()
-	ammo = FULL.duplicate()
+	ammo = RUNWAY_AMMO.duplicate() if runway else FULL.duplicate()
 	brakes = true
 	state = "deck"
 	vel = home.vel
@@ -144,8 +157,8 @@ func respot(home, practice := false):
 		power = 0.24
 		pitch = deg_to_rad(-3.55)
 		target_p = pitch
-		hook_cmd = 1
-		hook = 1
+		hook_cmd = 0 if runway else 1
+		hook = hook_cmd
 		brakes = false
 		vel = Vector3(0, sin(pitch), -cos(pitch)) * speed
 		launches = 1
@@ -179,14 +192,20 @@ func die(why:String):
 	state = "dead"
 	reason = why
 
-func operate(key, home):
-	if key == KEY_R and state == "parked":
-		if not home.usable():
-			notify("飞行甲板损毁，无法整备")
-			return
-		timer = 10.0
-		state = "service"
-		return
+func begin_service(home) -> bool:
+	# Only the player controller requests an exchange. AI pilots use the
+	# same arrestment physics but have a separate tow and service queue.
+	if state != "parked" or recoveries < 1: return false
+	if runway:
+		var loc:Vector3=p-home.pos
+		if absf(loc.x)>RUNWAY_HALF_WIDTH or absf(loc.z)>RUNWAY_HALF_LENGTH: return false
+	elif cable < 0 or cable >= WIRES.size(): return false
+	if not brakes or not is_zero_approx(ground_v) or mission_failed or not home.usable(): return false
+	timer = SERVICE_TIME
+	state = "service"
+	return true
+
+func operate(key, _home):
 	if state == "deck":
 		if key == KEY_B: brakes = !brakes
 		if key == KEY_F: flap_cmd = 1 - flap_cmd
@@ -198,7 +217,8 @@ func operate(key, home):
 			elif speed > 100 and gear_cmd < 0.5: notify("放轮限速  360 km/h")
 			else: gear_cmd = 1 - gear_cmd
 		KEY_H:
-			if hp.hook < 0.12: notify("尾钩损毁")
+			if runway: notify("陆地跑道使用轮刹，无需尾钩")
+			elif hp.hook < 0.12: notify("尾钩损毁")
 			else: hook_cmd = 1 - hook_cmd
 		KEY_F:
 			if speed > 101 and flap_cmd < 0.5: notify("襟翼限速  364 km/h")
@@ -239,6 +259,7 @@ func hook_eye() -> Vector3:
 	return body * (HOOK_HINGE + HOOK_EYE.rotated(Vector3.RIGHT,hook_angle()))
 
 func _sweep_wire(a:Vector3,b:Vector3) -> void:
+	if runway: return
 	# Both endpoints are in the moving deck frame. Test the jaw at the
 	# crossing instant, even when it travels much farther than a cable
 	# diameter within a physics step. A crossing from ahead cannot seat.
@@ -414,7 +435,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	var old := p
 	var was_rolling := state=="rollout"
 	var jaw_before := Vector3.ZERO
-	if was_rolling:
+	if was_rolling and not runway:
 		_deck_origin = home.pos-home.vel*d
 		jaw_before = old-_deck_origin+hook_eye()
 	_deck_origin = home.pos
@@ -422,6 +443,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	gear = move_toward(gear,gear_cmd,0.48*d)
 	flaps = move_toward(flaps,flap_cmd,0.65*d)
 	hook = move_toward(hook,hook_cmd,0.9*d)
+	if runway and was_rolling: brakes = airbrake
 	if state in ["air","deck","rollout"]:
 		power = 1 if boost else clampf(power + throttle * 0.49*d, 0,1)
 	else:
@@ -446,7 +468,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		_move_surfaces(d,aileron if free_controls else 0.0,elevator if free_controls else 0.0)
 		_travel(d,lateral_axis(rudder) if free_controls else 0.0)
 		if home.sinking:
-			fail("母舰沉没")
+			fail("机场不可用" if runway else "母舰沉没")
 			return
 		p += home.vel*d
 		var z0:float = p.z - home.pos.z
@@ -460,14 +482,36 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			p.z -= ground_v*d
 			var z:float = p.z - home.pos.z
 			_ride(d,ground_v)
-			if state == "rollout":
+			if runway and was_rolling:
+				if absf(p.x-home.pos.x)>RUNWAY_HALF_WIDTH or z>RUNWAY_HALF_LENGTH:
+					die("滑出跑道")
+					return
+				if z>=-RUNWAY_HALF_LENGTH and brakes and ground_v<=0.05:
+					ground_v = 0.0
+					speed = 0.0
+					vel = Vector3.ZERO
+					state = "parked"
+					recoveries += 1
+					notify("跑道着陆，飞机已停稳",2)
+					return
+			elif state == "rollout":
 				_sweep_wire(jaw_before,p-_deck_origin+hook_eye())
-			if state == "rollout" and z < 52 and z0 >= 52: notify("漏索！按住 Shift 全油门复飞",5.0)
+			if not runway and state == "rollout" and z < 52 and z0 >= 52: notify("漏索！按住 Shift 全油门复飞",5.0)
 			if state in ["deck","rollout"]:
-				if z < -126 or (speed > stall_speed()+6 and (z < -82 or target_p > 0.06) and (state=="deck" or z < 47)):
-					if speed < stall_speed()+1:
+				var rotate:bool
+				if runway:
+					# A runway has no bow or carrier headwind. A touchdown at
+					# approach speed alone must never trigger immediate liftoff.
+					rotate = not brakes and speed>=maxf(50.0,stall_speed()+8) and (state=="deck" or power>=0.85)
+					if z < -RUNWAY_HALF_LENGTH and not rotate:
+						die("冲出跑道")
+						return
+				else:
+					rotate = z < -126 or (speed > stall_speed()+6 and (z < -82 or target_p > 0.06) and (state=="deck" or z < 47))
+					if rotate and speed < stall_speed()+1:
 						die("离舰空速不足，坠入海面")
 						return
+				if rotate:
 					state = "air"
 					launches += 1
 					target_p = clampf(maxf(target_p,0.115),0,0.24)
@@ -477,7 +521,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 					p.y += 0.01
 					vel = forward()*speed
 					since_launch = 0
-					notify("离舰  /  G 收轮   F 收襟翼   X 改平",5)
+					notify(("离地" if runway else "离舰")+"  /  G 收轮   F 收襟翼   X 改平",5)
 		elif state == "wire":
 			ground_v = move_toward(ground_v,0,19.0*d)
 			p.z -= ground_v*d
@@ -488,23 +532,21 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				state = "parked"
 				recoveries += 1
 				brakes = true
-				notify("阻拦完成   /   R  关车整备",6)
+				notify("挂索成功，飞机已停稳",2)
 		elif state == "service":
-			timer -= d
-			if timer <= 8.5:
+			if not home.usable():
+				fail("机场不可用" if runway else "母舰飞行甲板失去作业能力")
+				return
+			timer = maxf(0.0,timer-d)
+			if timer <= SERVICE_UNHOOK:
 				cable = -1
 				hook_cmd = 0
-			p.x = move_toward(p.x,home.pos.x,d*1.8)
-			if timer < 5.0: p.z = move_toward(p.z,home.pos.z+107,d*25)
-			if timer <= 0:
-				var phase := wheel_angle
+			if is_zero_approx(timer):
 				respot(home)
-				wheel_angle = phase
-				notify("整备完毕  /  可再次起飞")
+				notify("新机就位  /  松开轮刹后可再次起飞")
 				return
 		if not was_rolling and state in ["wire","parked","service"]:
-			var towing:float = (z0-(p.z-home.pos.z))/maxf(d,0.00001)
-			_ride(d,towing if state=="service" else ground_v)
+			_ride(d,ground_v)
 		return
 	since_launch += d
 	_depart_age += d
@@ -537,18 +579,22 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	p += vel*d
 	attitude()
 	var loc:Vector3 = p-home.pos
-	if absf(loc.x) < 18.4 and absf(loc.z) <= 127 and not home.sinking:
-		if loc.x > 10.0 and loc.z > -24 and loc.z < 9 and p.y<37:
+	var over_surface:bool=absf(loc.x)<18.4 and absf(loc.z)<=127 and not home.sinking
+	if runway: over_surface=absf(loc.x)<=AIRFIELD_HALF_WIDTH and absf(loc.z)<=AIRFIELD_HALF_LENGTH
+	if over_surface:
+		if not runway and loc.x > 10.0 and loc.z > -24 and loc.z < 9 and p.y<37:
 			die("撞击舰岛")
 			return
 		var contact := contact_height()
 		if loc.y <= contact:
 			touchdown = -vel.y
-			if old.y < HEIGHT-0.05 or not home.usable() or absf(loc.x)>13.3:
+			if runway and (absf(loc.x)>RUNWAY_HALF_WIDTH or absf(loc.z)>RUNWAY_HALF_LENGTH or old.y-home.pos.y<HEIGHT-0.05 or not home.usable()):
+				die("撞击机场地面或损毁的跑道")
+			elif not runway and (old.y < HEIGHT-0.05 or not home.usable() or absf(loc.x)>13.3):
 				die("撞击舰体或破损甲板")
 			elif gear<0.96 or hp.gear < 0.12: die("起落架未锁定或已损毁")
-			elif touchdown > 5.7 or absf(bank)>0.22: die("重着舰  /  下沉过快或坡度过大")
-			elif absf(heading)>0.17 or speed>68: die("偏航或超速冲出甲板")
+			elif touchdown > 5.7 or absf(bank)>0.22: die("重着陆  /  下沉过快或坡度过大" if runway else "重着舰  /  下沉过快或坡度过大")
+			elif absf(heading)>0.17 or speed>68: die("跑道偏航或超速" if runway else "偏航或超速冲出甲板")
 			else:
 				state = "rollout"
 				_arrival = body
@@ -568,8 +614,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				target_h = 0
 				target_p = 0
 				ground_v = maxf(0, home.vel.z-vel.z)
-				brakes = false
+				brakes = runway and airbrake
 				_ride(elapsed,ground_v)
-				if hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！按住 Shift 立即复飞",5.0)
+				if runway: notify("接地后按住轮刹，停稳换机",5.0)
+				elif hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！按住 Shift 立即复飞",5.0)
 			return
 	if p.y <= 1.35: die("撞入海面")

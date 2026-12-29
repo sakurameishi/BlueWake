@@ -160,27 +160,33 @@ func arrest(training:bool):
 				caught=true
 				check_v(1.0,label+"catch")
 			stable=stable and correct_set(f.cable,true)
-		if f.state in ["dead","parked"] or f.launches>1: break
-	check(stable and caught and f.state=="parked" and f.recoveries==1 and f.ground_v<0.06,label+"complete arrest")
-	if f.state!="parked": return
+		if f.state in ["dead","parked","service"] or f.launches>1: break
+	check(stable and caught and f.recoveries==1 and f.ground_v<0.06,label+"complete arrest")
 	check_v(1.0,label+"parked")
-	if not training:
-		var independent:=true
-		for line in g.flagship.model._wires: independent=independent and not line.visible
-		check(independent,"arrestment does not raise the other carrier's pendants")
-	check(remaining<Flight.FULL.gun and f.ammo.gun==remaining,label+"no automatic replenishment")
-	g.flight_key(KEY_R)
-	advance(45)
-	check_v(0.5,label+"retracting")
-	advance(75)
+	if training:
+		check(g.mode=="clear" and f.state=="parked" and f.ammo.gun==remaining,"training scores actual landing before any service")
+		return
+	var independent:=true
+	for line in g.flagship.model._wires: independent=independent and not line.visible
+	check(independent,"arrestment does not raise the other carrier's pendants")
+	check(remaining<Flight.FULL.gun and f.ammo.gun==remaining and f.state=="service",label+"blackout starts only after stopping")
+	f.hp.left=0.28
+	f.fuel=0.27
+	g.reserves=1
+	f.aces=3
+	var battle=g.war
+	var clock:float=g.seconds
+	advance(8)
+	check_v(smoothstep(0.75,1.0,f.timer),label+"retracting")
+	advance(12)
 	var y:float=g.home.model._wires[0].position.y
 	check(f.state=="service" and correct_set(-1,true) and y<0 and y>16.0-Flight.WIRE_Y-Flight.WIRE_RADIUS,label+"V released before lowering")
-	advance(60)
-	check(f.state=="service" and correct_set(-1,false) and f.ammo.gun==remaining,label+"lowered during servicing")
-	advance(421)
+	advance(39)
+	check(f.state=="service" and correct_set(-1,false) and f.ammo.gun==remaining and f.hp.left<0.30,label+"not a frame early")
+	advance(1)
 	check(f.state=="deck" and f.cable==-1 and f.hook==0 and f.ammo.gun==Flight.FULL.gun and correct_set(-1,false),label+"ready for next sortie, wires hidden")
-	if training: check(g.mode=="clear","training ends only after service")
-	else: takeoff()
+	check(f.hp.left==1 and f.fuel==1 and f.brakes and g.reserves==1 and f.aces==3 and g.war==battle and absf(g.seconds-clock-1)<0.001,label+"one second later, fresh aircraft and same combat")
+	takeoff()
 
 func bolter():
 	g.restart(true)

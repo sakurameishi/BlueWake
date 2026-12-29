@@ -87,7 +87,8 @@ func run():
 	listen()
 	check(mix._wind.stream_paused,"chart freezes sound")
 	g.close_chart()
-	g.restart(true)
+	g.restart(false)
+	g.f.respot(g.home,true)
 	frames(2)
 	g.home.fire=1
 	g.f.p=g.home.pos+Vector3(0,17.57,112)
@@ -99,10 +100,10 @@ func run():
 	check(recent("touch") and g.f.state=="rollout","tire touchdown")
 	frames(39)
 	check(deck.beds.fire.playing and g.f.state=="wire","arresting and nearby fire")
-	frames(180)
-	g.flight_key(KEY_R)
-	frames(2)
-	check(recent("service"),"service tools")
+	for i in 180:
+		frames(1)
+		if g.f.state=="service": break
+	check(g.f.state=="service" and recent("service"),"automatic service tools after arrest")
 	mix.toggle()
 	check(not deck.beds.hull.playing and not deck.beds.ocean.playing,"mute clears beds")
 	await create_timer(0.16).timeout

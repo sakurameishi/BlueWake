@@ -1,0 +1,201 @@
+extends RefCounted
+const VERSION:=2
+const PORT:=27888
+const SLOTS:=4
+const WEAPONS:=["rocket","bomb","torpedo"]
+const GEAR:=["engine","left","right","tail","gear","hook","fuel","guns"]
+const PARTS:=["bridge","aa","guns","deck","bow","stern","engine","magazine"]
+const SNAP:=20
+const MAX_BYTES:=96000
+
+# ENet's unreliable transport can discard a frame on any lost fragment. Keep
+# each datagram below the path MTU and never block newer worlds waiting for it.
+const FRAGMENT:=43
+const HEADER:=10 # marker, tick (u32), total compressed bytes (u32), chunk (u8)
+const DATAGRAM:=1150
+const PAYLOAD:=DATAGRAM-HEADER
+const MAX_PENDING:=4
+const TTL_MS:=300
+var pending:={}
+
+static func fragment(packet:PackedByteArray,tick:int)->Array[PackedByteArray]:
+	var result:Array[PackedByteArray]=[]
+	if packet.size()<8 or packet.size()>MAX_BYTES or tick<0 or tick>0xffffffff: return result
+	for offset in range(0,packet.size(),PAYLOAD):
+		var part:=PackedByteArray()
+		part.resize(HEADER)
+		part[0]=FRAGMENT
+		part.encode_u32(1,tick)
+		part.encode_u32(5,packet.size())
+		part[9]=result.size()
+		part.append_array(packet.slice(offset,offset+PAYLOAD))
+		result.append(part)
+	return result
+
+func expire(now:int,last_tick:int):
+	for key in pending.keys():
+		if key<=last_tick or now>=pending[key].deadline: pending.erase(key)
+
+func receive(part:PackedByteArray,now:int,last_tick:int,kind:String)->Dictionary:
+	expire(now,last_tick)
+	if part.size()<=HEADER or part.size()>DATAGRAM or part[0]!=FRAGMENT: return {}
+	var tick:=part.decode_u32(1)
+	var size:=part.decode_u32(5)
+	var index:=part[9]
+	var offset:=index*PAYLOAD
+	if tick<=last_tick or size<8 or size>MAX_BYTES or offset>=size: return {}
+	if part.size()!=HEADER+mini(PAYLOAD,size-offset): return {}
+	if index==0 and (part[HEADER]!=42 or part.decode_u32(HEADER+1)>MAX_BYTES): return {}
+	if not pending.has(tick):
+		if pending.size()>=MAX_PENDING:
+			var oldest:int=pending.keys().min()
+			if tick<=oldest: return {}
+			pending.erase(oldest)
+		pending[tick]={"total":size,"deadline":now+TTL_MS,"chunks":{}}
+	var entry:Dictionary=pending[tick]
+	if entry.total!=size or entry.chunks.has(index): return {}
+	entry.chunks[index]=part.slice(HEADER)
+	if entry.chunks.size()*PAYLOAD<size: return {}
+	pending.erase(tick)
+	var packet:=PackedByteArray()
+	for i in entry.chunks.size(): packet.append_array(entry.chunks[i])
+	var state:=decode(packet)
+	if not valid_world(state,tick,kind): return {}
+	expire(now,tick)
+	return state
+
+static func integer(value,low:int,high:int)->bool:
+	return (value is int or value is float) and is_finite(value) and value>=low and value<=high and value==int(value)
+
+static func _row(row,count:int,low:int,high:int)->bool:
+	if not row is Array or row.size()!=count: return false
+	for value in row:
+		if not integer(value,low,high): return false
+	return true
+
+static func _point(row)->bool:
+	return _row(row,3,-100000000,100000000)
+
+const PLANE_STATES:=["air","deck","queued","dead","rollout","wire","parked","service"]
+const HULLS:=["carrier","carrier","battleship","cruiser","destroyer","battleship","cruiser","destroyer"]
+const PROJECTILES:=["gun","rocket","bomb","torpedo","aa","shell"]
+const EFFECTS:=["gun","hit","boom","release","flak","splash","heavy"]
+
+# The renderer indexes seats, weapons, gear and cables directly. Reject the
+# entire frame before publishing any part of it, including sounds and events.
+static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
+	if not integer(state.get("tick"),tick,tick) or not integer(state.get("round"),1,2147483647): return false
+	if not integer(state.get("time"),0,2147483647) or not integer(state.get("reset"),0,60): return false
+	if not integer(state.get("winner"),-1,2) or not _row(state.get("score"),2,0,2147483647): return false
+	if not state.get("planes") is Array or state.planes.size()!=SLOTS*2: return false
+	for i in state.planes.size():
+		var a=state.planes[i]
+		if not a is Dictionary or not integer(a.get("id"),i+1,i+1) or not a.get("s") is String or a.s not in PLANE_STATES: return false
+		if not a.get("bot") is bool or not a.get("hot") is bool or not a.get("br") is bool: return false
+		if not _point(a.get("p")) or not _point(a.get("v")): return false
+		if not _row(a.get("a"),4,0,1000) or not _row(a.get("hp"),GEAR.size(),0,1000): return false
+		if not integer(a.get("c"),-1,4) or not integer(a.get("load"),0,2): return false
+		for field in ["k","d","gen","land"]:
+			if not integer(a.get(field),0,2147483647): return false
+		if not integer(a.get("n"),-1,2147483647): return false
+		for field in ["h","t","b","yaw","r","g","l","o","z","fuel","heat","w","power"]:
+			if not integer(a.get(field),-1000000,1000000): return false
+	var fleet:=kind=="fleet"
+	if not state.get("ships") is Array or state.ships.size()!=(HULLS.size() if fleet else 2): return false
+	for i in state.ships.size():
+		var s=state.ships[i]
+		var side:int=i if i<2 else int(i>=5)
+		if not s is Dictionary or not integer(s.get("team"),side,side) or not s.get("k") is String: return false
+		if s.k!=(HULLS[i] if fleet else "airfield"): return false
+		if not _point(s.get("p")) or not _point(s.get("v")) or not _point(s.get("target")): return false
+		if not s.get("sink") is bool or not _row(s.get("parts"),PARTS.size(),0,1000): return false
+		if not integer(s.get("hp"),0,1000) or not integer(s.get("fire"),0,1000) or not integer(s.get("flood"),0,5000): return false
+	if not state.get("shots") is Array or state.shots.size()>90: return false
+	for s in state.shots:
+		if not s is Array or s.size()!=5 or not s[2] is String or s[2] not in PROJECTILES: return false
+		if not integer(s[0],1,2147483647) or not integer(s[1],0,1) or not _point(s[3]) or not _point(s[4]): return false
+	if not state.get("events") is Array or state.events.size()>128: return false
+	for e in state.events:
+		if not e is Array or e.size()!=3 or not e[0] is String or e[0] not in EFFECTS or not _point(e[1]) or not integer(e[2],0,SLOTS*2): return false
+	return true
+
+static func proof(password:String,nonce:String,kind:String)->String:
+	var message:=("BlueWake/%d/%s/%s"%[VERSION,nonce,kind]).to_utf8_buffer()
+	return Crypto.new().hmac_digest(HashingContext.HASH_SHA256,password.to_utf8_buffer(),message).hex_encode()
+
+static func small(msg:Array)->PackedByteArray:
+	return JSON.stringify(msg).to_utf8_buffer()
+
+static func read(packet:PackedByteArray)->Array:
+	if packet.is_empty() or packet.size()>512 or packet[0]!=91: return []
+	var obj=JSON.parse_string(packet.get_string_from_utf8())
+	return obj if obj is Array else []
+
+static func world(msg:Dictionary)->PackedByteArray:
+	var raw:=JSON.stringify(msg).to_utf8_buffer()
+	var packet:=PackedByteArray()
+	packet.resize(5)
+	packet[0]=42
+	packet.encode_u32(1,raw.size())
+	packet.append_array(raw.compress(FileAccess.COMPRESSION_DEFLATE))
+	return packet
+
+static func decode(packet:PackedByteArray)->Dictionary:
+	if packet.size()<8 or packet.size()>MAX_BYTES or packet[0]!=42: return {}
+	var size:=packet.decode_u32(1)
+	if size<10 or size>MAX_BYTES: return {}
+	var raw:=packet.slice(5).decompress(size,FileAccess.COMPRESSION_DEFLATE)
+	if raw.size()!=size: return {}
+	var data=JSON.parse_string(raw.get_string_from_utf8())
+	if data is Dictionary and data.get("planes") is Array and data.get("ships") is Array and data.get("shots") is Array and data.get("events") is Array: return data
+	return {}
+
+static func send(net:ENetMultiplayerPeer,id:int,data:PackedByteArray,reliable:=false):
+	if net.get_connection_status()!=MultiplayerPeer.CONNECTION_CONNECTED: return
+	net.set_target_peer(id)
+	net.transfer_mode=MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
+	net.put_packet(data)
+
+static func xyz(v:Vector3)->Array:
+	return [roundi(v.x*100),roundi(v.y*100),roundi(v.z*100)]
+
+static func vec(a:Array)->Vector3:
+	return Vector3(a[0],a[1],a[2])*0.01
+
+static func meters(parts:Dictionary,keys:Array)->Array:
+	var row:=[]
+	for key in keys: row.append(roundi(parts.get(key,1.0)*1000))
+	return row
+
+static func fill(parts:Dictionary,keys:Array,values:Array):
+	for i in mini(keys.size(),values.size()): parts[keys[i]]=values[i]*0.001
+
+static func aircraft(a:Dictionary)->Dictionary:
+	var f=a.f
+	return {"id":a.id,"bot":a.bot,"k":a.kills,"d":a.deaths,"s":f.state,
+		"p":xyz(f.p),"v":xyz(f.vel),"h":roundi(f.heading*10000),"t":roundi(f.pitch*10000),
+		"b":roundi(f.bank*10000),"r":roundi(f.rpm*100),"g":roundi(f.gear*100),
+		"l":roundi(f.flaps*100),"o":roundi(f.hook*100),"c":f.cable,"z":roundi(f.ground_v*100),
+		"a":[f.ammo.gun,f.ammo.rocket,f.ammo.bomb,f.ammo.torpedo],"hp":meters(f.hp,GEAR),
+		"fuel":roundi(f.fuel*10000),"heat":roundi(a.get("heat",0.0)*100),
+		"hot":a.get("overheated",false),"w":roundi((f.timer if f.state=="service" else a.wait)*1000),
+		"n":a.seq,"gen":a.generation,"br":f.brakes,"yaw":roundi(f.rudder_angle*1000),
+		"load":a.loadout,"power":roundi(f.power*1000),"land":f.recoveries}
+
+static func snapshot(room)->PackedByteArray:
+	var planes:=[]
+	var ships:=[]
+	var shots:=[]
+	var events:=[]
+	for a in room.players.values(): planes.append(aircraft(a))
+	for s in room.combat.ships:
+		ships.append({"k":s.kind,"team":s.team,"p":xyz(s.pos),"v":xyz(s.vel),"sink":s.sinking,
+			"hp":roundi(s.hp*1000),"parts":meters(s.parts,PARTS),"target":xyz(s.target),
+			"fire":roundi(s.fire*1000),"flood":roundi(s.flood*1000)})
+	for s in room.combat.shots:
+		shots.append([s.id,s.team,s.k,xyz(s.pos),xyz(s.v)])
+	for e in room.combat.events:
+		events.append([e[0],xyz(e[1]),e[2]])
+	room.combat.events.clear()
+	return world({"tick":room.tick,"time":roundi(room.elapsed*1000),"score":room.score,"winner":room.winner,
+		"round":room.round_id,"planes":planes,"ships":ships,"shots":shots,"events":events,"reset":ceili(room.restart_in)})

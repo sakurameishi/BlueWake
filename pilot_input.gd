@@ -43,7 +43,7 @@ func press(code:int):
 		if confirm or code==JOY_BUTTON_START: g.crash.skip()
 		return
 	if g.mode!="flying":
-		var slots:Array=[0,1,2,3,4,9,10,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
+		var slots:Array=[0,1,2,3,4,9,10,11,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
 		if up or down: cursor=slots[posmod(slots.find(cursor)+(-1 if up else 1),slots.size())]
 		elif code==JOY_BUTTON_Y: g.open_controls()
 		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()
@@ -54,8 +54,9 @@ func press(code:int):
 			elif g.mode in ["lost","clear","reserve"]: g.restart(false,true)
 		return
 	if confirm:
-		g.f.operate(KEY_R if g.f.state=="parked" else KEY_B,g.home)
+		g.f.operate(KEY_B,g.home)
 	elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		if g.f.runway: return
 		g.cockpit.sight.gun=false
 		var i:=WEAPONS.find(g.war.weapon)
 		g.war.weapon=WEAPONS[posmod(i+(1 if code==JOY_BUTTON_RIGHT_SHOULDER else -1),3)]
@@ -91,6 +92,9 @@ func tick(d:float):
 		axes=Vector2.ZERO
 		rudder=0
 		throttle=0
+	if g.online!=null and g.online.active:
+		g.online.tick(d,throttle,axes.x,rudder,-axes.y,boost,brake,shoot,drop)
+		return
 	if g.guns_safe:
 		g.guns_safe=shoot or drop
 	else:

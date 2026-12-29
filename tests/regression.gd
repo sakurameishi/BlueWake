@@ -91,7 +91,7 @@ func test_deck():
 func test_approaches():
 	var f=game.f
 	var home=game.home
-	for case in ["trap","miss","pass","hard","gear","offset","stall"]:
+	for case in ["trap","miss","pass","hard","gear","offset","stall","disabled"]:
 		f.respot(home,true)
 		f.ammo.gun=17
 		f.hp.fuel=0.86
@@ -120,23 +120,53 @@ func test_approaches():
 			f.step(STEP,home,0,0,0,0,case=="miss" and f.state=="rollout",false)
 			if f.state in ["parked","dead"] or f.launches>1 or (case=="stall" and i>16): break
 		match case:
-			"trap","offset":
+			"trap","offset","disabled":
 				check(f.state=="parked" and f.cable>=0 and f.ammo.gun==17 and f.ground_v<0.06,case+" / actual arrest before supply")
-				f.operate(KEY_R,home)
-				for i in 150:
-					home.pos+=home.vel*STEP
-					f.step(STEP,home,0,0,0,0,false,false)
-				check(f.state=="service" and f.ammo.gun==17,case+" / timer not bypassed")
-				for i in 460:
-					home.pos+=home.vel*STEP
-					f.step(STEP,home,0,0,0,0,false,false)
-				check(f.state=="deck" and f.hp.fuel==1 and f.ammo.gun==480,case+" / repair + rearm")
+				test_exchange(f,home,case)
 			"miss": check(f.state=="air" and f.launches==2 and f.ammo.gun==17,"Bolter at full power")
 			"pass": check(f.state=="air" and f.ammo.gun==17 and f.hp.fuel<1,"No flyover refill")
 			"hard": check(f.state=="dead" and f.reason.begins_with("重着舰"),"Hard landing rejected")
 			"gear": check(f.state=="dead" and f.reason.begins_with("起落架"),"Gear up rejected")
 			"stall": check(f.stall>0.5 and f.vel.y<0,"Stall sink")
 		if f.state=="dead": f.state="air"
+
+func test_exchange(f,home,label:String):
+	var cable:int=f.cable
+	var deck:float=home.parts.deck
+	var launches:int=f.launches
+	var recoveries:int=f.recoveries
+	f.aces=3
+	f.operate(KEY_R,home)
+	check(f.state=="parked",label+" / no manual bypass")
+	f.cable=-1
+	check(not f.begin_service(home),label+" / no exchange without a wire")
+	f.cable=cable
+	f.ground_v=1.0
+	check(not f.begin_service(home),label+" / must stop first")
+	f.ground_v=0.0
+	home.parts.deck=0.0
+	check(not f.begin_service(home),label+" / disabled deck denies exchange")
+	home.parts.deck=deck
+	check(f.begin_service(home) and f.timer==1.0,label+" / exchange begins")
+	var waiting:=true
+	for tick in range(1,61):
+		if tick==60 and label=="disabled": home.parts.deck=0.0
+		home.pos+=home.vel*STEP
+		f.step(STEP,home,0,0,0,0,false,false)
+		if tick<60:
+			waiting=waiting and f.state=="service" and f.ammo.gun==17 and f.hp.fuel<1.0
+			waiting=waiting and f.cable==(cable if tick<15 else -1)
+			if tick==30:
+				check(not f.begin_service(home) and is_equal_approx(f.timer,0.5),label+" / cannot restart the timer")
+	check(waiting,label+" / release at 0.25 s without early supply")
+	home.parts.deck=deck
+	if label=="disabled":
+		check(f.mission_failed and f.state=="dead" and f.ammo.gun==17,"deck lost on final tick prevents aircraft spawn")
+		return
+	check(f.state=="deck" and f.brakes and f.timer==0 and f.fuel==1 and f.hp==f.HEALTH and f.ammo==f.FULL,label+" / fresh aircraft on tick 60")
+	check(f.p.is_equal_approx(home.pos+Vector3(0,f.HEIGHT,107)) and f.vel==home.vel and f.wheel_angle==Vector3.ZERO and f.wheel_speed==Vector3.ZERO,label+" / clean wheels on moving carrier")
+	check(f.cable==-1 and f.hook==0 and f.roll_cmd==0 and f.pitch_cmd==0 and f.rudder_angle==0,label+" / clean controls")
+	check(f.aces==3 and f.launches==launches and f.recoveries==recoveries,label+" / pilot record preserved")
 
 func test_weapons():
 	var w=game.war
@@ -276,9 +306,8 @@ func test_controls():
 		if i%30==0:
 			game.look(0.016)
 			await draw_state()
-		if game.f.state=="parked": press(KEY_R)
 		if game.mode!="flying": break
-	check(game.mode=="clear" and game.f.recoveries==1 and game.f.ammo.gun==480,"Hands-on training through wire and service")
+	check(game.mode=="clear" and game.f.recoveries==1 and game.f.state=="parked","Hands-on training concludes on arrest")
 	press(KEY_ESCAPE)
 	press(KEY_ENTER)
 	check(not game.practice and game.f.state=="deck" and game.f.brakes and game.mode=="flying","New mission reset")

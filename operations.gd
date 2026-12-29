@@ -11,7 +11,7 @@ const BRIEF := {
 	"escort":"掩护轰炸机出击，至少护回一架",
 	"recon":"找到并击沉敌方航母",
 	"fleet":"掩护己方舰队，击沉敌方航母",
-	"training":"修正航迹，完成挂索与甲板整备"
+	"training":"修正航迹，挂住阻拦索并停稳"
 }
 const HINT := {
 	"iwo":"O 打开陆战图，指挥装甲推进，呼叫舰炮开辟通道。",
@@ -21,7 +21,7 @@ const HINT := {
 	"escort":"保护蓝色双菱形标记的两架轰炸机，至少护回一架。",
 	"recon":"侦察机将先行搜索。发现航母后按 O 派出攻击机。",
 	"fleet":"可绕过护航圈直袭旗舰。按 O 查看炮战和鱼雷航迹。",
-	"training":"按 H 放尾钩，可用 L 修正下滑线。停稳后按 R 整备。"
+	"training":"按 H 放尾钩，可用 L 修正下滑线。挂索停稳即评分。"
 }
 const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"双机均完成撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
 var g
@@ -151,7 +151,7 @@ func recommended():
 	return g.home
 
 func objective()->String:
-	if id=="training": return "完成阻拦着舰并整备"
+	if id=="training": return "完成阻拦着舰并停稳"
 	if done: return "已获胜  ·  返回" + g.carrier_name() + "着舰"
 	if id in LAND: return g.land.objective()
 	match id:

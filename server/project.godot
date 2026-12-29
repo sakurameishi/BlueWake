@@ -1,0 +1,13 @@
+config_version=5
+
+[application]
+config/name="Blue Wake Dedicated"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+run/max_fps=100
+boot_splash/show_image=false
+
+[physics]
+common/physics_ticks_per_second=60
+
+[debug]
+file_logging/enable_file_logging=false
