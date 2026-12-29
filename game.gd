@@ -570,6 +570,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 func sync_model():
 	aircraft.transform=Transform3D(f.body,f.p)
 	aircraft.pose(t,f.rpm,f.gear,f.hook,f.flaps,f.roll_cmd,f.pitch_cmd,f.ammo,f.hp)
+	aircraft.set_rudder(f.rudder_angle)
 	_sync_wires()
 
 func _sync_wires():

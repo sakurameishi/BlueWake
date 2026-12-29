@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.1) 下载 `BlueWake-0.4.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.2) 下载 `BlueWake-0.4.0-test.2-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -16,6 +16,13 @@
 | 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## v0.4.0-test.2 舰岛支承与方向舵
+
+- 曙光号和朝凪号的舰岛下增加了钢制舷台、支承肋和连续底座。调整了甲板边灯和朝凪号的弯烟道。舰桥损伤后，烟道仍由船体支承。
+- 美日两款自机都把垂尾后缘拆成独立方向舵。停在甲板上，按 **Q / E** 或左右推手柄右摇杆，可以看到舵面和尾号一起偏转。
+- 平飞时小幅移动鼠标，航向误差在约 5.5° 内由方向舵微调，转大弯再逐渐压翼。手动踩舵优先。右坡度下左舵抬头、右舵压头，左坡度下相反。松舵后侧滑逐渐消退。
+- 两方独立检查包括舵面铰链、机炮瞄线、左右坡度、尾翼受损、整备复位和舰岛远近景支承。
 
 ## v0.4.0-test.1 岛屿战役
 
@@ -46,7 +53,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.3.0-test.2](https://github.com/sakurameishi/BlueWake/releases/tag/v0.3.0-test.2) 仍可用于对比测试。
+[上一版 v0.4.0-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.1) 仍可用于对比测试。
 
 ## 飞行与战损
 
@@ -98,12 +105,13 @@
 
 ```powershell
 $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
-& $godot --headless --path . --script res://tests/regression.gd
-& $godot --headless --path . --script res://tests/mission.gd
-& $godot --headless --path . --script res://tests/operations.gd
-& $godot --headless --path . --script res://tests/handling.gd
-& $godot --headless --path . --script res://tests/crash.gd
-& $godot --headless --path . --script res://tests/naval.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/regression.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/mission.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/operations.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/handling.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/rudder.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/crash.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/naval.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/audio.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/engine.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/ambience.gd
@@ -116,16 +124,16 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/island_sortie.gd
 ```
 
-回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从起飞、投弹、击沉敌航母到挂索停稳的完整出击。新增任务测试从甲板出发，实际派遣、拦截、侦察和投弹，再飞回移动母舰挂索。两组连续飞行测试覆盖美日双方。操纵和坠毁测试还覆盖模拟手柄事件、飞机惯性、炮口跟随、坠海、撞舰与战报。舰艇测试覆盖鱼雷解保、左右舷对称命中、舱室进水、倾斜甲板命中、火势熄灭及击沉计数。模型测试核对两方各舰的几何、炮口位置和单舰损伤隔离。阻拦索测试检查起飞收索、钩眼对位、漏索复飞和整备回收。舰队测试追踪双方选敌、齐射、鱼雷实弹命中与规避，并分别飞完两方的旗舰突击任务。声音测试校验十八段采样、不同转速和损伤下的引擎分层、甲板机械动作与立体声总线。无头测试不覆盖实体手柄、实际 GPU 光影、帧率或音箱回放。
+回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从派遣护航、起飞、投弹、击沉敌航母到挂索停稳的完整出击。测试驾驶员会根据发动机损伤和进场速度调整油门。方向舵测试另行覆盖左右各 36 米横偏、尾翼受损时的进场。新增任务测试从甲板出发，实际派遣、拦截、侦察和投弹，再飞回移动母舰挂索。两组连续飞行测试覆盖美日双方。操纵和坠毁测试还覆盖模拟手柄事件、飞机惯性、炮口跟随、坠海、撞舰与战报。舰艇测试覆盖鱼雷解保、左右舷对称命中、舱室进水、倾斜甲板命中、火势熄灭及击沉计数。模型测试核对两方各舰的几何、炮口位置和单舰损伤隔离。阻拦索测试检查起飞收索、钩眼对位、漏索复飞和整备回收。舰队测试追踪双方选敌、齐射、鱼雷实弹命中与规避，并分别飞完两方的旗舰突击任务。声音测试校验十八段采样、不同转速和损伤下的引擎分层、甲板机械动作与立体声总线。无头测试不覆盖实体手柄、实际 GPU 光影、帧率或音箱回放。
 
 ## 生成 Windows 测试包
 
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.2
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十六套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十七套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

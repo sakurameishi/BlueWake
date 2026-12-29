@@ -59,6 +59,14 @@ func press(code:int):
 		g.war.weapon=WEAPONS[posmod(i+(1 if code==JOY_BUTTON_RIGHT_SHOULDER else -1),3)]
 	elif code in BUTTONS: g.flight_key(BUTTONS[code])
 
+# Throttle and pedals share the right stick. A tiny horizontal drift
+# while at full throttle should not displace a mouse heading command.
+func right_axes(raw:Vector2)->Vector2:
+	return Vector2(g.controls.stick(Vector2(raw.x,0)).x,g.controls.stick(Vector2(0,raw.y)).y)
+
+func pedal_axis(left:bool,right:bool,stick:float)->float:
+	return clampf((float(right)-float(left))*g.controls.key_gain+stick*g.controls.pad_gain,-1.6,1.6)
+
 func tick(d:float):
 	var id:int=g.controls.joy_id()
 	var right:=Vector2.ZERO
@@ -66,7 +74,7 @@ func tick(d:float):
 	var shoot:=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	var drop:=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_SPACE)
 	if id>=0:
-		right=g.controls.stick(Vector2(Input.get_joy_axis(id,JOY_AXIS_RIGHT_X),Input.get_joy_axis(id,JOY_AXIS_RIGHT_Y)))
+		right=right_axes(Vector2(Input.get_joy_axis(id,JOY_AXIS_RIGHT_X),Input.get_joy_axis(id,JOY_AXIS_RIGHT_Y)))
 		shoot=shoot or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT)>0.38
 		drop=drop or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT)>0.38
 		brake=brake or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
@@ -75,7 +83,7 @@ func tick(d:float):
 	var throttle:=clampf(float(Input.is_key_pressed(KEY_W))-float(Input.is_key_pressed(KEY_S))-right.y,-1,1)
 	var keys:=Vector2(float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A)),float(Input.is_key_pressed(KEY_DOWN))-float(Input.is_key_pressed(KEY_UP)))
 	var axes:Vector2=g.steering(keys,g.controls.read_pad())
-	var rudder:=clampf((float(Input.is_key_pressed(KEY_E))-float(Input.is_key_pressed(KEY_Q)))*g.controls.key_gain+right.x*g.controls.pad_gain,-1.6,1.6)
+	var rudder:=pedal_axis(Input.is_key_pressed(KEY_Q),Input.is_key_pressed(KEY_E),right.x)
 	g.rear=Input.is_key_pressed(KEY_Z)
 	if g.guidance:
 		axes=Vector2.ZERO

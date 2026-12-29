@@ -38,6 +38,45 @@ func mount_geometry(row:Array,count:int)->bool:
 		if lip<24 or bore<24: return false
 	return true
 
+# The inboard part of the island touched the deck even when the whole
+# outboard edge was unsupported. Probe actual triangles beyond x=17 and
+# under the aft control station, independently of bridge and rail bounds.
+func foundation(v:PackedVector3Array,indices:PackedInt32Array,us:bool)->bool:
+	for probe in [Vector3(18.52,16.29,-13.6) if us else Vector3(18.21,16.29,-13.6),
+			Vector3(17.59,16.22,5.25),Vector3(18.98,15.25,-17.5),
+			Vector3(18.98,14.64,4.7),Vector3(16.6,12.33,-13.0),
+			Vector3(16.6,12.33,5.0),Vector3(16.05,20.56 if us else 16.97,-4.7)]:
+		var found:=false
+		for i in range(0,indices.size(),3):
+			var a:=v[indices[i]]
+			var b:=v[indices[i+1]]
+			var c:=v[indices[i+2]]
+			if maxf(a.x,maxf(b.x,c.x))<probe.x: continue
+			if Geometry3D.ray_intersects_triangle(probe,Vector3.RIGHT,a,b,c)!=null:
+				found=true
+				break
+		if not found:
+			print("Gap at ",probe)
+			return false
+	return true
+
+func island_geometry(ship,us:bool,tag:String):
+	var arrays:Array=ship.get_node("Hull").mesh.surface_get_arrays(0)
+	var v:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+	check(foundation(v,arrays[Mesh.ARRAY_INDEX],us),tag+"sponson, aft coaming, hull knees and funnel support")
+	var lights:=0
+	for p in v:
+		if absf(p.x-16.62)<0.20 and absf(p.y-16.07)<0.09 and absf(p.z+8)<19.0:
+			lights+=1
+	check(lights==0,tag+"island free of protruding runway lamps")
+	# Exercise the exact index filter used when rendering the distant LOD.
+	var seat:=Model.new()
+	seat._ally=us
+	seat._island_seat(Vector3(15.6,16,-8))
+	var far:=seat._distance_indices()
+	check(far.size()<seat._indices.size() and foundation(seat._vertices,far,us),tag+"permanent load path in far LOD")
+	seat.free()
+
 func run():
 	for kind in Model.DIM:
 		var silhouettes:=[]
@@ -69,6 +108,7 @@ func run():
 			if kind=="carrier":
 				var world: AABB=bridge.transform*bridge.get_aabb()
 				check(world.position.x>9.9,tag+"island clear of landing path")
+				island_geometry(one,us,tag)
 			var expected:int={"destroyer":3,"cruiser":4,"battleship":3,"carrier":0}[kind]
 			var origins:=one.salvo_origins(AIM)
 			check(mounts.size()==expected and origins.size()==expected,tag+"mount and broadside counts")

@@ -186,7 +186,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.4.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.4.0   /   TEST 02",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -206,7 +206,7 @@ func manual():
 	txt(1283,146,"F3   画质 · "+("轻量" if g.low_spec else "标准"),15,DIM,regular,2)
 	var keys = [
 		["鼠标移动","指向飞行","W / S · 滚轮","增减油门"],
-		["A / D","转向","Q / E","微调航向"],
+		["A / D","转向","Q / E","左右方向舵"],
 		["Shift","全油门","B","轮刹开关 / 空中减速"],
 		["X","改平","G / F / H","起落架 / 襟翼 / 尾钩"],
 		["左键","机炮","右键 · 空格","投放已选挂载"],

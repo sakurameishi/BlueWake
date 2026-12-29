@@ -21,6 +21,10 @@ func sortie(japanese:bool)->bool:
 	seed(27)
 	g.restart(false)
 	var f=g.f
+	# Use the in-game fighter escort along the exposed return leg.
+	g.open_chart()
+	if not g.order("escort"): return false
+	g.close_chart()
 	f.operate(KEY_B,g.home)
 	f.power=1
 	g.war.weapon="bomb"
@@ -49,12 +53,10 @@ func sortie(japanese:bool)->bool:
 					f.target_h=PI-0.02
 					if home.z>550: stage=3
 				3:
-					f.power=0.40
 					f.target_h=atan2(-home.x,home.z-2280)
 					if f.target_h<0 and home.x>300: f.target_h+=TAU
 					if home.z>1580: stage=4
 				4:
-					f.power=0.56
 					alt=156
 					brake=f.speed>81 and absf(f.heading)<0.7
 					f.target_h=0
@@ -66,11 +68,16 @@ func sortie(japanese:bool)->bool:
 				5:
 					alt=17.55+(home.z-98)*0.079
 					f.target_h=clampf(-home.x/580.,-0.6,0.6)
-					f.power=0.28
 					brake=f.speed>72
 					if home.z>275 and absf(f.heading)<0.39 and absf(home.x)<165:
 						g.toggle_ils()
 						if g.guidance:stage=6
+			# Allow for battle damage instead of assuming full thrust on
+			# the base leg. Stay above the loaded stall speed until lined up.
+			if stage>=3 and stage<6:
+				var reference:float=80.0 if stage==3 else (73.0 if stage==4 else f.approach_speed()+10)
+				var feed:float=0.48 if stage<5 else 0.39
+				f.power=clampf((feed+(reference-f.speed)*0.065)/maxf(0.23,0.23+0.77*f.hp.engine),0,1)
 			if stage<6: f.target_p=clampf((alt-f.p.y)/(f.speed*2.9),-0.17,0.19)
 		g.simulate(1.0/60,0,0,0,0,false,brake)
 		if i%20==0:

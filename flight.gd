@@ -20,12 +20,22 @@ var pitch := 0.0
 var bank := 0.0
 var roll_rate := 0.0
 var pitch_rate := 0.0
+# Positive rudder moves the trailing edge right and the nose to starboard.
+# heading/pitch describe the flight path. slip describes the nose relative
+# to that path about the aircraft's own (banked) vertical axis.
+const MAX_RUDDER := 28.0 * PI / 180.0
+const RUDDER_RATE := 98.0 * PI / 180.0
+const YAW_LIMIT := 0.065
+var rudder_angle := 0.0
+var slip := 0.0
 var yaw_rate := 0.0
 var japanese := false
 var mission_failed := false
 # Keys and stick fly a continuous turn. While rolling out the pointer rides
 # the current track, until the mouse or approach director gives a new course.
 var manual_turn := false
+var pedal_hold := false
+var pedal_bank := 0.0
 var target_h := 0.0:
 	get: return heading if manual_turn else target_h
 	set(value):
@@ -69,6 +79,10 @@ func respot(home, practice := false):
 	roll_rate = 0
 	pitch_rate = 0
 	yaw_rate = 0
+	rudder_angle = 0
+	slip = 0
+	pedal_hold = false
+	pedal_bank = 0
 	mission_failed = false
 	heading = 0
 	target_h = 0
@@ -159,6 +173,8 @@ func operate(key, home):
 		KEY_X:
 			target_p = 0
 			manual_turn = true
+			pedal_bank = 0
+			pedal_hold = true
 
 func point(dx:float, dy:float):
 	if state != "air" and state != "deck": return
@@ -183,7 +199,7 @@ func attitude():
 	else:
 		incidence = 0.044
 	var track := Basis(Vector3.UP,-heading) * Basis(Vector3.RIGHT,pitch)
-	body = track * Basis(Vector3.UP,-yaw_rate*0.22) * Basis(Vector3.BACK,-bank) * Basis(Vector3.RIGHT,incidence)
+	body = track * Basis(Vector3.BACK,-bank) * Basis(Vector3.UP,-slip) * Basis(Vector3.RIGHT,incidence)
 
 func forward() -> Vector3:
 	return Vector3(sin(heading) * cos(pitch),sin(pitch),-cos(heading) * cos(pitch))
@@ -203,29 +219,50 @@ func lateral_axis(value:float) -> float:
 	var strength := minf(absf(value),1.6)
 	return signf(value) * (minf(strength,0.8) + maxf(0,strength-0.8)*0.25)
 
+func _travel(d:float, demand:float):
+	if hp.tail<=0.0: return
+	var request := clampf(demand,-1.0,1.0) * MAX_RUDDER * float(hp.tail)
+	rudder_angle = move_toward(rudder_angle,request,RUDDER_RATE*d)
+
 func steer(d:float, turn:float, rudder:float, limit:float, response:float, control:float, auto_trim:bool):
-	if turn != 0 or rudder != 0:
+	var pedal := not is_zero_approx(rudder)
+	var pedal_only := pedal and is_zero_approx(turn)
+	# If the pilot is already banked, let the pedals move the nose
+	# without asking the roll controller to level the wings.
+	if pedal_only and not pedal_hold:
+		pedal_bank = bank if absf(bank)>0.105 else 0.0
+	pedal_hold = pedal_only
+	if turn != 0 or pedal:
 		manual_turn = true
 	var turn_rate := 9.81 * tan(bank) / maxf(speed,32.0)
 	var stick := lateral_axis(turn)
-	var want_bank := limit * stick
-	var want_yaw := lateral_axis(rudder) * 0.055
-	if manual_turn:
-		# Lead with a little rudder as the ailerons start a sustained turn.
-		want_yaw += stick * 0.026 * (1.0 - minf(1.0,absf(bank)/limit))
-	else:
+	var want_bank := pedal_bank if pedal_only else limit * stick
+	# Pilot pedals take priority. Assistance fades as the ailerons
+	# reach the bank requested by the pilot.
+	var want_yaw := lateral_axis(rudder) * YAW_LIMIT
+	if manual_turn and not pedal:
+		want_yaw = signf(stick)*0.026*maxf(0.0,absf(stick)-absf(bank)/limit)
+	elif not manual_turn:
 		# Anticipate the arc flown while the wings level. Fine corrections use
 		# the rudder. Longer turns progressively transfer to banked lift.
 		var error := wrapf(target_h-heading,-PI,PI)
 		var remaining := error - turn_rate * (0.38 + absf(bank)*0.26)
 		var blend := smoothstep(0.0,0.64,absf(remaining))
-		want_bank = atan(remaining * (0.85 + 0.063 * speed * blend))
+		# Fine aim has no roll demand. A continuous blend avoids a
+		# sudden wing drop just outside the rudder-only sector.
+		var bank_blend := smoothstep(deg_to_rad(5.5),deg_to_rad(12.0),absf(remaining))
+		# The landing director tracks a moving deck, including when tail
+		# damage leaves too little pedal authority to arrest lateral drift.
+		if auto_trim:
+			want_bank = atan(remaining * (2.65 + 0.063 * speed * blend))
+		else:
+			want_bank = atan(remaining * (0.85 + 0.063 * speed * blend)) * bank_blend
 		want_yaw = clampf(remaining*1.4,-0.059,0.059) * (1.0 - smoothstep(0.10,0.43,absf(error)))
 	if not auto_trim:
 		want_bank += (hp.right-hp.left)*0.17
 	var delta_bank := clampf(want_bank,-limit,limit) - bank
 	# Opposite aileron and roll damping work together when unloading.
-	var braking := manual_turn and is_zero_approx(turn)
+	var braking := manual_turn and is_zero_approx(turn) and not pedal_only
 	var accel := (3.7 if braking else 2.35) * response
 	# Brake the roll before the requested bank, preserving angular momentum.
 	var rate_limit := minf(1.10 * response,0.93 * sqrt(2.0 * accel * absf(delta_bank)))
@@ -233,8 +270,15 @@ func steer(d:float, turn:float, rudder:float, limit:float, response:float, contr
 	roll_rate = move_toward(roll_rate,target_roll,accel*d)
 	bank = clampf(bank+roll_rate*d,-1.27,1.27)
 	roll_cmd = clampf(target_roll*1.4,-1,1)
-	yaw_rate = move_toward(yaw_rate,clampf(want_yaw,-0.065,0.065)*control*hp.tail,d*0.19)
-	heading = wrapf(heading+(turn_rate+yaw_rate)*d,-PI,PI)
+	# Rate-limited pedal travel drives both the visible surface and the
+	# aerodynamic response. Airspeed and tail damage act on different terms.
+	_travel(d,want_yaw/YAW_LIMIT)
+	var deflection := rudder_angle / MAX_RUDDER
+	yaw_rate = lerpf(yaw_rate,deflection*YAW_LIMIT*control,1.0-exp(-d/0.11))
+	slip = lerpf(slip,yaw_rate*0.78,1.0-exp(-d/0.095))
+	# Project the aircraft's lateral axis onto the horizon and vertical.
+	# In a right bank, right pedal lowers the nose and left pedal raises it.
+	heading = wrapf(heading+(turn_rate+yaw_rate*cos(bank))*d,-PI,PI)
 
 func step(d: float, home, throttle: float, turn: float, rudder: float, dive: float, boost: bool, airbrake: bool, auto_trim := false):
 	if state == "dead": return
@@ -255,6 +299,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	var thrust:float = (8.6-0.024*speed)*power*avail
 	var drag:float = 0.0002*speed*speed + 0.40 + (0.47*gear + 0.77*flaps + 0.21*ammo.torpedo + 0.082*ammo.bomb + 0.012*ammo.rocket)*(speed/60.0) + (2-hp.left-hp.right)*1.7
 	if state != "air":
+		# Allow a control check with wheel brakes on. Deck travel remains
+		# aligned with the runway, with no fictitious yaw at a standstill.
+		_travel(d,lateral_axis(rudder) if state in ["deck","rollout"] else 0.0)
 		if home.sinking:
 			fail("母舰沉没")
 			return
@@ -328,10 +375,11 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
 	var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
 	pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))
-	pitch=clampf(pitch+pitch_rate*d,-1.28,1.25)
+	pitch=clampf(pitch+(pitch_rate-yaw_rate*sin(bank))*d,-1.28,1.25)
 	# Induced drag rises with the square of the load factor (n² - 1 = tan² bank).
 	var induced:=pow(tan(bank),2)*(0.32+0.13*load_fraction+stall*0.72)*clampf(pow(90/maxf(speed,32.0),2),0.5,1.6)
-	speed=clampf(speed+d*(thrust-drag-9.81*sin(pitch)-induced-(5.6 if airbrake else 0.0)),12,203)
+	var slip_drag := 0.42*pow(slip/0.05,2)*clampf(pow(speed/100.0,2),0.25,2.0)
+	speed=clampf(speed+d*(thrust-drag-9.81*sin(pitch)-induced-slip_drag-(5.6 if airbrake else 0.0)),12,203)
 	vel = forward()*speed
 	vel.y -= stall * 8
 	p += vel*d
@@ -355,6 +403,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				roll_rate = 0
 				pitch_rate = 0
 				yaw_rate = 0
+				slip = 0
+				pedal_hold = false
+				pedal_bank = 0
 				heading = 0
 				pitch = 0
 				target_h = 0

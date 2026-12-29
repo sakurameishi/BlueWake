@@ -676,6 +676,8 @@ func _flight_deck() -> void:
 
 func _carrier() -> void:
 	_flight_deck()
+	var c := Vector3(15.6,16,-8.0)
+	_island_seat(c)
 	_zone("deck", Vector3(0,15.22,0),Vector3(34,1.56,254))
 	_zone("engine", Vector3(0,11.2,0), Vector3(29,6.4,105))
 	for side: float in SIDES:
@@ -696,7 +698,9 @@ func _carrier() -> void:
 		_box(Vector3(side*17.48,14.61,0), Vector3(1.5,0.29,247), RIM)
 		_box(Vector3(side*17,15.59,0), Vector3(0.16,0.32,253), LIGHT)
 		for z in range(-122,125,6):
+			if side>0.0 and absf(z-c.z)<16.85: continue
 			_box(Vector3(side*18.11,14.94,z),Vector3(0.1,0.77,0.13), STEEL)
+			if side>0.0 and absf(z-c.z)<19.0: continue
 			_box(Vector3(side*16.62,16.07,z),Vector3(0.38,0.16,0.38), Color("ffd589"))
 		_box(Vector3(side*18.1,15.31,0),Vector3(0.1,0.11,246), LIGHT)
 		for z in [-74,-61,63,76]:
@@ -728,7 +732,6 @@ func _carrier() -> void:
 				var p := Vector3(Flight.PURCHASE_X, Flight.WIRE_Y, Flight.WIRES[index])
 				_rod(p*Vector3(-1,1,1),p,Flight.WIRE_RADIUS,Flight.WIRE_PAINT,8)
 	# Starboard island, high bridge, angled stack and radar.
-	var c := Vector3(15.6,16,-8.0)
 	_begin("bridge", c)
 	_zone("bridge", c+Vector3(0,7.7,0), Vector3(7.2,15.4,31.0))
 	_island(c)
@@ -996,7 +999,7 @@ func _stack(p: Vector3, r: float, h: float) -> void:
 # Low outboard uptakes clear the apron and turn downward past the catwalk.
 func _island_bend(p: Vector3, r: float) -> void:
 	var v:=Vector3.BACK*1.48*r
-	var path:=[Vector3.ZERO,Vector3(1.7,0.84,0),Vector3(3.21,0.75,0.16),Vector3(4.53,0.04,0.37),Vector3(5.18,-0.83,0.52)]
+	var path:=[Vector3.ZERO,Vector3(1.7,0.84,0),Vector3(3.51,0.75,0.16),Vector3(5.03,0.04,0.37),Vector3(5.88,-0.83,0.52)]
 	var angles:=[0.89,1.29,1.86,2.25,2.58]
 	var loop:=_tower_oval(p,Vector3(cos(angles[0]),-sin(angles[0]),0)*r,v)
 	for i in range(1,5):
@@ -1013,6 +1016,51 @@ func _island_bend(p: Vector3, r: float) -> void:
 			_detail=false
 			loop=next
 
+# Starboard island extends well past the flight deck (x=17). Carry its
+# weight back to the hangar frames. Keep the apron, knees and uptake trunk
+# in the static hull even when the bridge is crushed or its LOD changes.
+func _island_seat(c: Vector3) -> void:
+	var skirt:=PackedVector3Array()
+	var table:=PackedVector3Array()
+	var rim:=PackedVector3Array()
+	for offset:Vector2 in [Vector2(0,-17.35),Vector2(2.84,-17.35),Vector2(4.32,-15.45),
+			Vector2(4.32,15.45),Vector2(2.84,17.35),Vector2(0,17.35)]:
+		skirt.append(c+Vector3(offset.x*0.88,-1.92,offset.y*0.966))
+		table.append(c+Vector3(offset.x,-0.32,offset.y))
+		rim.append(c+Vector3(offset.x,-0.035,offset.y))
+	_tower_skin(skirt,table,_tint.darkened(0.11))
+	_tower_skin(table,rim,STEEL)
+	_tower_cap(skirt,DARK,false)
+	_tower_cap(rim,RIM,true)
+	# Framed webs intersect the longitudinal beam and the hangar wall.
+	_box(c+Vector3(3.43,-1.91,0),Vector3(0.74,0.32,27.56),RIM)
+	for z:float in [-21.8,-17.5,-13,-8.5,-4,0.5,5.0]:
+		var heel:=Vector3(13.45,8.48,z)
+		var toe:=Vector3(19.34,14.23,z)
+		var root:=Vector3(13.45,14.23,z)
+		var edge:=Vector3.BACK*0.135
+		_tower_skin(PackedVector3Array([heel+edge,toe+edge,root+edge]),
+				PackedVector3Array([heel-edge,toe-edge,root-edge]),_tint)
+		_tri(heel+edge,toe+edge,root+edge,RIM)
+		_tri(heel-edge,root-edge,toe-edge,RIM)
+		_rod(heel,toe,0.25,STEEL,4)
+	# Raised steel coaming wraps both sides of the bulkhead. Its outer
+	# shoulder also seats the tilted outboard wall after bridge damage.
+	_tower_body(c-Vector3.UP*0.18,7.86,32.62,0.46,DARK,0.978)
+	_tower_body(c+Vector3.UP*0.23,7.64,32.28,0.27,_tint.darkened(0.13),0.977)
+	_tower_body(c+Vector3.UP*0.47,7.55,32.01,0.086,RIM)
+	if _ally:
+		_tower_body(c+Vector3(0,0.38,3.3),5.97,7.8,4.92,DARK,0.969)
+	else:
+		_tower_body(c+Vector3(0.18,0.38,3.35),4.58,10.48,0.65,DARK,0.953)
+	_detail=true
+	for i in range(-7,8):
+		var offset:=i*1.83
+		_box(c+Vector3(4.28,-0.52,offset),Vector3(0.1,0.19,0.73),BLACK)
+		for side:float in SIDES:
+			_drum(c+Vector3(3.59*side,0.53,offset*0.38),0.084,0.094,STEEL,6)
+	_detail=false
+
 # Recessed weather doors, scuttles and the machinery ventilation bank on the
 # long flat faces. The outboard side is as visible to a low pass as the deck.
 func _island_fittings(p: Vector3, width: float, length: float) -> void:
@@ -1024,7 +1072,7 @@ func _island_fittings(p: Vector3, width: float, length: float) -> void:
 			var port:=wall+Vector3(0,3.54,(i-3)*length*0.055)
 			_rod(port-x*0.05,port+x*0.093,0.241,RIM,10)
 			_rod(port+x*0.091,port+x*0.123,0.183,GLASS,10)
-		var door:=wall+Vector3(0,1.31,-length*0.127)
+		var door:=wall+Vector3(0,1.73,-length*(0.187 if _ally else 0.079))
 		_box(door,Vector3(0.18,2.4,1.07),DARK)
 		_box(door+x*0.107,Vector3(0.076,2.2,0.90),STEEL)
 		_rod(door+x*0.145,door+x*0.252,0.141,RIM,8)
@@ -1040,6 +1088,19 @@ func _island(c: Vector3) -> void:
 	if _ally:
 		_tower_body(lower,6.63,30.5,5.75,_tint)
 		_island_fittings(c,6.63,30.5)
+		# Aft access hatch faces the landing aircraft. Its sill meets the
+		# top of the coaming rather than straddling the deck edge lights.
+		_detail=true
+		var aft:=c+Vector3(0,0.55,15.25)
+		_box(aft+Vector3.UP*1.16,Vector3(1.32,2.38,0.14),DARK)
+		_box(aft+Vector3(0,1.16,0.09),Vector3(1.13,2.22,0.085),STEEL)
+		_box(aft+Vector3(0,2.48,0.16),Vector3(1.63,0.13,0.43),RIM)
+		_box(aft+Vector3(0.35,1.11,0.17),Vector3(0.24,0.068,0.14),DARK)
+		for x:float in [-1.36,0,1.36]:
+			var q:=aft+Vector3(x,3.04,-0.03)
+			_rod(q,q+Vector3.BACK*0.15,0.289,RIM,12)
+			_rod(q+Vector3.BACK*0.14,q+Vector3.BACK*0.18,0.204,GLASS,12)
+		_detail=false
 		_tower_walk(c+Vector3.UP*5.48,8.35,30.5,1.0,0.35)
 		_tower_house(c+Vector3(0,5.51,-7.03),7.32,14.18,1.0)
 		_tower_walk(c+Vector3(0,8.03,-7.41),9.33,14.98,1.0,0.72)
@@ -1054,7 +1115,7 @@ func _island(c: Vector3) -> void:
 		_tower_walk(c+Vector3(0,7.51,11.84),7.94,7.3,1.0,0.34)
 		_tower_house(c+Vector3(0,7.56,11.88),6.02,5.67,1.0)
 		_rangefinder(c+Vector3(0,9.92,11.92),0.68)
-		_tower_ladder(c+Vector3(-3.53,0.1,-3.66),c+Vector3(-3.53,5.5,-3.66),Vector3.FORWARD,1.0)
+		_tower_ladder(c+Vector3(-3.53,0.54,-3.66),c+Vector3(-3.53,5.5,-3.66),Vector3.FORWARD,1.0)
 		_mast(c+Vector3(0.22,12.93,-5.27),1.0)
 		var foot:=c+Vector3(0,5.28,3.30)
 		_begin("engine",foot)
@@ -1077,7 +1138,7 @@ func _island(c: Vector3) -> void:
 		_tower_body(aft-Vector3.UP*0.26,4.57,6.43,3.71,_tint,0.79)
 		_tower_walk(aft+Vector3.UP*3.43,5.88,6.44,0.95,0.67)
 		_rangefinder(aft+Vector3.UP*3.47,0.63)
-		_tower_ladder(c+Vector3(-3.19,0.08,-7.9),c+Vector3(-3.19,4.66,-7.9),Vector3.FORWARD,0.95)
+		_tower_ladder(c+Vector3(-3.19,0.54,-7.9),c+Vector3(-3.19,4.66,-7.9),Vector3.FORWARD,0.95)
 		_mast(c+Vector3(0.17,9.66,-5.06),0.87)
 		var foot:=c+Vector3(0.18,0.42,3.35)
 		_begin("engine",foot)

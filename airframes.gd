@@ -42,6 +42,8 @@ var _gear: Array[Node3D] = []
 var _ailerons: Array[Node3D] = []
 var _flaps: Array[Node3D] = []
 var _elevators: Array[Node3D] = []
+var _rudder: Node3D
+var _rudder_jammed := false
 var _hook: Node3D
 var _cargo := {"rocket": [], "bomb": [], "torpedo": []}
 var _damage := {}
@@ -109,6 +111,7 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 		leg.visible = gear_pos > 0.02
 		leg.rotation.x = -(1.0 - gear_pos) * 1.53
 	_hook.rotation.x = lerpf(-0.175,Flight.HOOK_DOWN,hook) if damaged.get("hook", 1.0) > 0 else -0.175
+	_rudder_jammed = damaged.get("tail",1.0) <= 0.0
 	for side in 2:
 		var health: float = damaged.get("left" if side == 0 else "right", 1.0)
 		var deflect := 0.36 * roll_input * (1.0 if side == 0 else -1.0)
@@ -123,6 +126,11 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 
 func _hinge(part: Node3D, angle: float) -> void:
 	part.basis = Basis(part.get_meta("hinge_axis"),angle)
+
+func set_rudder(angle: float) -> void:
+	# Mechanical position, in radians. A failed linkage stays where it jammed.
+	if _rudder != null and not _rudder_jammed:
+		_hinge(_rudder,angle)
 
 func _cached(id: String) -> bool:
 	return _cache.has(_type + id)
@@ -348,6 +356,10 @@ func _foil_normal(table:Array, j:int, side:float, layer:float, k:int) -> Vector3
 	return back.cross(across).normalized()*side*layer
 
 func _surfaces() -> void:
+	if not _cached("Rudder"):
+		_player_fin(true)
+	_rudder = _part("Rudder",_rudder_root())
+	_rudder.set_meta("hinge_axis",RUDDER_AXIS.normalized())
 	for s in [-1.0,1.0]:
 		_flaps.append(_surface("Flap",_wing,s,1,3))
 		_ailerons.append(_surface("Aileron",_wing,s,3,4))
@@ -409,7 +421,8 @@ func _fighter_body() -> void:
 			_rod(Vector3(s*0.57,0.51,-1.4),Vector3(s*0.57,0.58,0.95),0.052,_skin)
 			_rod(Vector3(s*0.75,0.13,-2.06),Vector3(s*0.75,0.13,0.76),0.024,DARK,4)
 		_tube(Vector3(0,0.87,0.9),Vector3(0,1.73,1.19),0.04,0.022,STEEL,5)
-		_rod(Vector3(0,1.7,1.16),Vector3(0,2.03 if japanese else 2.14,4.86),0.009,BLACK,4)
+		# Anchor the aerial on the fixed leading panel ahead of the hinge.
+		_rod(Vector3(0,1.7,1.16),Vector3(0,2.03 if japanese else 2.14,4.71),0.009,BLACK,4)
 		_rod(Vector3(0,0.75,2.15),Vector3(0,1.76,1.76),0.006,BLACK,4)
 	if japanese:
 		_loft([Vector4(2.56,0.132,0.521,0.636),Vector4(2.82,0.144,0.483,0.596)],0,WHITE,n)
@@ -417,27 +430,25 @@ func _fighter_body() -> void:
 			Vector4(-0.53,0.72,0.495,0.739),Vector4(-0.12,0.72,0.50,0.748),
 			Vector4(0.32,0.72,0.485,0.716),Vector4(0.74,0.71,0.45,0.633),
 			Vector4(1.29,0.70,0.36,0.415),Vector4(1.82,0.69,0.19,0.097)],0,_player)
-		_fin([Vector2(2.82,0.53),Vector2(3.87,1.11),Vector2(4.35,1.81),
-			Vector2(4.65,2.04),Vector2(4.95,2.07),Vector2(5.27,1.96),
-			Vector2(5.49,1.74),Vector2(5.65,1.31),Vector2(5.70,0.77),
-			Vector2(5.62,0.33),Vector2(5.36,0.09),Vector2(4.92,0.05)],Vector2(4.78,0.84),0.149)
 	else:
 		_canopy([Vector4(-1.75,0.65,0.39,0.145),Vector4(-1.16,0.64,0.53,0.711),
 			Vector4(-0.7,0.67,0.56,0.755),Vector4(0.14,0.68,0.54,0.738),
 			Vector4(0.63,0.69,0.50,0.613),Vector4(1.18,0.695,0.39,0.375),
 			Vector4(1.66,0.69,0.267,0.129)],0,_player)
-		_fin([Vector2(2.72,0.55),Vector2(3.55,0.88),Vector2(4.12,1.74),
-			Vector2(4.47,2.1),Vector2(4.82,2.22),Vector2(5.17,2.2),
-			Vector2(5.35,2.02),Vector2(5.64,0.58),Vector2(5.52,0.17),Vector2(4.94,0.06)],Vector2(4.71,0.86),0.149)
 	if _player:
-		for s in [-1.0,1.0]:
-			if japanese:
-				_side_stripe(s,Vector2(4.47,1.77),Vector2(5.30,1.77),0.068,AMBER)
-			else:
-				_side_stripe(s,Vector2(4.74,0.48),Vector2(4.97,2.17),0.022,_seam)
-				_side_stripe(s,Vector2(4.28,1.90),Vector2(5.32,1.90),0.13,WHITE)
-				_side_stripe(s,Vector2(4.50,2.07),Vector2(5.24,2.07),0.051,WHITE)
-			_tail_code(s)
+		_player_fin(false)
+	else:
+		_fin(_fin_profile(),Vector2(4.78,0.84) if japanese else Vector2(4.71,0.86),0.149)
+
+func _fin_profile() -> Array:
+	if japanese:
+		return [Vector2(2.82,0.53),Vector2(3.87,1.11),Vector2(4.35,1.81),
+			Vector2(4.65,2.04),Vector2(4.95,2.07),Vector2(5.27,1.96),
+			Vector2(5.49,1.74),Vector2(5.65,1.31),Vector2(5.70,0.77),
+			Vector2(5.62,0.33),Vector2(5.36,0.09),Vector2(4.92,0.05)]
+	return [Vector2(2.72,0.55),Vector2(3.55,0.88),Vector2(4.12,1.74),
+		Vector2(4.47,2.1),Vector2(4.82,2.22),Vector2(5.17,2.2),
+		Vector2(5.35,2.02),Vector2(5.64,0.58),Vector2(5.52,0.17),Vector2(4.94,0.06)]
 
 func _bomber_body() -> void:
 	_loft([Vector4(-7.32,0.045,0.36,0.5),Vector4(-6.66,0.05,0.783,0.88),
@@ -503,21 +514,84 @@ func _fin(pts: Array, center: Vector2, half_width: float, x := 0.0) -> void:
 			_face(p,a,b,_skin if j != pts.size()-4 else _skin.darkened(0.12),Vector3.RIGHT*s)
 		_quad(Vector3(x+0.063,u.y,u.x),Vector3(x-0.063,u.y,u.x),Vector3(x-0.063,v.y,v.x),Vector3(x+0.063,v.y,v.x),_skin,Vector3(0,u.y-center.y,u.x-center.x))
 
-func _side_stripe(s:float, a: Vector2,b: Vector2,w: float,color:Color) -> void:
+const RUDDER_AXIS := Vector3(0,1,0.135)
+
+func _rudder_root() -> Vector3:
+	return Vector3(0,0.54,4.72 if japanese else 4.75)
+
+func _hinge_z(y: float) -> float:
+	var root := _rudder_root()
+	return root.z + RUDDER_AXIS.z*(y-root.y)
+
+# The planform in the Z/Y plane has a tapered skin on each side of the
+# hinge. Project the markings onto the same skin, in the same local space.
+func _fin_skin(p: Vector2, s: float, moving: bool, paint := 0.0) -> Vector3:
+	var dz := p.x-_hinge_z(p.y)
+	var width := 0.111-0.033*(p.y-0.54)+dz*(-0.084 if dz>=0 else 0.028)
+	return Vector3(s*(width+paint),p.y,p.x)-(_rudder_root() if moving else Vector3.ZERO)
+
+func _fin_piece(outline: Array, center: Vector2, moving: bool) -> void:
+	var color := _skin.darkened(0.075) if moving else _skin
+	for j in outline.size():
+		var a: Vector2 = outline[j]
+		var b: Vector2 = outline[(j+1)%outline.size()]
+		for s in [-1.0,1.0]:
+			_face(_fin_skin(center,s,moving),_fin_skin(a,s,moving),_fin_skin(b,s,moving),color,Vector3.RIGHT*s)
+		_quad(_fin_skin(a,1,moving),_fin_skin(a,-1,moving),_fin_skin(b,-1,moving),_fin_skin(b,1,moving),
+			color,Vector3(0,b.x-a.x,a.y-b.y))
+
+func _player_fin(moving: bool) -> void:
+	var shape := _fin_profile()
+	var top := 2.07 if japanese else 2.21
+	var root := _rudder_root()
+	var end := root+RUDDER_AXIS*(top-root.y)
+	var trailing := 5.66 if japanese else 5.63
+	if moving:
+		var aft := [Vector2(root.z+0.023,root.y),Vector2(end.z+0.023,top)]
+		aft.append_array(shape.slice(5,9 if japanese else 8))
+		aft.append(Vector2(trailing,root.y))
+		_fin_piece(aft,Vector2(5.15,1.19),true)
+	else:
+		var fore := shape.slice(0,4 if japanese else 5)
+		fore.append_array([Vector2(end.z-0.052,top-0.003),Vector2(root.z-0.052,0.52),
+			Vector2(4.4,0.28),Vector2(3.30,0.32)])
+		_fin_piece(fore,Vector2(4.46,0.98),false)
+		# The lower fairing stays with the tail cone, below the rudder travel.
+		var fairing := [Vector2(root.z-0.052,0.52),Vector2(trailing-0.005,0.52)]
+		fairing.append_array(shape.slice(9 if japanese else 8))
+		fairing.append(Vector2(4.4,0.28))
+		_fin_piece(fairing,Vector2(5.22,0.32),false)
+		_tube(root-0.023*RUDDER_AXIS,end,0.106,0.106-0.033*(top-root.y),DARK,16)
+		for fraction in [0.09,0.49,0.83]:
+			var p := root.lerp(end,fraction)
+			var r := 0.112-0.033*(p.y-root.y)
+			_tube(p-RUDDER_AXIS*0.026,p+RUDDER_AXIS*0.026,r,r,STEEL,16)
+	for s in [-1.0,1.0]:
+		if japanese:
+			_fin_band(s,4.47,5.30,1.77,0.068,AMBER,moving)
+		else:
+			_fin_band(s,4.39,5.32,1.90,0.13,WHITE,moving)
+			_fin_band(s,4.53,5.24,2.07,0.051,WHITE,moving)
+		if moving:
+			_tail_code(s)
+
+func _fin_band(s: float, a: float, b: float, y: float, w: float, color: Color, moving: bool) -> void:
+	var split := _hinge_z(y)
+	_fin_paint(s,Vector2(split+0.048 if moving else a,y),Vector2(b if moving else split-0.072,y),w,color,moving)
+
+func _fin_paint(s:float, a:Vector2, b:Vector2, w:float, color:Color, moving:bool) -> void:
 	var u := (b-a).normalized().orthogonal()*w*0.5
-	var p := Vector3(0.151*s,a.y,a.x)
-	var q := Vector3(0.151*s,b.y,b.x)
-	var d := Vector3(0,u.y,u.x)
-	_quad(p+d,q+d,q-d,p-d,color,Vector3.RIGHT*s)
+	_quad(_fin_skin(a+u,s,moving,0.005),_fin_skin(b+u,s,moving,0.005),
+		_fin_skin(b-u,s,moving,0.005),_fin_skin(a-u,s,moving,0.005),color,Vector3.RIGHT*s)
 
 func _tail_code(s:float) -> void:
 	# The same 27 stencil on either face of the rudder.
-	var start := 4.533 if s<0 else 5.141
-	var step := -s*0.096
+	var start := 4.97 if s<0 else 5.378
+	var step := -s*0.068
 	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[4,0,6,0],[6,0,4.5,4]]:
-		var a := Vector2(start+step*seg[0],1.57-0.121*seg[1])
-		var b := Vector2(start+step*seg[2],1.57-0.121*seg[3])
-		_side_stripe(s,a,b,0.059,AMBER if japanese else WHITE)
+		var a := Vector2(start+step*seg[0],1.57-0.108*seg[1])
+		var b := Vector2(start+step*seg[2],1.57-0.108*seg[3])
+		_fin_paint(s,a,b,0.047,AMBER if japanese else WHITE,true)
 
 # Shared by the barrel mesh, the attached flash and the projectile origin.
 func gun_port(side: float, j: int) -> Vector3:
