@@ -49,9 +49,11 @@ func build() -> void:
 	sunlight.light_energy = 1.18
 	sunlight.shadow_enabled = true
 	sunlight.shadow_bias = 0.045
-	sunlight.shadow_normal_bias = 0.85
+	sunlight.shadow_normal_bias = 1.45
 	sunlight.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sunlight.directional_shadow_split_1 = 0.18
+	# Fit the near cascade to the aircraft and its deck shadow even in
+	# the wide chase view, without raising the shadow atlas resolution.
+	sunlight.directional_shadow_split_1 = 0.11
 	sunlight.directional_shadow_blend_splits = true
 	sunlight.directional_shadow_max_distance = 370.0
 	sunlight.transform.basis = Basis.looking_at(-SUN.normalized(), Vector3.UP)

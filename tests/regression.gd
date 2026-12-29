@@ -62,6 +62,7 @@ func run():
 	await test_controls()
 	test_navigation()
 	await test_command()
+	test_aircraft_shading()
 	game.sound.toggle()
 	check(game.sound.sounds.size()==7,"Offline engine and SFX synthesis")
 	game.sound.toggle()
@@ -404,3 +405,33 @@ func test_command():
 	game.f.p=game.flagship.pos+Vector3(0,340,1200)
 	game.ops.tick(STEP)
 	check(game.ops.done and game.ops.contact,"Recon can verify a wreck and return")
+
+func test_aircraft_shading():
+	var sun:DirectionalLight3D=game.sky.get_node("Trade wind sun")
+	check(sun.shadow_enabled and not game.low_spec,"Standard preset retains sunlight shadows")
+	var limit:=sun.directional_shadow_max_distance*sun.directional_shadow_split_1
+	check(limit>=37 and limit<=45,"Near shadow coverage includes wide chase view")
+	for jp in [false,true]:
+		game.japanese=jp
+		game.restart(false,false,"escort")
+		var airframe=game.aircraft.get_node("airframe")
+		var wingman=game.allies[0].model.get_node("airframe")
+		var deck=game.home.model.get_node("FlightDeck")
+		var distinct:={}
+		var stable:=true
+		for node in game.aircraft.get_children():
+			if not node is MeshInstance3D: continue
+			var paint:StandardMaterial3D=node.get_active_material(0)
+			distinct[paint]=true
+			stable=stable and paint.disable_receive_shadows and paint.shading_mode==BaseMaterial3D.SHADING_MODE_PER_PIXEL
+			if paint.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED:
+				stable=stable and node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			else:
+				stable=stable and node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		check(stable and distinct.size()==2,"All player surfaces keep lighting without shadow sampling "+str(jp))
+		check(airframe.mesh==wingman.mesh and not wingman.get_active_material(0).disable_receive_shadows,"Cached wingman unaffected "+str(jp))
+		check(not deck.get_active_material(0).disable_receive_shadows,"Flight deck receives player silhouette "+str(jp))
+		press(KEY_F3)
+		check(not sun.shadow_enabled and game.low_spec,"Light mode still disables projection "+str(jp))
+		press(KEY_F3)
+		check(sun.shadow_enabled and airframe.get_active_material(0).disable_receive_shadows,"Restoring standard preserves player overrides "+str(jp))

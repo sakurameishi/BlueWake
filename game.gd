@@ -156,6 +156,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	aircraft=Frame.new()
 	world.add_child(aircraft)
 	aircraft.build("player",japanese)
+	aircraft.stabilize_player_shading()
 	cable_mesh=MeshInstance3D.new()
 	cable_geo=ImmediateMesh.new()
 	cable_mesh.mesh=cable_geo

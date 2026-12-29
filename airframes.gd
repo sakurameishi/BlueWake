@@ -78,6 +78,20 @@ func build(kind: String, swap_sides: bool = false) -> void:
 		_stores()
 		_scars()
 
+func stabilize_player_shading() -> void:
+	# The chase camera can resolve several screen pixels per shadow texel.
+	# Keep the moving shadow grid off the local model without changing the
+	# shared wingman meshes, their materials or the silhouette cast on deck.
+	var overrides := {}
+	for part in get_children():
+		if not part is MeshInstance3D: continue
+		var paint:StandardMaterial3D = part.mesh.surface_get_material(0)
+		if not overrides.has(paint):
+			var local_paint:StandardMaterial3D = paint.duplicate()
+			local_paint.disable_receive_shadows = true
+			overrides[paint] = local_paint
+		part.material_override = overrides[paint]
+
 func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_input: float, pitch_input: float, stores: Dictionary, damaged: Dictionary) -> void:
 	var dt := clampf(t - _last_t, 0.0, 0.12) if _last_t >= 0 else 0.0
 	_last_t = t

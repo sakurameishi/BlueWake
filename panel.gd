@@ -167,7 +167,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.2.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.2.0   /   TEST 02",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
