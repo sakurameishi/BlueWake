@@ -1,0 +1,51 @@
+# 碧海归航 · Blue Wake
+
+以 1945 年西太平洋为背景的单人 3D 舰载机游戏。驾驶舰载机从移动中的曙光号起飞，拦截来袭机群、攻击敌方舰队，再返回母舰挂索着舰。战场和机型为虚构设定，飞行和损伤采用简化模拟。
+
+## 下载与试玩
+
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.1.0-test.1) 下载 `BlueWake-0.1.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+
+| 操作 | 按键 |
+| --- | --- |
+| 着舰训练 | T 进入训练，H 放尾钩，L 接通进场辅助，挂索停稳后按 R 整备 |
+| 舰队出击 | Enter 进入任务，按住 Shift 推满油门，按 B 松开轮刹 |
+| 飞行 | 移动鼠标，W / S 调整油门，X 改平，G 收放起落架，F 收放襟翼 |
+| 攻击 | 左键开炮，1 / 2 / 3 选火箭、航弹或鱼雷，右键或空格投放 |
+| 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
+
+游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## 测试重点
+
+- 在移动甲板上实际接地、挂索并停稳。试一次漏索复飞，再完成维修补给。
+- 用机炮、火箭、航弹和鱼雷分别攻击战斗机、轰炸机和舰队。观察武器、轮机、舰桥、甲板受损后的战斗能力与舱段进水情况。
+- 切换座舱和尾追视角、标准和轻量画质，检查中文显示、操控手感及帧率。
+
+反馈请附上游戏版本、Windows 版本、显卡、操作步骤、预期与实际结果。可在[问题列表](https://github.com/sakurameishi/BlueWake/issues)提交反馈。
+
+## 开发和复测
+
+工程入口为 `project.godot`，使用 Godot 4.7.2 标准版和 GL Compatibility 渲染。飞机、甲板、舰艇与座舱由 GDScript 构建，海面与天空使用随工程提供的纹理和着色器。
+
+在工程根目录用 PowerShell 执行以下命令，请将示例目录替换为实际 Godot 所在目录。
+
+```powershell
+$godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
+& $godot --headless --path . --script res://tests/regression.gd
+& $godot --headless --path . --script res://tests/mission.gd
+```
+
+回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从起飞、投弹、击沉敌航母到挂索停稳的完整出击。无头测试不覆盖实际 GPU 光影、帧率或音箱回放。
+
+## 生成 Windows 测试包
+
+需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
+
+```powershell
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.1.0-test.1
+```
+
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行两套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
+
+PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。
