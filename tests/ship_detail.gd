@@ -77,6 +77,31 @@ func island_geometry(ship,us:bool,tag:String):
 	check(far.size()<seat._indices.size() and foundation(seat._vertices,far,us),tag+"permanent load path in far LOD")
 	seat.free()
 
+# These mounts can share a single pivot amidships. A tilted batch can
+# leave its centre at deck height while moving each end by thirty metres.
+# Inspect the rendered vertices at each gun station in ship coordinates.
+func carrier_mounts_seated(ship)->bool:
+	var stations:Array=ship.hit_boxes()["guns"]
+	if stations.size()!=4: return false
+	var seated:={}
+	for row in ship._moving:
+		if row[2]!="guns": continue
+		var node:MeshInstance3D=row[0]
+		if not node.visible: return false
+		var vertices:PackedVector3Array=node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for v in vertices:
+			var p:=node.transform*v
+			var original:Vector3=row[1]+v
+			if not p.is_finite() or absf(p.y-original.y)>3.5: return false
+			for i in stations.size():
+				if seated.has(i): continue
+				var box:AABB=stations[i]
+				var base:=box.get_center()
+				base.y=box.position.y
+				if absf(p.y-base.y)<0.6 and p.distance_squared_to(base)<9.0:
+					seated[i]=true
+	return seated.size()==4
+
 func run():
 	for kind in Model.DIM:
 		var silhouettes:=[]
@@ -122,10 +147,14 @@ func run():
 				check(mount_geometry(row,3 if kind=="battleship" else 2) and facing>0.999 and
 					origins[i].distance_to(node.transform*m)<0.005,tag+"bore alignment "+str(i))
 			one.pose(1.0,{"guns":0,"bridge":0},AIM)
+			if kind=="carrier":
+				check(carrier_mounts_seated(one),tag+"four disabled gun mounts stay on their sponsons")
 			check(not radar.visible and bridge.scale.y<0.7 and one.salvo_origins(AIM).is_empty() and
 				other.salvo_origins(AIM).size()==expected and other.get_node("Bridge").material_override==null and
 				other.get_node("Bridge").mesh==bridge.mesh,tag+"shared mesh, independent damage")
 			one.pose(1.0,{},AIM)
+			if kind=="carrier":
+				check(carrier_mounts_seated(one),tag+"gun mounts on station after repair")
 			check(radar.visible and bridge.scale==Vector3.ONE and one.salvo_origins(AIM).size()==expected,tag+"restored geometry")
 			one.free()
 			other.free()

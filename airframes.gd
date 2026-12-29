@@ -60,6 +60,16 @@ func build(kind: String, swap_sides: bool = false) -> void:
 	_bottom = Color("d0d0bf") if japanese else BELLY
 	_seam = _skin.darkened(0.29)
 	_configure()
+	if _player:
+		# The two-panel inboard flap turns around one straight pin. Align
+		# the shared station with that axis so the centre cannot orbit it.
+		var a:Vector4=_wing[1]
+		var b:Vector4=_wing[3]
+		var middle:Vector4=_wing[2]
+		var datum:=a.lerp(b,(middle.x-a.x)/(b.x-a.x))
+		middle.w=datum.w
+		middle.z=datum.z+(datum.y-middle.y)*(1.0-CROSS[5])/CROSS[5]
+		_wing[2]=middle
 	if not _cached("airframe"):
 		if _twin:
 			_bomber_body()
@@ -325,6 +335,14 @@ func _on(table:Array, side:float, x:float, z:float, rise := 0.009) -> Vector3:
 	p.y += rise
 	return p
 
+func _end_rib(q:Vector4, side:float, normal:Vector3, origin:=Vector3.ZERO):
+	_quad(_pt(q,side,1,5)-origin,_pt(q,side,-1,5)-origin,
+		_pt(q,side,-1,6)-origin,_pt(q,side,1,6)-origin,_seam,normal)
+
+func _trailing_edge(a:Vector4,b:Vector4,side:float,origin:=Vector3.ZERO):
+	_quad(_pt(a,side,1,6)-origin,_pt(b,side,1,6)-origin,
+		_pt(b,side,-1,6)-origin,_pt(a,side,-1,6)-origin,_seam,Vector3.BACK)
+
 func _wing_skin(table: Array, side: float, tail: bool) -> void:
 	for j in table.size()-1:
 		var a: Vector4 = table[j]
@@ -342,6 +360,15 @@ func _wing_skin(table: Array, side: float, tail: bool) -> void:
 					_foil_normal(table,j+1,side,layer,k+1),_foil_normal(table,j+1,side,layer,k))
 		if movable:
 			_quad(_pt(a,side,-1,5),_pt(a,side,1,5),_pt(b,side,1,5),_pt(b,side,-1,5),DARK,Vector3.BACK)
+			# Hinge barrel behind the fixed lip. It remains in the fixed
+			# mesh as the flap, aileron or elevator swings away.
+			var inner:=_pt(a,side,0,5)
+			var outer:=_pt(b,side,0,5)
+			_tube(inner,outer,(a.z-a.y)*0.031,(b.z-b.y)*0.031,DARK,12)
+		elif _player:
+			if j==0: _end_rib(b,side,Vector3.RIGHT*side)
+			if j==(2 if tail else 4): _end_rib(a,side,Vector3.LEFT*side)
+			_trailing_edge(a,b,side)
 		if _player:
 			for k in 5:
 				_rod(_pt(b,side,1,k),_pt(b,side,1,k+1),0.012 if j == 2 else 0.007,_seam,4)
@@ -370,8 +397,11 @@ func _surface(id:String,table:Array,side:float,start:int,end:int) -> Node3D:
 	id += "Left" if side<0 else "Right"
 	if not _cached(id):
 		for j in range(start,end):
+			# Give the end ribs a few millimetres of lateral clearance.
 			var a: Vector4 = table[j]
 			var b: Vector4 = table[j+1]
+			if j==start: a=_station(table,a.x+0.006)
+			if j+1==end: b=_station(table,b.x-0.006)
 			for layer in [1.0,-1.0]:
 				var color := _skin.darkened(0.09) if layer > 0 else _bottom
 				var p := _pt(a,side,layer,5) - origin
@@ -382,8 +412,9 @@ func _surface(id:String,table:Array,side:float,start:int,end:int) -> Node3D:
 				if layer > 0:
 					for k in 5:
 						_rod(p.lerp(q,k*0.2),t.lerp(r,k*0.2),0.006,_seam,4)
-			for u in [a,b]:
-				_face(_pt(u,side,1,5)-origin,_pt(u,side,-1,5)-origin,_pt(u,side,0,6)-origin,_seam,Vector3.RIGHT*side*(1 if u==b else -1))
+			if j==start: _end_rib(a,side,Vector3.LEFT*side,origin)
+			if j+1==end: _end_rib(b,side,Vector3.RIGHT*side,origin)
+			_trailing_edge(a,b,side,origin)
 			_quad(_pt(a,side,1,5)-origin,_pt(a,side,-1,5)-origin,_pt(b,side,-1,5)-origin,_pt(b,side,1,5)-origin,_seam,Vector3.FORWARD)
 	var part := _part(id,origin)
 	var hinge := _pt(table[end],side,0,5) - _pt(table[start],side,0,5)

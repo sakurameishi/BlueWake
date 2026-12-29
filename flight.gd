@@ -57,6 +57,10 @@ var hp := HEALTH.duplicate()
 var state := "deck"
 var brakes := true
 var stall := 0.0
+# Normalized physical travel, independent of display frame rate. A full
+# throw from centre takes about 0.15 s on the aileron and 0.18 s on the tail.
+const AILERON_TRAVEL := 6.6
+const ELEVATOR_TRAVEL := 5.6
 var roll_cmd := 0.0
 var pitch_cmd := 0.0
 var ground_v := 0.0
@@ -219,12 +223,16 @@ func lateral_axis(value:float) -> float:
 	var strength := minf(absf(value),1.6)
 	return signf(value) * (minf(strength,0.8) + maxf(0,strength-0.8)*0.25)
 
+func _move_surfaces(d:float, aileron:float, elevator:float):
+	roll_cmd = move_toward(roll_cmd,clampf(aileron,-1.0,1.0),d*AILERON_TRAVEL)
+	pitch_cmd = move_toward(pitch_cmd,clampf(elevator,-1.0,1.0),d*ELEVATOR_TRAVEL)
+
 func _travel(d:float, demand:float):
 	if hp.tail<=0.0: return
 	var request := clampf(demand,-1.0,1.0) * MAX_RUDDER * float(hp.tail)
 	rudder_angle = move_toward(rudder_angle,request,RUDDER_RATE*d)
 
-func steer(d:float, turn:float, rudder:float, limit:float, response:float, control:float, auto_trim:bool):
+func steer(d:float, turn:float, rudder:float, limit:float, response:float, control:float, auto_trim:bool)->float:
 	var pedal := not is_zero_approx(rudder)
 	var pedal_only := pedal and is_zero_approx(turn)
 	# If the pilot is already banked, let the pedals move the nose
@@ -269,7 +277,6 @@ func steer(d:float, turn:float, rudder:float, limit:float, response:float, contr
 	var target_roll := clampf(delta_bank * 3.9,-rate_limit,rate_limit)
 	roll_rate = move_toward(roll_rate,target_roll,accel*d)
 	bank = clampf(bank+roll_rate*d,-1.27,1.27)
-	roll_cmd = clampf(target_roll*1.4,-1,1)
 	# Rate-limited pedal travel drives both the visible surface and the
 	# aerodynamic response. Airspeed and tail damage act on different terms.
 	_travel(d,want_yaw/YAW_LIMIT)
@@ -279,6 +286,9 @@ func steer(d:float, turn:float, rudder:float, limit:float, response:float, contr
 	# Project the aircraft's lateral axis onto the horizon and vertical.
 	# In a right bank, right pedal lowers the nose and left pedal raises it.
 	heading = wrapf(heading+(turn_rate+yaw_rate*cos(bank))*d,-PI,PI)
+	# Opposite deflection arrests a roll. The wings can still be moving
+	# while the ailerons are crossing neutral after stick release.
+	return target_roll*1.4
 
 func step(d: float, home, throttle: float, turn: float, rudder: float, dive: float, boost: bool, airbrake: bool, auto_trim := false):
 	if state == "dead": return
@@ -301,7 +311,17 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	if state != "air":
 		# Allow a control check with wheel brakes on. Deck travel remains
 		# aligned with the runway, with no fictitious yaw at a standstill.
-		_travel(d,lateral_axis(rudder) if state in ["deck","rollout"] else 0.0)
+		var free_controls := state in ["deck","rollout"]
+		var aileron := lateral_axis(turn)
+		var elevator := lateral_axis(dive)
+		if state=="deck":
+			# The pointer sets a departure direction. Keep small heading
+			# corrections in the same wings-level sector as flight.
+			if is_zero_approx(turn) and not manual_turn:
+				aileron = signf(target_h)*smoothstep(deg_to_rad(5.5),0.38,absf(target_h))
+			if is_zero_approx(dive): elevator = target_p*4.0
+		_move_surfaces(d,aileron if free_controls else 0.0,elevator if free_controls else 0.0)
+		_travel(d,lateral_axis(rudder) if free_controls else 0.0)
 		if home.sinking:
 			fail("母舰沉没")
 			return
@@ -368,9 +388,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	# Reserve some lift for the wing loading at this bank angle.
 	var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
 	lim = minf(lim,acos(clampf(pow(1.07*vs_level/maxf(speed,20.0),2),0.0,0.97)))
-	steer(d,turn,rudder,lim,response,control,auto_trim)
+	var roll_demand := steer(d,turn,rudder,lim,response,control,auto_trim)
 	stall = clampf((stall_speed()-speed)/11.0,0,1)
-	pitch_cmd = clampf((target_p-pitch)*4,-1,1)
+	_move_surfaces(d,roll_demand,(target_p-pitch)*4.0)
 	# Elevator authority and acceleration remain bounded, even with high input gain.
 	var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
 	var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail

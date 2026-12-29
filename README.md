@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.2) 下载 `BlueWake-0.4.0-test.2-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.3) 下载 `BlueWake-0.4.0-test.3-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -16,6 +16,13 @@
 | 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## v0.4.0-test.3 飞行舵面与舰岛细化
+
+- 两款玩家机都能在起飞前试舵。保持轮刹，按 A / D 观察左右副翼反向偏转，按 ↑ / ↓ 看升降舵同步向上或向下，F 收放内侧襟翼。起飞前确认襟翼已放下。副翼和升降舵逐步偏转，在挂索制动和停稳后回中。
+- 副翼、襟翼和升降舵补齐边缘和铰接处的几何结构。襟翼的中段沿实际转轴运动。空中松开转向后，自动收坡会短时反打副翼。
+- 曙光号新增外挑飞行管制室、露天观察位、烟囱检修平台和排汽管组。朝凪号增设独立的后部管制室和测距平台，沿舷通道跨过双弯烟道内侧。两舰都增加信号旗、舷梯、瞭望设备、救生圈和管线。近景小件随投影尺寸缩小而简化。
+- 修正穿过舰桥玻璃的斜撑、舷梯和舷窗重合、航母副炮损毁后脱离炮座的问题。原有舰名、载机操控增益、任务规则和武器配置不变。
 
 ## v0.4.0-test.2 舰岛支承与方向舵
 
@@ -53,7 +60,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.4.0-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.1) 仍可用于对比测试。
+[上一版 v0.4.0-test.2](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.2) 仍可用于对比测试。
 
 ## 飞行与战损
 
@@ -110,6 +117,7 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/operations.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/handling.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/rudder.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/flight_surfaces.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/crash.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/naval.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/audio.gd
@@ -131,9 +139,9 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.2
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.3
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十七套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十八套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

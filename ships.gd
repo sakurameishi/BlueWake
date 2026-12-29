@@ -288,7 +288,10 @@ func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 				elif group == "aa":
 					node.scale.y = 0.56
 				elif group == "guns":
-					node.rotation.x = -0.28 if home == 0.0 else 0.28
+					# Carrier batteries share one pivot amidships. Tilting
+					# that batch would lift the after mounts clear of the deck.
+					if _style != "carrier":
+						node.rotation.x = -0.28 if home == 0.0 else 0.28
 					node.scale.y = 0.65
 				elif group == "engine":
 					node.scale.y = 0.71
@@ -705,6 +708,10 @@ func _carrier() -> void:
 		_box(Vector3(side*18.1,15.31,0),Vector3(0.1,0.11,246), LIGHT)
 		for z in [-74,-61,63,76]:
 			_boat(Vector3(side*15.94,11.34,z), 1.0)
+			for offset: float in SIDES:
+				var foot:=Vector3(side*15.94,9.23,z+offset*2.15)
+				_box(foot-Vector3.RIGHT*side*1.35,Vector3(3.21,0.28,0.42),RIM)
+				_rod(foot,foot-Vector3(side*3.01,1.53,0),0.17,STEEL,4)
 		for z in [-115,-48,52,114]:
 			_rod(Vector3(side*17.4,13.8,z),Vector3(side*21.4,20,z),0.13,LIGHT)
 		for z in [-93,-44,42,91]:
@@ -781,28 +788,43 @@ func _tower_body(p: Vector3, w: float, d: float, h: float, paint: Color, taper :
 
 # The wing deck carries an armour lip even when the stanchions and lower
 # handrail drop out. Brackets run from the outer soffit back to the bulkhead.
-func _tower_walk(p: Vector3, w: float, d: float, s: float, wall: float, braces := true) -> void:
+func _tower_walk(p: Vector3, w: float, d: float, s: float, wall: float, braces := true,
+		gate:=Vector3(-1,0,0)) -> void:
 	_tower_body(p-Vector3.UP*0.27*s,w,d,0.29*s,RIM,1.015)
 	var edge:=_tower_ring(p,w*0.997,d*0.997)
 	var top:=_tower_ring(p+Vector3.UP*wall*s,w,d)
 	var lip:=_tower_ring(p+Vector3.UP*wall*s,w-0.18*s,d-0.18*s)
-	_tower_skin(edge,top,_tint.lightened(0.07))
-	_tower_skin(top,lip,STEEL)
-	_tower_skin(lip,_tower_ring(p,w-0.2*s,d-0.2*s),DARK)
-	_detail=true
+	var base:=_tower_ring(p,w-0.2*s,d-0.2*s)
+	# Cut the skirt, cap and both handrails at the same two stations.
+	# Gate.x selects the facet, y and z are fractions along that facet.
 	for i in edge.size():
-		var a:=edge[i]
-		var b:=edge[(i+1)%edge.size()]
-		var n:=maxi(1,ceili(a.distance_to(b)/(2.15*s)))
-		for j in n:
-			var foot:=a.lerp(b,float(j)/n)
-			_rod(foot+Vector3.UP*(wall-0.09)*s,foot+Vector3.UP*0.99*s,0.046*s,STEEL,4)
-		_rod(a+Vector3.UP*0.99*s,b+Vector3.UP*0.99*s,0.047*s,LIGHT,4)
-		if wall<0.44:
-			_rod(a+Vector3.UP*0.59*s,b+Vector3.UP*0.59*s,0.033*s,DARK,4)
-		if braces and i%2==0:
-			_rod(p.lerp(a,0.55)-Vector3.UP*1.48*s,a.lerp(b,0.08)-Vector3.UP*0.12*s,0.125*s,_tint,4,0.082*s)
-	_detail=false
+		var j:=(i+1)%edge.size()
+		var segments:=[Vector2(0,gate.y),Vector2(gate.z,1)] if i==int(gate.x) else [Vector2(0,1)]
+		for span:Vector2 in segments:
+			var a:=edge[i].lerp(edge[j],span.x)
+			var b:=edge[i].lerp(edge[j],span.y)
+			var c:=top[i].lerp(top[j],span.x)
+			var e:=top[i].lerp(top[j],span.y)
+			var f:=lip[i].lerp(lip[j],span.x)
+			var g:=lip[i].lerp(lip[j],span.y)
+			var h:=base[i].lerp(base[j],span.x)
+			var k:=base[i].lerp(base[j],span.y)
+			_face(a,c,e,b,_tint.lightened(0.07))
+			_face(c,f,g,e,STEEL)
+			_face(f,h,k,g,DARK)
+			if span.x>0: _face(a,h,f,c,RIM)
+			if span.y<1: _face(b,e,g,k,RIM)
+			_detail=true
+			var n:=maxi(1,ceili(a.distance_to(b)/(2.15*s)))
+			for m in range(n+int(span.y<1)):
+				var foot:=a.lerp(b,float(m)/n)
+				_rod(foot+Vector3.UP*(wall-0.09)*s,foot+Vector3.UP*0.99*s,0.046*s,STEEL,4)
+			_rod(a+Vector3.UP*0.99*s,b+Vector3.UP*0.99*s,0.047*s,LIGHT,4)
+			if wall<0.44:
+				_rod(a+Vector3.UP*0.59*s,b+Vector3.UP*0.59*s,0.033*s,DARK,4)
+			if braces and i%2==0 and span.x==0:
+				_rod(p.lerp(a,0.55)-Vector3.UP*1.48*s,a.lerp(b,0.08)-Vector3.UP*0.12*s,0.125*s,_tint,4,0.082*s)
+			_detail=false
 
 # Continuously glazed strip on canted facets. Glazing is an actual section
 # of the wall, so a moving camera never sees coplanar window decals.
@@ -813,7 +835,16 @@ func _tower_house(p: Vector3, w: float, d: float, s: float) -> void:
 	var b:=_tower_ring(sill,w*0.963,d*0.963)
 	var c:=_tower_ring(brow,w,d)
 	_tower_skin(a,b,STEEL)
-	_tower_skin(b,c,GLASS)
+	# Keep the distant glazing as a single belt. The carrier bridge
+	# uses a deeper frame with canted, individually shaded panes.
+	var island:=_style=="carrier"
+	if island:
+		var brow_base:=_tower_ring(brow-Vector3.UP*0.17*s,w+0.07*s,d+0.07*s)
+		_tower_skin(brow_base,_tower_ring(brow,w+0.42*s,d+0.42*s),DARK)
+		var lower:=_tower_ring(sill-Vector3.UP*0.19*s,w*0.972,d*0.972)
+		_tower_skin(lower,_tower_ring(sill,w*0.982,d*0.982),_tint.darkened(0.13))
+	else:
+		_tower_skin(b,c,GLASS)
 	_tower_body(brow-Vector3.UP*0.025*s,w+0.29*s,d+0.29*s,0.21*s,LIGHT,1.026)
 	_tower_body(brow+Vector3.UP*0.16*s,w+0.52*s,d+0.52*s,0.185*s,_tint,0.98)
 	_detail=true
@@ -825,7 +856,24 @@ func _tower_house(p: Vector3, w: float, d: float, s: float) -> void:
 			var u:=float(n)/panes
 			var foot:=b[i].lerp(b[j],u)
 			var head:=c[i].lerp(c[j],u)
-			_rod(foot,head,0.11*s if n==0 else 0.073*s,LIGHT,4)
+			if island:
+				var upper:=c[i].lerp(c[j],float(n+1)/panes)
+				var lower:=b[i].lerp(b[j],float(n+1)/panes)
+				var pane:=Color("214550") if _ally else Color("263f44")
+				if (n+2*i)%5==2: pane=pane.lightened(0.076)
+				var v:=_vertices.size()
+				_detail=false
+				_face(foot,head,upper,lower,pane)
+				_colors[v]=pane.darkened(0.43)
+				_colors[v+3]=pane.darkened(0.48)
+				_detail=true
+				var outside:=Vector3.UP.cross(upper-head).normalized()
+				_rod(foot+outside*0.038,head+outside*0.038,0.122*s if n==0 else 0.066*s,LIGHT,4)
+				if n%3==1:
+					var centre:=foot.lerp(lower,0.5)+outside*0.03
+					_rod(centre,centre.lerp(head+outside*0.041,0.69),0.022,DARK,4)
+			else:
+				_rod(foot,head,0.11*s if n==0 else 0.073*s,LIGHT,4)
 	_detail=false
 
 func _tower_ladder(a: Vector3, b: Vector3, side: Vector3, s: float) -> void:
@@ -1050,7 +1098,8 @@ func _island_seat(c: Vector3) -> void:
 	_tower_body(c+Vector3.UP*0.23,7.64,32.28,0.27,_tint.darkened(0.13),0.977)
 	_tower_body(c+Vector3.UP*0.47,7.55,32.01,0.086,RIM)
 	if _ally:
-		_tower_body(c+Vector3(0,0.38,3.3),5.97,7.8,4.92,DARK,0.969)
+		_tower_body(c+Vector3(0,0.38,3.3),4.65,7.1,3.89,DARK,0.976)
+		_tower_body(c+Vector3(0,4.15,3.3),4.51,6.52,1.15,RIM,1.246)
 	else:
 		_tower_body(c+Vector3(0.18,0.38,3.35),4.58,10.48,0.65,DARK,0.953)
 	_detail=true
@@ -1068,23 +1117,601 @@ func _island_fittings(p: Vector3, width: float, length: float) -> void:
 	for side: float in SIDES:
 		var x:=Vector3.RIGHT*side
 		var wall:=p+x*width*0.5
+		var aft:=Vector3.BACK*side
+		# Two short rubbing strips leave the US ladder and its feet clear.
+		var strips:=[Vector2(-7.62,-3.09),Vector2(-1.96,5.42)] if _ally else [Vector2(-2.95,3.45)]
+		for ends:Vector2 in strips:
+			var mid:=wall+Vector3.BACK*(ends.x+ends.y)*0.5
+			_box(mid+Vector3.UP*0.634,Vector3(0.074,0.17,ends.y-ends.x),_tint.darkened(0.22))
+			_box(mid+Vector3.UP*4.06,Vector3(0.09,0.083,ends.y-ends.x),RIM)
+		# Bevelled scuttles. The pane sits behind the rolled lip. Deflect
+		# rain off the pane with a short sloped brow above each port.
 		for i in 7:
-			var port:=wall+Vector3(0,3.54,(i-3)*length*0.055)
-			_rod(port-x*0.05,port+x*0.093,0.241,RIM,10)
-			_rod(port+x*0.091,port+x*0.123,0.183,GLASS,10)
-		var door:=wall+Vector3(0,1.73,-length*(0.187 if _ally else 0.079))
-		_box(door,Vector3(0.18,2.4,1.07),DARK)
-		_box(door+x*0.107,Vector3(0.076,2.2,0.90),STEEL)
-		_rod(door+x*0.145,door+x*0.252,0.141,RIM,8)
-		var vent:=wall+Vector3(0,1.67,length*0.084)
-		_box(vent,Vector3(0.16,1.58,3.1),BLACK)
+			var z:=(-6.66+1.52*i+(1.0 if i>=3 else 0.0)) if _ally else (-2.62+0.955*i)
+			var port:=wall+Vector3(0,3.54,z)
+			var a:=Vector3.UP
+			for j in range(1,13):
+				var t:=TAU*j/12.0
+				var b:=Vector3.UP*cos(t)+aft*sin(t)
+				var lip:=port+x*0.112
+				var glass:=port+x*0.056
+				_face(port-x*0.025+a*0.263,port-x*0.025+b*0.263,lip+b*0.227,lip+a*0.227,RIM)
+				_face(lip+a*0.227,lip+b*0.227,lip+b*0.18,lip+a*0.18,STEEL)
+				_face(lip+a*0.18,lip+b*0.18,glass+b*0.18,glass+a*0.18,BLACK)
+				_tri(glass,glass+a*0.18,glass+b*0.18,GLASS)
+				a=b
+			_box(port+x*0.087+Vector3.UP*0.295,Vector3(0.215,0.052,0.54),STEEL,Basis(Vector3.BACK,-side*0.17))
+		# Chamfered weather door, two hinge straps and a three-spoke handwheel.
+		var door:=wall+Vector3(0,1.77,-length*(0.187 if _ally else 0.079))
+		var frame:=door+x*0.136
+		var leaf:=door+x*0.081
+		var outline:=[Vector2(-0.393,1.16),Vector2(0.393,1.16),Vector2(0.54,1.0),Vector2(0.54,-1.0),
+			Vector2(0.393,-1.16),Vector2(-0.393,-1.16),Vector2(-0.54,-1.0),Vector2(-0.54,1.0)]
+		for j in outline.size():
+			var u:Vector2=outline[j]
+			var v:Vector2=outline[(j+1)%outline.size()]
+			var a:=aft*u.x+Vector3.UP*u.y
+			var b:=aft*v.x+Vector3.UP*v.y
+			var c:=b*Vector3(1,0.927,0.837)
+			var d:=a*Vector3(1,0.927,0.837)
+			_face(door-x*0.03+a,door-x*0.03+b,frame+b,frame+a,DARK)
+			_face(frame+a,frame+b,frame+c,frame+d,RIM)
+			_face(frame+d,frame+c,leaf+c,leaf+d,BLACK)
+			_tri(leaf,leaf+d,leaf+c,_tint.lightened(0.17))
+		_box(door+x*0.095+Vector3.UP*1.225,Vector3(0.25,0.075,1.25),STEEL)
+		_box(door+x*0.118-Vector3.UP*1.17,Vector3(0.34,0.104,1.19),RIM)
+		for y:float in [-0.71,0.71]:
+			var hinge:=door+Vector3.UP*y
+			_box(hinge+x*0.14-aft*0.382,Vector3(0.097,0.098,0.365),DARK)
+			_box(hinge+x*0.137-aft*0.52,Vector3(0.112,0.24,0.088),STEEL)
+			_box(hinge+x*0.141+aft*0.452,Vector3(0.076,0.074,0.24),RIM)
+		var hub:=door+x*0.228
+		_rod(leaf,hub+x*0.034,0.076,RIM,8,0.056)
+		var prev:=hub+Vector3.UP*0.218
+		for j in range(1,13):
+			var t:=TAU*j/12.0
+			var pt:=hub+(Vector3.UP*cos(t)+aft*sin(t))*0.218
+			_rod(prev,pt,0.026,LIGHT,4)
+			if j%4==0: _rod(hub,pt,0.024,STEEL,4)
+			prev=pt
+		# Twin-bay louvres. Each blade slopes out at its lower edge.
+		var vent:=wall+Vector3(0,1.71,2.37 if _ally else 1.71)
+		var span:=3.28 if _ally else 2.76
+		_box(vent+x*0.019,Vector3(0.12,1.67,span),DARK)
+		_box(vent+x*0.075,Vector3(0.08,1.50,span-0.15),BLACK)
+		for sign_:float in SIDES:
+			_box(vent+x*0.104+Vector3.BACK*sign_*(span*0.5-0.044),Vector3(0.21,1.65,0.089),RIM)
+			_box(vent+x*0.116+Vector3.UP*sign_*0.79,Vector3(0.236,0.087,span+0.03),STEEL)
+		for j in 7:
+			_box(vent+Vector3(0.16*side,0.202*(j-3),0),Vector3(0.18,0.056,span-0.146),
+				_tint.lightened(0.09),Basis(Vector3.BACK,-side*0.45))
+		_box(vent+x*0.176,Vector3(0.201,1.52,0.09),RIM)
+		# Two parallel runs turn back into the bulkhead below the ports.
+		var pipes:=wall+Vector3.BACK*(-0.19 if _ally else -0.31)
+		for sign_:float in SIDES:
+			var line:=pipes+x*0.14+Vector3.BACK*sign_*0.111
+			var bend:=line+Vector3.UP*(2.87+sign_*0.083)
+			_rod(line+Vector3.UP*0.532,bend,0.068,STEEL,6)
+			_rod(bend,bend-x*0.18+Vector3.UP*0.128,0.069,RIM,6)
+			for y:float in [0.74,2.46]:
+				_drum(line+Vector3.UP*y,0.088,0.086,LIGHT,6)
+		for y:float in [1.01,2.22]:
+			_box(pipes+x*0.108+Vector3.UP*y,Vector3(0.248,0.077,0.446),RIM)
+		if _ally:
+			for z:float in [-7.37,4.96]:
+				var down:=wall+x*0.119+Vector3.BACK*z
+				_rod(down+Vector3.UP*0.532,down+Vector3.UP*5.25,0.093,RIM,7)
+				for y:float in [1.04,2.92,4.76]:
+					_box(down+Vector3.UP*y-x*0.012,Vector3(0.252,0.106,0.275),STEEL)
+	_detail=false
+
+# Flanged gallery knees fitted between lights, not through the windows
+# of the deck beneath them. Offsets are measured from the island centre.
+func _gallery_supports(c:Vector3) -> void:
+	var y:=5.22 if _ally else 4.35
+	var frames: Array = [[-12.4,2.77,3.54],[-9.2,3.15,3.97],[-7.01,3.31,4.14],
+		[-4.49,3.31,4.14],[-0.37,3.31,4.14],[2.72,3.31,4.14],[5.87,3.31,4.14],
+		[8.9,3.31,4.14],[11.3,3.14,3.93],[13.69,2.65,3.31]] if _ally else [
+		[-12.6,2.26,3.51],[-10,2.84,4.17],[-8.75,2.91,4.29],[-7.31,2.97,4.34],
+		[-5.40,2.97,4.34],[-3.49,2.97,4.34],[-0.15,2.89,3.71],[0.92,2.73,3.17]]
+	_detail=true
+	for side:float in SIDES:
+		for frame in frames:
+			var root:=c+Vector3(side*(frame[1]-0.17),y,frame[0])
+			var toe:=c+Vector3(side*frame[2],y,frame[0])
+			var heel:=root-Vector3.UP*(1.12 if _ally else 0.81)
+			var flange:=Vector3.BACK*0.058
+			_face(toe+flange,toe-flange,heel-flange,heel+flange,RIM)
+			for sign_:float in SIDES:
+				var dz:=flange*sign_
+				if side*sign_>0: _tri(root+dz,heel+dz,toe+dz,_tint)
+				else: _tri(root+dz,toe+dz,heel+dz,_tint)
+			_box(toe.lerp(root,0.5),Vector3(absf(root.x-toe.x)+0.04,0.14,0.24),STEEL)
+			_rod(heel,toe,0.09,STEEL,4)
+	_detail=false
+
+# Grab line and four canvas bands around a cork ring on two short lugs.
+func _life_ring(p:Vector3, out:Vector3) -> void:
+	var right:=Vector3.UP.cross(out)
+	var hub:=p+out*0.184
+	for f:float in SIDES:
+		var lug:=p+right*f*0.272+Vector3.UP*0.276
+		_rod(lug-out*0.11,lug+out*0.223,0.049,DARK,5)
+	var last:=Vector3.UP
+	var rope:=hub+last*0.415
+	for i in range(1,21):
+		var angle:=TAU*i/20.0
+		var axis:=Vector3.UP*cos(angle)+right*sin(angle)
+		var paint:=BONE if i%5==1 else Color("c85529")
+		_rod(hub+last*0.371,hub+axis*0.371,0.111,paint,7)
+		var point:=hub+axis*(0.422 if i%5==0 else 0.531)
+		_rod(rope,point,0.021,BONE,4)
+		rope=point
+		last=axis
+
+func _island_trim(c:Vector3) -> void:
+	_detail=true
+	var p:=c if _ally else c+Vector3.FORWARD*5.17
+	var width:=6.63 if _ally else 5.95
+	var length:=30.5 if _ally else 19.65
+	var belt:=_tower_ring(p+Vector3.UP*1.04,width+0.094,length+0.112)
+	var top:=_tower_ring(p+Vector3.UP*2.83,width+0.094,length+0.112)
+	var frames:=_tower_ring(p+Vector3.UP*4.07,width+0.094,length+0.112)
+	for i in belt.size():
+		var j:=(i+1)%belt.size()
+		if i!=3 and i!=belt.size()-3:
+			_rod(belt[i],belt[j],0.074,RIM,4)
+			_rod(frames[i],frames[j],0.095,STEEL,4)
+			var n:=maxi(1,roundi(top[i].distance_to(top[j])/1.54))
+			for k in n:
+				var station:=float(k)/n
+				var a:=belt[i].lerp(belt[j],station)
+				var b:=frames[i].lerp(frames[j],station)
+				if _ally and absf(a.x-c.x)<0.91 and a.z>c.z:continue
+				_rod(a,b,0.049,STEEL,4)
+				for h:float in [0.07,0.92]:
+					_rod(a.lerp(b,h-0.017),a.lerp(b,h+0.017),0.073,RIM,5)
+	for side:float in SIDES:
+		var x:=Vector3.RIGHT*side
+		var wall:=p+x*width*0.5
+		if _ally:
+			_life_ring(wall+Vector3(0,2.52,6.53),x)
+			_life_ring(c+Vector3(1.48*side,2.04,15.25),Vector3.BACK)
+		else:
+			_life_ring(wall+Vector3(-side*0.07,2.27,5.34),x)
+		var equipment:=p+Vector3(0,2.25,-length*0.5)
+		var at:=equipment+x*(0.88 if _ally else 0.44)
+		_box(at,Vector3(0.65,1.56,0.28),RIM)
+		_box(at+Vector3.FORWARD*0.154,Vector3(0.54,1.39,0.128),_tint.lightened(0.14))
+		_box(at+Vector3(0,0.23,-0.23),Vector3(0.35,0.17,0.054),DARK)
+		_box(at+Vector3(0,-0.26,-0.23),Vector3(0.24,0.065,0.075),COPPER)
+	_detail=false
+
+# Companionways run alongside the deck, with separate treads, stringers,
+# handrails and a landing. The edge of the landing bears on a gallery.
+func _companionway(a:Vector3,b:Vector3,dock:float) -> void:
+	var steps:=ceili((b.y-a.y)/0.28)
+	var run:=absf(a.z-b.z)/steps
+	var x:=Vector3.RIGHT
+	var top:=b+Vector3.BACK*0.35*signf(b.z-a.z)
+	_box(top+Vector3((dock-b.x-0.51)*0.5,-0.092,0),Vector3(dock-b.x+0.51,0.19,0.98),RIM)
+	for side:float in SIDES:
+		var low:=a+x*side*0.438
+		var high:=b+x*side*0.438
+		_rod(low,high,0.109,RIM,4)
+		_detail=true
+		var height:=Vector3.UP*0.91
+		_rod(low+height,high+height,0.047,LIGHT,5)
+		_rod(low+height*0.55,high+height*0.55,0.032,RIM,4)
 		for j in 6:
-			_box(vent+Vector3(0.125*side,0.22*j-0.58,0),Vector3(0.19,0.091,2.94),RIM)
+			var q:=low.lerp(high,j*0.2)
+			_rod(q,q+height,0.044,STEEL,4)
+		_detail=false
+	for i in steps:
+		var step:=a.lerp(b,(i+0.5)/steps)
+		_box(step,Vector3(0.82,0.089,run+0.077),STEEL)
+		_detail=true
+		_box(step+Vector3(0,0.036,-signf(b.z-a.z)*run*0.51),Vector3(0.82,0.039,0.071),BONE if i%5==0 else RIM)
+		_detail=false
+	_detail=true
+	var corner:=top+Vector3(-0.438,0,signf(b.z-a.z)*0.42)
+	_rod(corner,corner+Vector3.UP*0.91,0.05,STEEL,5)
+	for h:float in [0.51,0.91]:
+		var offset:=Vector3.UP*h
+		_rod(corner+offset,b-x*0.438+offset,0.043,STEEL,4)
+		_rod(corner+offset,corner+offset+x*(dock-corner.x+0.05),0.043,LIGHT,4)
+	_detail=false
+
+# Enclosed aviation stations have a raked windscreen and an outboard
+# sun visor. Different stations have different outlines and sight lines.
+func _air_control(p:Vector3,w:float,d:float,s:float) -> void:
+	var lean:=Vector3(-0.23 if _ally else -0.08,0,0.19)*s
+	var low:=_tower_ring(p-Vector3.UP*0.09,w*0.86,d*0.86)
+	var sill:=_tower_ring(p+Vector3.UP*0.89*s,w*0.905,d*0.89)
+	var lintel:=_tower_ring(p+lean+Vector3.UP*2.35*s,w,d)
+	var roof:=p+lean+Vector3.UP*2.35*s
+	_tower_skin(low,sill,_tint.lightened(0.10))
+	_tower_cap(low,DARK,false)
+	_tower_body(p+Vector3.UP*0.73*s,w*0.922,d*0.913,0.16*s,RIM)
+	_tower_body(roof-Vector3.UP*0.045*s,w+0.41,d+0.48,0.195*s,DARK,1.04)
+	_tower_body(roof+Vector3.UP*0.12*s,w+0.71,d+0.78,0.145*s,STEEL,0.985)
+	for i in sill.size():
+		var j:=(i+1)%sill.size()
+		var panes:=maxi(1,roundi(lintel[i].distance_to(lintel[j])/(0.92*s)))
+		for n in panes:
+			var foot:=sill[i].lerp(sill[j],float(n)/panes)
+			var head:=lintel[i].lerp(lintel[j],float(n)/panes)
+			var upper:=lintel[i].lerp(lintel[j],float(n+1)/panes)
+			var lower:=sill[i].lerp(sill[j],float(n+1)/panes)
+			var pane:=Color("2d5664") if _ally else Color("385356")
+			var v:=_vertices.size()
+			_face(foot,head,upper,lower,pane)
+			_colors[v]=pane.darkened(0.59)
+			_colors[v+3]=pane.darkened(0.54)
+			_detail=true
+			var out:=Vector3.UP.cross(upper-head).normalized()
+			_rod(foot,head,0.131*s if n==0 else 0.079*s,LIGHT,4)
+			var lintel_bar:=head.lerp(foot,0.23)+out*0.025
+			_rod(lintel_bar,upper.lerp(lower,0.23)+out*0.025,0.039*s,STEEL,4)
+			if n%2==0:
+				_rod(head.lerp(foot,0.31)+out*0.018,head+out*0.31,0.043*s,RIM,4)
+			_detail=false
+
+# Shielded open wings carrying the searchlights and their training rings.
+func _lamp_wings(c:Vector3) -> void:
+	for side:float in SIDES:
+		var tub:=c+Vector3(side*(4.17 if _ally else 4.12),8.06 if _ally else 7.19,-6.18 if _ally else -6.48)
+		_drum(tub-Vector3.UP*0.37,0.92,0.39,RIM,12,1.274)
+		var prev:=tub+Vector3.FORWARD*1.25
+		for i in range(1,9):
+			var angle:=i*PI/8
+			var point:=tub+Vector3(side*sin(angle),0,-cos(angle))*1.25
+			var rim:=Vector3.UP*0.83
+			_face(prev,point,point+rim,prev+rim,_tint)
+			_face(prev+rim,point+rim,point,prev,STEEL)
+			_detail=true
+			_rod(prev+rim,point+rim,0.071,LIGHT,5)
+			_rod(prev+rim,prev,0.045,RIM,4)
+			_detail=false
+			prev=point
+		_tower_lamp(tub+Vector3.UP*0.017,1.04,side)
+		_detail=true
+		var outer:=tub+Vector3.RIGHT*side*1.22
+		_box(outer+Vector3.UP*0.427,Vector3(0.14,0.42,0.54),DARK)
+		_box(outer+Vector3(side*0.098,0.43,0),Vector3(0.108,0.247,0.398),RED if side<0 else Color("359678"))
+		_detail=false
+
+func _air_lookout(p:Vector3,side:float) -> void:
+	_detail=true
+	_drum(p,0.29,0.14,DARK,8)
+	_drum(p,0.135,1.23,STEEL,7,0.081)
+	var axis:=p+Vector3.UP*1.23
+	_rod(axis-Vector3.RIGHT*0.29,axis+Vector3.RIGHT*0.29,0.103,RIM,6)
+	var dir:=Vector3(0.37*side,0.01,0.91)
+	for sign_:float in SIDES:
+		var eye:=axis+Vector3.RIGHT*sign_*0.163
+		_rod(eye-dir*0.28,eye+dir*0.38,0.073,RIM,7,0.143)
+		_rod(eye+dir*0.34,eye+dir*0.43,0.145,BLACK,8)
+		_rod(eye+dir*0.42,eye+dir*0.45,0.118,GLASS,8)
+	_detail=false
+
+func _operations_us(c:Vector3) -> void:
+	# Two listening platforms offset from the uptakes. The lower one
+	# carries the aft flying-control room, the upper one the open watch.
+	var q:=c+Vector3(-0.59,7.58,11.89)
+	_tower_body(c+Vector3(-0.27,5.37,11.87),5.29,5.84,2.24,_tint,0.907,-0.15)
+	_tower_walk(q,8.52,7.59,1.0,0.27)
+	_air_control(q+Vector3(0.04,0.02,-0.16),6.55,5.91,1.0)
+	var roof:=q+Vector3(-0.19,2.65,0.03)
+	_tower_walk(roof,6.12,5.53,0.89,0.41,false)
+	_drum(roof,0.79,0.24,RIM,10)
+	_drum(roof+Vector3.UP*0.17,0.4,1.61,STEEL,9,0.29)
+	var light:=roof+Vector3.UP*1.78
+	_rod(light-Vector3.BACK*0.44,light+Vector3.BACK*0.53,0.56,_tint,12,0.61)
+	_rod(light+Vector3.BACK*0.49,light+Vector3.BACK*0.65,0.626,DARK,12)
+	_rod(light+Vector3.BACK*0.61,light+Vector3.BACK*0.69,0.516,Color("d4cdae"),12)
+	for side:float in SIDES:
+		_air_lookout(roof+Vector3(side*1.68,0,1.46),side)
+		var pole:=roof+Vector3(side*2.04,0,-1.15)
+		_drum(pole,0.152,0.78,RIM,7)
+		_rod(pole,pole+Vector3(side*0.28,4.14,0.36),0.066,STEEL,6,0.024)
+		_detail=true
+		for z:float in [10.33,12.42,13.43]:
+			_rod(c+Vector3(side*1.48-0.4,5.64,z),c+Vector3(side*3.97-0.58,7.46,z),0.132,STEEL,5)
+		_detail=false
+	# A landing and two braced cantilevers outside the lower gallery.
+	_companionway(c+Vector3(-4.76,0.57,6.59),c+Vector3(-4.76,5.48,11.08),c.x-3.68)
+	for k in 2:
+		var z:=6.56+k*4.85
+		var height:=0.56+k*4.79
+		_box(c+Vector3(-4.16,height-0.118,z),Vector3(2.19,0.19,0.94),RIM)
+		_rod(c+Vector3(-3.24,0.0 if k==0 else 3.99,z),c+Vector3(-5.09,height-0.13,z),0.117,RIM,4)
+	_tower_ladder(c+Vector3(-3.03,5.49,10.36),c+Vector3(-3.03,7.54,10.36),Vector3.FORWARD,0.77)
+	_detail=true
+	_box(q+Vector3(-2.39,0.583,3.70),Vector3(0.44,1.135,0.133),RIM)
+	for i in 4:
+		var lens:=q+Vector3(-2.39,0.27+i*0.226,3.76)
+		_box(lens,Vector3(0.51,0.24,0.191),BLACK)
+		_rod(lens,lens+Vector3.BACK*0.19,0.089,[RED,BONE,Color("639f85"),COPPER][i],8)
+	_detail=false
+
+func _operations_jp(c:Vector3) -> void:
+	var rear:=c+Vector3(-0.22,0,11.38)
+	_tower_body(rear-Vector3.UP*0.26,4.84,6.16,3.88,_tint,0.86,-0.07)
+	var gallery:=rear+Vector3(-0.36,3.63,-0.06)
+	_tower_walk(gallery,7.16,7.54,0.92,0.48,true,Vector3(10,0.02,0.98))
+	_air_control(gallery+Vector3(0,0.02,-0.19),5.59,5.81,0.88)
+	_tower_walk(gallery+Vector3(-0.07,2.36,0),5.88,5.69,0.81,0.35,false)
+	_rangefinder(gallery+Vector3(-0.07,2.37,0.14),0.499)
+	# Inboard passage over the exhaust trunks. Rise to the navigation
+	# bridge through an inclined four-step section at its forward end.
+	var way:=c+Vector3(-3.11,3.62,5.58)
+	_box(way-Vector3.UP*0.12,Vector3(1.59,0.24,6.76),RIM)
+	_box(way+Vector3(0.73,0.14,0),Vector3(0.17,0.42,6.84),_tint)
+	var rail:=way+Vector3(-0.746,0,-3.36)
+	_rod(rail+Vector3.BACK*5.89,rail+Vector3(0,1,5.89),0.055,STEEL,4)
+	for n in 5:
+		var post:=rail+Vector3.BACK*n*1.68
+		var span:=0.85 if n==3 else 1.68
+		if n<4: _box(post+Vector3(0,0.18,span*0.5),Vector3(0.142,0.43,span+0.01),_tint)
+		_rod(post,post+Vector3.UP*1.0,0.055,STEEL,4)
+		if n<4:
+			for h:float in [0.59,1.0]:
+				_rod(post+Vector3.UP*h,post+Vector3(0,h,span),0.041,LIGHT,4)
+			_rod(post+Vector3.DOWN*0.17,post+Vector3(2.21,-2.16,0),0.12,STEEL,5)
+	_companionway(c+Vector3(-3.03,3.6,2.42),c+Vector3(-3.03,4.62,1.04),c.x-2.27)
+	_companionway(c+Vector3(-4.54,0.55,5.17),c+Vector3(-4.54,3.63,8.54),c.x-3.51)
+	_box(c+Vector3(-3.86,0.41,5.15),Vector3(2.53,0.278,1.08),RIM)
+	for z:float in [4.85,5.42]:
+		_rod(c+Vector3(-3.12,-0.03,z),c+Vector3(-5.03,0.34,z),0.12,RIM,5)
+	_rod(c+Vector3(-4.83,3.48,8.9),c+Vector3(-2.08,1.18,9.42),0.119,STEEL,5)
+	_detail=true
+	_life_ring(c+Vector3(-3.92,4.11,4.17),Vector3.LEFT)
+	for i in 5:
+		var pos:=rear+Vector3(0,1.09+i*0.28,2.981-i*0.046)
+		_box(pos,Vector3(1.74,0.13,0.29),DARK if i%2 else STEEL)
+	_detail=false
+	for side:float in SIDES:
+		var pole:=gallery+Vector3(side*2.64,0,-1.08)
+		_drum(pole,0.14,0.69,RIM,7)
+		_rod(pole,pole+Vector3(0.31*side,3.9,0.14),0.071,LIGHT,6,0.034)
+		_air_lookout(gallery+Vector3(side*2.22,0,1.91),side)
+
+# Hoist follows the outer halyard exactly. Wind opens the free edge aft,
+# with the peak and the clew at different points of the same travelling fold.
+func _island_bunting(top: Vector3, down: Vector3, side: float, s: float, code: String) -> void:
+	var white:=Color("ebe6d3")
+	var blue:=Color("254c77")
+	var gold:=Color("e1ac3e")
+	var vermilion:=Color("bb4439")
+	var height:=0.94*s
+	var phase:=top.y*1.72+side
+	for corner:Vector3 in [top,top+down*height]:
+		_rod(corner-down*0.047*s,corner+down*0.047*s,0.055*s,COPPER,4)
+	var previous:=PackedVector3Array()
+	for i in 13:
+		var u:=float(i)/12.0
+		var column:=PackedVector3Array()
+		for j in 5:
+			var v:=float(j)*0.25
+			var wave:=TAU*1.31*u+phase+v*1.18
+			var billow:=0.153*sin(wave)*smoothstep(0.0,0.52,u)
+			var fly:=Vector3(side*(0.68*u+billow),u*(0.073*cos(wave)-0.125),1.11*u-billow*0.39)
+			column.append(top+down*(height*v)+fly*s)
+			if i==0 or j==0: continue
+			# Boundaries follow the cloth grid, including the 4x4 checks.
+			var ink:Color
+			match code:
+				"N": ink=blue if (floori((i-1)/3.0)+j)%2==1 else white
+				"U": ink=vermilion if (i<=6)==(j<=2) else white
+				"D": ink=gold if j==1 or j==4 else blue
+				_: ink=white if i>=4 and i<=9 and j>=2 and j<=3 else blue
+			# Reverse winding around the same diagonal on the far face.
+			_face(previous[j-1],column[j-1],column[j],previous[j],ink)
+			_face(previous[j-1],previous[j],column[j],column[j-1],ink)
+		previous=column
+
+func _island_signals(p: Vector3, s: float) -> void:
+	_detail=true
+	var spread:=1.52 if _ally else 1.94
+	var high_side:=-1.0 if _ally else 1.0
+	for side:float in SIDES:
+		var anchor:=p+Vector3(side*spread,0,0.84)*s
+		for level in 2:
+			if level==0 and side==high_side: continue
+			# Match _mast's outer sheave. The return falls just inboard.
+			var reach:=(5.18-1.27*level) if _ally else (5.7-1.87*level)
+			var tip:=p+Vector3(side*reach,4.3+3.23*level+(0.36 if _ally else -0.07),0.2+0.24*level)*s
+			var down:=tip.direction_to(anchor)
+			var block:=tip+down*0.109*s
+			_rod(block-Vector3.BACK*0.073*s,block+Vector3.BACK*0.073*s,0.117*s,RIM,6)
+			_rod(anchor,block-Vector3.RIGHT*side*0.107*s,0.021*s,COPPER,4)
+			if level==0:
+				_island_bunting(tip+down*1.51*s,down,side,s,"P" if _ally else "N")
+			elif side==high_side:
+				_island_bunting(tip+down*0.56*s,down,side,s,"N" if _ally else "D")
+				_island_bunting(tip+down*1.87*s,down,side,s,"U")
+			else:
+				_island_bunting(tip+down*0.93*s,down,side,s,"D" if _ally else "P")
+
+	# Rungs span the two aft tripod legs up to the existing upper platform.
+	for i in 7:
+		var y:=4.85+i*0.38
+		var f:=(y+0.36)/10.72
+		var mid:=p+Vector3(0,y,lerpf(0.84,0.65,f))*s
+		var edge:=Vector3.RIGHT*spread*(1.0-f)*s
+		_rod(mid-edge,mid+edge,0.043*s,STEEL,4)
+	var platform:=p+Vector3(0,7.665,0.44)*s
+	for i in 10:
+		var a:=platform+Vector3.RIGHT.rotated(Vector3.UP,TAU*i/10.0)*0.867*s
+		var b:=platform+Vector3.RIGHT.rotated(Vector3.UP,TAU*(i+1)/10.0)*0.867*s
+		if i%2==0: _rod(a,a+Vector3.UP*0.86*s,0.042*s,STEEL,4)
+		for h:float in [0.41,0.86]:
+			var lift:=Vector3.UP*h*s
+			_rod(a+lift,b+lift,0.037*s,LIGHT if h>0.6 else RIM,4)
+	# Aft lookout binoculars on a geared pedestal, clear of the rotating array.
+	var seat:=platform+Vector3.BACK*0.61*s
+	var axle:=seat+Vector3.UP*1.165*s
+	_drum(seat,0.176*s,1.18*s,_tint,6,0.106*s)
+	_rod(axle-Vector3.RIGHT*0.212*s,axle+Vector3.RIGHT*0.212*s,0.083*s,RIM,6)
+	for side:float in SIDES:
+		var body:=axle+Vector3(side*0.169,0.076,0)*s
+		var axis:=Vector3(0,-0.10,1).normalized()*s
+		_rod(body-axis*0.167,body+axis*0.514,0.089*s,DARK,6,0.141*s)
+		_rod(body+axis*0.501,body+axis*0.622,0.157*s,BLACK,6)
+		_rod(body+axis*0.616,body+axis*0.64,0.113*s,Color("3a6173"),6)
+	_detail=false
+
+# Add to the active engine group. Keep the platform, principal pipes
+# and the rolled edges of the two exhaust mouths in the distant mesh.
+func _island_uptake(c:Vector3) -> void:
+	_detail=false
+	if _ally:
+		# The girder ring follows the rake of the existing elliptical casing.
+		var foot:=c+Vector3(0,5.28,3.30)
+		var a:=foot-Vector3.UP*(10.87*0.045)
+		var b:=foot+Vector3(0,10.87,10.87*0.115)
+		var deck:=a.lerp(b,0.706)
+		var ux:=Vector3.RIGHT*3.71
+		var vz:=Vector3.BACK*4.06
+		var edge:=_tower_oval(deck,ux,vz)
+		var webs:=_tower_oval(deck-Vector3.UP*0.19,ux*0.983,vz*0.983)
+		_tower_skin(webs,edge,_tint.darkened(0.17))
+		_tower_skin(edge,_tower_oval(deck,ux*0.64,vz*0.77),RIM)
+		_tower_skin(_tower_oval(deck-Vector3.UP*0.19,ux*0.64,vz*0.77),webs,DARK)
+		# Rolled, smoke-blackened cap with a separate steel drip edge.
+		var rim:=_tower_oval(b-Vector3.UP*0.11,Vector3.RIGHT*2.75,Vector3.BACK*3.52)
+		var crown:=_tower_oval(b+Vector3.UP*0.025,Vector3.RIGHT*2.74,Vector3.BACK*3.51)
+		_tower_skin(_tower_oval(b-Vector3.UP*0.19,Vector3.RIGHT*2.56,Vector3.BACK*3.31),rim,DARK)
+		_tower_skin(rim,crown,RIM)
+		_tower_skin(crown,_tower_oval(b+Vector3.UP*0.025,Vector3.RIGHT*2.45,Vector3.BACK*3.17),BLACK)
+		_detail=true
+		var rail:=_tower_oval(deck+Vector3.UP*0.95,ux*0.986,vz*0.986)
+		for i in 20:
+			var j:=(i+1)%20
+			var radial:=edge[i]-deck
+			var point:=deck+radial*0.986
+			var next:=deck+(edge[j]-deck)*0.986
+			if i%2==0:
+				_rod(point-Vector3.UP*0.08,rail[i],0.046,STEEL,4)
+				_rod(deck+radial*0.63-Vector3.UP*1.10,deck+radial*0.95-Vector3.UP*0.14,0.097,RIM,5)
+			if i==4 or i==5: continue
+			_rod(rail[i],rail[j],0.044,LIGHT,4)
+			_rod(point.lerp(rail[i],0.52),next.lerp(rail[j],0.52),0.033,RIM,4)
+			_face(edge[i],edge[i]+Vector3.UP*0.132,edge[j]+Vector3.UP*0.132,edge[j],STEEL)
+		# An aft access ladder reaches the break in the rail.
+		var top:=deck+Vector3.BACK*4.135
+		_tower_ladder(c+Vector3(0,5.43,7.19),top,Vector3.LEFT,0.94)
+		_detail=true
+		for side:float in SIDES:
+			var grip:=top+Vector3.RIGHT*(0.3008*side)
+			_rod(grip,grip+Vector3(0,0.95,-0.139),0.048,STEEL,5)
+			_rod(grip+Vector3(0,0.95,-0.139),rail[4 if side>0.0 else 6],0.044,LIGHT,4)
+			# The standpipes rise in steps, with open ends and recessed bores.
+			for spec:Vector4 in [Vector4(2.84,1.34,14.68,0.149),Vector4(3.02,2.04,16.91,0.205),
+					Vector4(3.16,2.75,15.48,0.166)]:
+				var start:=c+Vector3(spec.x*side,5.37,spec.y)
+				var end:=start+Vector3(0,1,0.083)*(spec.z-5.37)
+				var r:=spec.w
+				_detail=false
+				_rod(start,end-Vector3.UP*0.16,r,STEEL,8)
+				_rod(end-Vector3.UP*0.18,end,r*1.04,DARK,8,r*1.16)
+				_detail=true
+				for h:float in [7.28,10.16,12.41]:
+					var collar:=start+Vector3(0,1,0.083)*(h-5.37)
+					_drum(collar-Vector3.UP*0.071,r*1.29,0.142,RIM,8)
+				_drum(end+Vector3.UP*0.017,r*0.78,0.013,Color("11181c"),8)
+				_drum(end-Vector3.UP*0.024,r*1.19,0.043,STEEL,8)
+			# Common clamps return into the uptake. The diagonal knees meet
+			# the lower flange beneath each rack.
+			for h:float in [7.28,10.16,12.41,14.22]:
+				var seat:=c+Vector3(3.013*side,h,2.04+0.083*(h-5.37))
+				_box(seat,Vector3(0.176,0.098,1.82),DARK)
+				_box(seat-Vector3.RIGHT*side*0.61,Vector3(1.46,0.113,0.215),RIM)
+				_rod(seat-Vector3(1.32*side,0.78,0),seat,0.074,STEEL,5)
+	else:
+		# Paired downward exhausts. Each radial frame uses the same ellipse
+		# and bend stations as _island_bend, including the narrowed mouth.
+		for duct in 2:
+			var r:=1.38 if duct==0 else 1.18
+			var base:=c+Vector3(0.03,1.4,1.23 if duct==0 else 5.83)
+			var path:=[Vector3(1.7,0.84,0),Vector3(3.51,0.75,0.16),Vector3(5.03,0.04,0.37),Vector3(5.88,-0.83,0.52)]
+			var angles:=[1.29,1.86,2.25,2.58]
+			var centers:=PackedVector3Array()
+			var us:=PackedVector3Array()
+			var vs:=PackedVector3Array()
+			for i in 4:
+				var theta:float=angles[i]
+				var scale_:float=r*(0.90 if i==3 else 1.0)
+				centers.append(base+path[i])
+				us.append(Vector3(cos(theta),-sin(theta),0)*scale_)
+				vs.append(Vector3.BACK*1.48*scale_)
+			var exit_axis:=Vector3(sin(2.58),cos(2.58),0)
+			var mouth:=centers[3]
+			var u:=us[3]
+			var v:=vs[3]
+			_detail=false
+			var root:=_tower_oval(mouth-exit_axis*0.28,u*0.99,v*0.99)
+			var skirt:=_tower_oval(mouth-exit_axis*0.146,u*1.092,v*1.092)
+			var edge:=_tower_oval(mouth+exit_axis*0.094,u*1.06,v*1.06)
+			var liner:=_tower_oval(mouth+exit_axis*0.094,u*0.915,v*0.915)
+			_tower_skin(root,skirt,DARK)
+			_tower_skin(skirt,edge,STEEL)
+			_tower_skin(edge,liner,RIM)
+			_tower_skin(liner,_tower_oval(mouth-exit_axis*0.068,u*0.884,v*0.884),BLACK)
+			_detail=true
+			for i in range(0,20,2):
+				var fastener:=edge[i].lerp(liner[i],0.50)
+				_rod(fastener-exit_axis*0.014,fastener+exit_axis*0.059,0.05,LIGHT,5)
+			# Air-gapped heat shields. Rolled leading lips alternate with
+			# open slots, over three rails fixed into the original casting.
+			for t:float in [-0.78,0.0,0.78]:
+				var prev:=Vector3.ZERO
+				for i in 4:
+					var ray:=vs[i]*sin(t)-us[i]*cos(t)
+					var point:=centers[i]+ray*1.112
+					if i>0: _rod(prev,point,0.062,RIM,5)
+					_rod(centers[i]+ray*0.968,point,0.073,STEEL,5)
+					prev=point
+			for i in 3:
+				var rows:=4 if i==0 else 3
+				for j in rows:
+					var near:=(j+0.09)/rows
+					var far:=(j+0.79)/rows
+					var ip:=centers[i].lerp(centers[i+1],near)
+					var op:=centers[i].lerp(centers[i+1],far)
+					var a:=vs[i]*sin(-0.78)-us[i]*cos(-0.78)
+					var b:=vs[i+1]*sin(-0.78)-us[i+1]*cos(-0.78)
+					for k in range(1,9):
+						var t:float=-0.78+1.56*k/8
+						var d:=vs[i]*sin(t)-us[i]*cos(t)
+						var e:=vs[i+1]*sin(t)-us[i+1]*cos(t)
+						var seam_a:=a.lerp(b,near)
+						var seam_b:=d.lerp(e,near)
+						var left:=ip+seam_a*1.161
+						var right:=ip+seam_b*1.161
+						_face(left,right,op+d.lerp(e,far)*1.13,op+a.lerp(b,far)*1.13,STEEL)
+						_face(left,ip+seam_a*1.10,ip+seam_b*1.10,right,DARK)
+						a=d
+						b=e
+			# Suppression lines return into the casing and feed the mouth
+			# from both sides, clear of the vertical exhaust grille.
+			for sign_:float in SIDES:
+				var prev:=base+Vector3(0.08,1.27,sign_*r*1.23)
+				for i in 4:
+					var trace:=vs[i]*(sign_*0.946)-us[i]*0.635
+					var point:=centers[i]+trace
+					_rod(prev,point,0.072,LIGHT,6)
+					_rod(point,centers[i]+trace*0.848,0.104,RIM,6)
+					prev=point
+				_rod(prev,prev+exit_axis*0.29,0.076,DARK,6)
 	_detail=false
 
 func _island(c: Vector3) -> void:
 	# Common armoured foundation is seated below the timber surface.
 	var lower:=c-Vector3.UP*0.31
+	_gallery_supports(c)
+	_island_trim(c)
 	if _ally:
 		_tower_body(lower,6.63,30.5,5.75,_tint)
 		_island_fittings(c,6.63,30.5)
@@ -1101,21 +1728,17 @@ func _island(c: Vector3) -> void:
 			_rod(q,q+Vector3.BACK*0.15,0.289,RIM,12)
 			_rod(q+Vector3.BACK*0.14,q+Vector3.BACK*0.18,0.204,GLASS,12)
 		_detail=false
-		_tower_walk(c+Vector3.UP*5.48,8.35,30.5,1.0,0.35)
+		_tower_walk(c+Vector3.UP*5.48,8.35,30.5,1.0,0.35,false,Vector3(6,0.67,0.89))
 		_tower_house(c+Vector3(0,5.51,-7.03),7.32,14.18,1.0)
-		_tower_walk(c+Vector3(0,8.03,-7.41),9.33,14.98,1.0,0.72)
+		_tower_walk(c+Vector3(0,8.03,-7.41),9.33,14.98,1.0,0.72,false)
 		_tower_body(c+Vector3(0,7.99,-7.4),6.57,11.86,2.53,STEEL,0.88,0.53)
 		_tower_walk(c+Vector3(0,10.48,-7.64),8.43,12.25,1.0,0.38)
 		_tower_house(c+Vector3(0,10.49,-7.43),6.25,9.52,1.0)
 		_rangefinder(c+Vector3(0,12.88,-9.41),0.73)
-		for side: float in SIDES:
-			_tower_lamp(c+Vector3(side*3.97,8.03,-6.18),0.94,side)
-		# Aft flying control overlooks aircraft on their final approach.
-		_tower_body(c+Vector3(0,5.37,11.91),4.97,5.23,2.15,_tint,0.92)
-		_tower_walk(c+Vector3(0,7.51,11.84),7.94,7.3,1.0,0.34)
-		_tower_house(c+Vector3(0,7.56,11.88),6.02,5.67,1.0)
-		_rangefinder(c+Vector3(0,9.92,11.92),0.68)
-		_tower_ladder(c+Vector3(-3.53,0.54,-3.66),c+Vector3(-3.53,5.5,-3.66),Vector3.FORWARD,1.0)
+		_lamp_wings(c)
+		_operations_us(c)
+		_tower_ladder(c+Vector3(-3.53,0.54,-2.52),c+Vector3(-3.53,5.5,-2.52),Vector3.FORWARD,1.0)
+		_island_signals(c+Vector3(0.22,12.93,-5.27),1.0)
 		_mast(c+Vector3(0.22,12.93,-5.27),1.0)
 		var foot:=c+Vector3(0,5.28,3.30)
 		_begin("engine",foot)
@@ -1124,27 +1747,23 @@ func _island(c: Vector3) -> void:
 		var house:=lower+Vector3.FORWARD*5.17
 		_tower_body(house,5.95,19.65,4.87,_tint)
 		_island_fittings(house+Vector3.UP*0.31,5.95,19.65)
-		_tower_walk(c+Vector3(0,4.61,-6.65),8.78,17,1.0,0.49)
+		_tower_walk(c+Vector3(0,4.61,-6.65),8.78,17,1.0,0.49,false,Vector3(8,0.39,0.99))
 		_tower_house(c+Vector3(0,4.66,-7.07),6.55,13.07,1.0)
-		_tower_walk(c+Vector3(0,7.16,-7.16),9.32,14.56,1.0,0.57)
+		_tower_walk(c+Vector3(0,7.16,-7.16),9.32,14.56,1.0,0.57,false)
 		_tower_house(c+Vector3(0,7.18,-7.65),5.92,9.97,1.0)
-		_tower_walk(c+Vector3(0,9.61,-7.27),7.57,10.86,0.91,0.35)
+		_tower_walk(c+Vector3(0,9.61,-7.27),7.57,10.86,0.91,0.35,false)
 		_rangefinder(c+Vector3(0,9.62,-9.48),0.64)
-		for side: float in SIDES:
-			_tower_lamp(c+Vector3(side*3.76,7.2,-6.48),0.93,side)
-			_rod(c+Vector3(side*2.19,6.91,-2.61),c+Vector3(0.17+side*1.34,11.27,-4.36),0.14,RIM,5)
-		# The low after signal station leaves room for the bent exhausts.
-		var aft:=c+Vector3(0,0,11.38)
-		_tower_body(aft-Vector3.UP*0.26,4.57,6.43,3.71,_tint,0.79)
-		_tower_walk(aft+Vector3.UP*3.43,5.88,6.44,0.95,0.67)
-		_rangefinder(aft+Vector3.UP*3.47,0.63)
-		_tower_ladder(c+Vector3(-3.19,0.54,-7.9),c+Vector3(-3.19,4.66,-7.9),Vector3.FORWARD,0.95)
+		_lamp_wings(c)
+		_operations_jp(c)
+		_tower_ladder(c+Vector3(-3.19,0.54,-1.23),c+Vector3(-3.19,4.66,-1.23),Vector3.FORWARD,0.95)
+		_island_signals(c+Vector3(0.17,9.66,-5.06),0.87)
 		_mast(c+Vector3(0.17,9.66,-5.06),0.87)
 		var foot:=c+Vector3(0.18,0.42,3.35)
 		_begin("engine",foot)
 		_tower_body(foot-Vector3.UP*0.72,4.54,10.33,3.31,_tint,0.87)
 		_island_bend(foot+Vector3(-0.15,0.98,-2.12),1.38)
 		_island_bend(foot+Vector3(-0.15,0.98,2.48),1.18)
+	_island_uptake(c)
 
 func _tower(bridge: Vector3, k: float, floors: int) -> void:
 	# Offset each tier aft. The first gallery overhangs the splinter belt.
