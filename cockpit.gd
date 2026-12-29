@@ -34,6 +34,7 @@ var _geo = Frame.new()
 var _names:Array[Node3D]=[]
 var _needles: Array[Node3D] = []
 var _short_alt: Node3D
+var _gyro: MeshInstance3D
 static var _luminous: StandardMaterial3D
 
 func build() -> void:
@@ -76,12 +77,20 @@ func build() -> void:
 	_short_alt = _batch("alt_coarse",_center(4)+AXIS*0.003,true)
 	update_gauges(0,0,0,0,0,0)
 
-func update_gauges(speed:float, height_m:float, power:float, bank:float, heading:float, climb:float) -> void:
+func update_gauges(speed:float, height_m:float, power:float, bank:float, heading:float, climb:float, local_up:=Vector3.ZERO) -> void:
 	# Throttle 0..100, speed 0..800 km/h, bank, magnetic compass,
 	# dual altimeter (metres) and vertical speed -20..20 m/s.
 	_needles[0].rotation.z = lerpf(2.36,-2.36,clampf(power,0,1))
 	_needles[1].rotation.z = lerpf(2.36,-2.36,clampf(speed*3.6/800.0,0,1))
 	_needles[2].rotation.z = bank
+	_needles[2].visible = local_up==Vector3.ZERO
+	if local_up!=Vector3.ZERO:
+		if _gyro==null: _build_gyro()
+		# Looking into the dial reverses the sight line. Flatten the ball
+		# after rotation so it stays between the face and fixed aircraft.
+		var up:=Vector3(local_up.x,local_up.y,-local_up.z).normalized()
+		_gyro.basis=Basis.from_scale(Vector3(1,1,0.034))*Basis(Quaternion(Vector3.UP,up))
+	if _gyro!=null: _gyro.visible=not _needles[2].visible
 	_needles[3].rotation.z = heading
 	_needles[4].rotation.z = -TAU * fposmod(height_m,1000.0)/1000.0
 	_short_alt.rotation.z = -TAU * fposmod(height_m,10000.0)/10000.0
@@ -224,6 +233,26 @@ func _horizon(r:float) -> void:
 		var p:=Vector3(0,i*0.011,0.0004)
 		var width:=r*0.77 if i==0 else (0.011 if absi(i)==2 else 0.006)
 		_line(p+Vector3.LEFT*width,p+Vector3.RIGHT*width,0.0015,WHITE)
+
+# The manual-flight instrument uses a spherical horizon. The old flat
+# bank card is retained for the assisted controls and their original trim.
+func _build_gyro() -> void:
+	if not _geo._cached("gyro"):
+		var latitudes:=[-1.0,-0.96,-0.86,-0.70,-0.5,-0.26,-0.02,0.02,0.26,0.5,0.70,0.86,0.96,1.0]
+		var radius:float=DIAL_R[2]*0.773
+		for i in latitudes.size()-1:
+			var lo:float=latitudes[i]
+			var hi:float=latitudes[i+1]
+			var paint:=WHITE if lo<0 and hi>0 else Color("44849c" if lo>0 else "926040")
+			for j in 36:
+				var a:=Vector3.RIGHT.rotated(Vector3.UP,j*TAU/36)
+				var b:=Vector3.RIGHT.rotated(Vector3.UP,(j+1)*TAU/36)
+				var u:=Vector3.UP*lo*radius
+				var v:=Vector3.UP*hi*radius
+				var r:=sqrt(1.0-lo*lo)*radius
+				var s:=sqrt(1.0-hi*hi)*radius
+				_geo._quad(u+a*r,u+b*r,v+b*s,v+a*s,paint,u+v+(a+b)*(r+s)*0.5)
+	_gyro=_batch("gyro",_needles[2].position,true)
 
 func _compass(r:float) -> void:
 	for k in 36:

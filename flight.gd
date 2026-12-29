@@ -104,7 +104,101 @@ var launches := 0
 var message := ""
 var message_time := 0.0
 
+# The velocity frame has no horizon constraint. Its -Z axis follows the
+# flight path. Lift follows the rolled wing normal and gravity stays vertical.
+var manual_flight := false
+var track := Basis.IDENTITY
+var stick := Vector2.ZERO
+var load_g := 1.0
+
+func _reset_stick():
+	manual_flight=false
+	track=Basis.IDENTITY
+	stick=Vector2.ZERO
+	load_g=1.0
+
+func set_manual(enabled:bool)->bool:
+	if enabled==manual_flight: return true
+	if state!="air":
+		notify("离地后按 R 切换手飞")
+		return false
+	if enabled:
+		track=Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank)
+		load_g=clampf(cos(pitch)/maxf(0.35,cos(bank)),0.0,2.8)
+		notify("手飞  /  A D 压杆   ↑ 拉杆   ↓ 推杆   X 回中",3.0)
+	else:
+		if absf(pitch)>0.84 or absf(bank)>0.85 or stall>0.15 or absf(roll_rate)>0.7 or speed<_one_g_speed()*1.1:
+			notify("仍在手飞  /  先卸载、加速并将机翼和机头带回水平",2.2)
+			return false
+		notify("已恢复鼠标指向飞行",2.0)
+		load_g=1.0
+	manual_flight=enabled
+	stick=Vector2.ZERO
+	target_h=heading
+	target_p=pitch
+	pedal_hold=false
+	pedal_bank=0
+	return true
+
+func _one_g_speed()->float:
+	return (45.8-7.4*flaps+1.5*ammo.torpedo+0.6*ammo.bomb+0.11*ammo.rocket)/sqrt(0.54+0.23*(hp.left+hp.right))
+
+func _free_attitude():
+	var nose:Vector3=-track.z
+	pitch=asin(clampf(nose.y,-1,1))
+	# Euler angles are for instruments, navigation and touchdown checks only.
+	if nose.x*nose.x+nose.z*nose.z>0.000001:
+		heading=atan2(nose.x,-nose.z)
+		bank=atan2(-track.x.y,track.y.y)
+	var pressure:=clampf(pow(_one_g_speed()/maxf(speed,20.0),2),0.055,1.6)
+	var alpha:=clampf(0.003+0.19*pressure*load_g+0.052*flaps+0.046*stall,-0.16,0.255)
+	# Blend out of takeoff incidence as the gear clears the runway.
+	if _depart_age<1.0:
+		alpha=lerpf(0.018+0.068*flaps,alpha,smoothstep(0.25,1.0,_depart_age))
+	body=track*Basis(Vector3.UP,-slip)*Basis(Vector3.RIGHT,alpha)
+
+func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:float,braking:bool):
+	var stores:=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0.0,1.0)
+	var wing:float=0.4+0.30*(hp.left+hp.right)
+	var tail:float=hp.tail
+	var response:=clampf((speed-18.0)/64.0,0.12,1.0)*clampf(1.0-maxf(0.0,speed-112.0)*0.005,0.5,1.0)
+	_move_surfaces(d,turn,pull)
+	_travel(d,rudder)
+	# The neutral stick trims for +1g, not for holding altitude or bank.
+	var clean:=1.0-0.21*stores-0.24*gear-0.12*flaps
+	var command:=1.0+pitch_cmd*(5.35 if pitch_cmd>0 else 4.0)*tail*clean*response
+	var limit:=pow(speed/_one_g_speed(),2.0)*(1.0 if command>=0.0 else 0.62)
+	var separation:=smoothstep(0.02,0.49,(absf(command)-limit)/maxf(0.5,absf(command)))
+	stall=move_toward(stall,separation,d*(2.35 if separation>stall else 1.45))
+	var desired:=clampf(command,-limit,limit)*(1.0-0.56*stall)
+	load_g=move_toward(load_g,desired,d*(7.5+6.5*response))
+	var roll_input:=roll_cmd*(1.68 if japanese else 1.51)*wing*response*clean
+	roll_input+=0.42*(hp.right-hp.left)
+	roll_rate=move_toward(roll_rate,roll_input*(1.0-0.72*stall),d*(2.7+1.5*response)*wing)
+	yaw_rate=lerpf(yaw_rate,rudder_angle/MAX_RUDDER*0.115*response,1.0-exp(-d*6.5))
+	slip=lerpf(slip,0.74*yaw_rate,1.0-exp(-d*7.0))
+	var rolled:=track*Basis(Vector3.BACK,-roll_rate*d)
+	var nose:Vector3=-rolled.z
+	var induced:=0.145*maxf(0.0,load_g*load_g-1.0)*clampf(pow(95.0/maxf(speed,22),2.0),0.28,3.4)
+	var separated_drag:=13.5*stall*clampf(pow(speed/78.0,2.0),0.02,1.5)
+	var friction:=drag+induced+separated_drag+0.85*pow(slip/0.068,2)+(5.6 if braking else 0.0)
+	# Resolve acceleration perpendicular to the flight path. Rotate the
+	# entire frame by the same shortest arc even at an exact vertical.
+	var acceleration:=Vector3.DOWN*9.81+rolled.y*(9.81*load_g)+rolled.x*(yaw_rate*speed)
+	var along:=nose.dot(acceleration)
+	var normal:=acceleration-nose*along
+	pitch_rate=normal.dot(rolled.y)/maxf(12.0,speed)
+	var tangent:Vector3=(nose+normal*(d/maxf(speed,12.0))).normalized()
+	track=(Basis(Quaternion(nose,tangent))*rolled).orthonormalized()
+	speed=clampf(speed+d*(thrust-friction+along),12.0,203.0)
+	vel=-track.z*speed
+	p+=vel*d
+	attitude()
+	target_p=pitch
+	target_h=heading
+
 func respot(home, practice := false):
+	_reset_stick()
 	p = home.pos + Vector3(0, HEIGHT, 525 if runway else 107)
 	timer = 0.0
 	reason = ""
@@ -224,12 +318,19 @@ func operate(key, _home):
 			if speed > 101 and flap_cmd < 0.5: notify("襟翼限速  364 km/h")
 			else: flap_cmd = 1 - flap_cmd
 		KEY_X:
+			if manual_flight:
+				stick=Vector2.ZERO
+				notify("鼠标杆已回中  /  手动保持姿态",1.1)
+				return
 			target_p = 0
 			manual_turn = true
 			pedal_bank = 0
 			pedal_hold = true
 
 func point(dx:float, dy:float):
+	if manual_flight and state=="air":
+		stick=(stick+Vector2(dx,-dy)*0.0045).clamp(Vector2(-1,-1),Vector2.ONE)
+		return
 	if state != "air" and state != "deck": return
 	if dx != 0:
 		var lead := wrapf(target_h - heading + dx * 0.00168, -PI, PI)
@@ -328,6 +429,11 @@ func _ride(d:float, deck_speed:float) -> void:
 	_roll_wheels(d,deck_speed)
 
 func attitude():
+	if manual_flight:
+		_free_attitude()
+		if state=="air" and _depart_age<0.32:
+			body=_arrival.slerp(body,smoothstep(0.0,0.32,_depart_age))
+		return
 	var incidence := (0.018 + 0.068 * flaps) * clampf(58.0 / maxf(speed, 35), 0.25, 1.0)
 	# Lift acts normal to the wings. Under load the nose leads the flight
 	# path into the turn, and the guns and cockpit follow the actual nose.
@@ -353,6 +459,7 @@ func approach_speed() -> float:
 	return clampf(1.18*weight/sqrt(wing_lift),51.0,61.0)
 
 func stall_speed() -> float:
+	if manual_flight: return _one_g_speed()*sqrt(maxf(0.15,absf(load_g)/(0.62 if load_g<0 else 1.0)))
 	return (45.8 - 7.4*flaps + 1.5*ammo.torpedo + 0.6*ammo.bomb + 0.11*ammo.rocket) / sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
 
 # Keep the full 30–160% gain range useful even with a digital key held.
@@ -552,32 +659,35 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	_depart_age += d
 	strut = strut.move_toward(Vector3.ZERO,d*1.6)
 	_roll_wheels(d,0.0)
-	if dive!=0:
-		target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
-	var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
-	var wing:float=0.40+0.30*(hp.left+hp.right)
-	var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
-	var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
-	var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
-	# Reserve some lift for the wing loading at this bank angle.
-	var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
-	lim = minf(lim,acos(clampf(pow(1.07*vs_level/maxf(speed,20.0),2),0.0,0.97)))
-	var roll_demand := steer(d,turn,rudder,lim,response,control,auto_trim)
-	stall = clampf((stall_speed()-speed)/11.0,0,1)
-	_move_surfaces(d,roll_demand,(target_p-pitch)*4.0)
-	# Elevator authority and acceleration remain bounded, even with high input gain.
-	var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
-	var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
-	pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))
-	pitch=clampf(pitch+(pitch_rate-yaw_rate*sin(bank))*d,-1.28,1.25)
-	# Induced drag rises with the square of the load factor (n² - 1 = tan² bank).
-	var induced:=pow(tan(bank),2)*(0.32+0.13*load_fraction+stall*0.72)*clampf(pow(90/maxf(speed,32.0),2),0.5,1.6)
-	var slip_drag := 0.42*pow(slip/0.05,2)*clampf(pow(speed/100.0,2),0.25,2.0)
-	speed=clampf(speed+d*(thrust-drag-9.81*sin(pitch)-induced-slip_drag-(5.6 if airbrake else 0.0)),12,203)
-	vel = forward()*speed
-	vel.y -= stall * 8
-	p += vel*d
-	attitude()
+	if manual_flight:
+		_free_step(d,turn,rudder,dive,thrust,drag,airbrake)
+	else:
+		if dive!=0:
+			target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
+		var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
+		var wing:float=0.40+0.30*(hp.left+hp.right)
+		var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
+		var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
+		var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
+		# Reserve some lift for the wing loading at this bank angle.
+		var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
+		lim = minf(lim,acos(clampf(pow(1.07*vs_level/maxf(speed,20.0),2),0.0,0.97)))
+		var roll_demand := steer(d,turn,rudder,lim,response,control,auto_trim)
+		stall = clampf((stall_speed()-speed)/11.0,0,1)
+		_move_surfaces(d,roll_demand,(target_p-pitch)*4.0)
+		# Elevator authority and acceleration remain bounded, even with high input gain.
+		var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
+		var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
+		pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))
+		pitch=clampf(pitch+(pitch_rate-yaw_rate*sin(bank))*d,-1.28,1.25)
+		# Induced drag rises with the square of the load factor (n² - 1 = tan² bank).
+		var induced:=pow(tan(bank),2)*(0.32+0.13*load_fraction+stall*0.72)*clampf(pow(90/maxf(speed,32.0),2),0.5,1.6)
+		var slip_drag := 0.42*pow(slip/0.05,2)*clampf(pow(speed/100.0,2),0.25,2.0)
+		speed=clampf(speed+d*(thrust-drag-9.81*sin(pitch)-induced-slip_drag-(5.6 if airbrake else 0.0)),12,203)
+		vel = forward()*speed
+		vel.y -= stall * 8
+		p += vel*d
+		attitude()
 	var loc:Vector3 = p-home.pos
 	var over_surface:bool=absf(loc.x)<18.4 and absf(loc.z)<=127 and not home.sinking
 	if runway: over_surface=absf(loc.x)<=AIRFIELD_HALF_WIDTH and absf(loc.z)<=AIRFIELD_HALF_LENGTH
@@ -597,6 +707,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			elif absf(heading)>0.17 or speed>68: die("跑道偏航或超速" if runway else "偏航或超速冲出甲板")
 			else:
 				state = "rollout"
+				_reset_stick()
 				_arrival = body
 				_settle_age = 0.0
 				_heave_v = -maxf(touchdown,0)

@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [v0.8.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.8.0-test.1) 下载 `BlueWake-0.8.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
+从 [v0.9.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.9.0-test.1) 下载 `BlueWake-0.9.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -18,7 +18,13 @@
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
 
-## v0.8.0-test.1 自动换机与联机对战
+## v0.9.0-test.1 手飞与机动教学
+
+机库按 **9** 进入高空教学，按 **1 / 2 / 3** 练筋斗、轴滚和桶滚，**T** 重试。教学会随航迹给出提示，飞机始终由你操纵。详见[手飞与机动练习](docs/flight-manual.md#手飞与机动练习)。
+
+单人和联机飞行离地后按 **R** 或按下手柄左摇杆切换手飞。鼠标改为操纵杆，**X** 仅回杆。升力随坡度倾斜，低速猛拉会失速。先把机翼与航向带平，再切回指向飞行。联机协议更新至第 3 版，请同步更新服务器和所有客户端。
+
+## 自动换机与联机对战
 
 **单人实战返航**。当任务还在进行且母舰可用时，真正挂索并停稳后会黑屏 1 秒，再从起飞位接手一架完好、满油、满弹的新机。战况、战果、挂载配置与备用机数量保留。松开轮刹前可以重新选择挂载。通场、擦地和漏索均不补给。着舰训练和胜利后自选返舰在挂索停稳时直接结算。
 
@@ -31,7 +37,7 @@
 
 联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**。从同一发布页下载 `BlueWake-0.8.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种模式各一场 4 对 4，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**。从同一发布页下载 `BlueWake-0.9.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种模式各一场 4 对 4，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## v0.7.0-test.1 空地协同与航母轮换
 
@@ -164,6 +170,8 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/sortie_state.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/handling.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/rudder.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/acro.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/acro_view.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/flight_surfaces.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/crash.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/naval.gd
@@ -203,9 +211,9 @@ python tools/test_network.py --godot $godot --script net_play
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.8.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.9.0-test.1
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行 31 套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行 33 套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

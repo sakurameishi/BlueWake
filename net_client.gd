@@ -23,6 +23,8 @@ class Contact:
 	var state:="air"
 	var generation:=-1
 	var flight=Flight.new()
+	var from_body:=Basis.IDENTITY
+	var shown_body:=Basis.IDENTITY
 
 var g
 var link:=Link.new()
@@ -43,6 +45,8 @@ var lag:=0.0
 var tx:=0.0
 var shot:=false
 var drop:=false
+var wanted_manual:=false
+var mode_seq:=-1
 
 func _init(game):
 	g=game
@@ -206,24 +210,62 @@ func build_scene():
 		else: g.planes.append(c)
 	g.selected=g.flagship
 
-func _read_flight(f,r):
-	f.heading=r.h*0.0001
-	f.pitch=r.t*0.0001
-	f.bank=r.b*0.0001
+# The key event can precede poll(), or occur between two 30 Hz sends.
+# Until that input is acknowledged, a newer world can still carry the old
+# mode. Another key press supersedes the first even if both are in flight.
+func _watch_mode():
+	var f=g.f
+	if f.state!="air" or wanted_manual==f.manual_flight: return
+	wanted_manual=f.manual_flight
+	mode_seq=link.last_input+1
+
+func _read_flight(f,r,hold_pose:=false,predicting:=false):
 	f.vel=Wire.vec(r.v)
-	f.speed=f.vel.length()
+	f.speed=r.spd*0.01
 	f.ground_v=r.z*0.01
 	f.gear=r.g*0.01
 	f.flaps=r.l*0.01
 	f.hook=r.o*0.01
 	f.rpm=r.r*0.01
 	f.cable=int(r.c)
-	f.rudder_angle=r.yaw*0.001
 	f.fuel=r.fuel*0.0001
 	f.recoveries=int(r.land)
 	f.ammo={"gun":int(r.a[0]),"rocket":int(r.a[1]),"bomb":int(r.a[2]),"torpedo":int(r.a[3])}
 	Wire.fill(f.hp,Wire.GEAR,r.hp)
 	f.state=r.s
+	if not hold_pose:
+		if f.manual_flight!=r.manual:
+			f.stick=Vector2.ZERO
+			f.pedal_hold=false
+			f.pedal_bank=0
+		var blend:=1.0
+		if r.manual:
+			var track:=Wire.track_basis(r.q)
+			if predicting and f.manual_flight:
+				# Let the local 60 Hz integration carry small corrections.
+				# Larger errors converge faster, without blending Euler angles
+				# across a vertical or inverted attitude.
+				var arc:float=f.track.get_rotation_quaternion().angle_to(track.get_rotation_quaternion())
+				blend=lerpf(0.22,1.0,smoothstep(0.1,0.9,arc))
+				track=f.track.slerp(track,blend).orthonormalized()
+			f.track=track
+		else:
+			f.heading=r.h*0.0001
+			f.pitch=r.t*0.0001
+			f.bank=r.b*0.0001
+			if f.manual_flight:
+				f.target_h=f.heading
+				f.target_p=f.pitch
+		f.manual_flight=r.manual
+		f.roll_rate=lerpf(f.roll_rate,r.rates[0]*0.0001,blend)
+		f.pitch_rate=lerpf(f.pitch_rate,r.rates[1]*0.0001,blend)
+		f.yaw_rate=lerpf(f.yaw_rate,r.rates[2]*0.0001,blend)
+		f.slip=lerpf(f.slip,r.rates[3]*0.0001,blend)
+		f.roll_cmd=lerpf(f.roll_cmd,r.cmd[0]*0.001,blend)
+		f.pitch_cmd=lerpf(f.pitch_cmd,r.cmd[1]*0.001,blend)
+		f.rudder_angle=lerpf(f.rudder_angle,r.yaw*0.001,blend)
+		f.load_g=lerpf(f.load_g,r.ng*0.001,blend)
+		f.stall=lerpf(f.stall,r.stall*0.001,blend)
 	f.attitude()
 
 func _receive(data:Dictionary):
@@ -248,10 +290,14 @@ func _receive(data:Dictionary):
 		var c=remote[id]
 		c.label=NAMES[(id-1)>>2]+" %02d"%((id-1)%4+1)+(" · AI" if r.bot else "")
 		c.aim=Wire.vec(r.p)
+		var snap:bool=c.dead or c.generation!=int(r.gen) or c.state!=r.s or c.pos.distance_to(c.aim)>40
 		c.state=r.s
 		_read_flight(c.flight,r)
 		c.vel=c.flight.vel
-		if c.dead or c.generation!=int(r.gen) or c.pos.distance_to(c.aim)>40: c.pos=c.aim
+		if snap:
+			c.pos=c.aim
+			c.shown_body=c.flight.body
+		c.from_body=c.shown_body
 		c.generation=int(r.gen)
 		c.dead=r.s in ["dead","queued","service"]
 		c.model.visible=not c.dead
@@ -262,6 +308,7 @@ func _player(r):
 	local=r
 	var f=g.f
 	var fresh:=generation!=int(r.gen)
+	if not fresh: _watch_mode()
 	if fresh:
 		generation=int(r.gen)
 		f.respot(g.home)
@@ -290,7 +337,13 @@ func _player(r):
 				f.flash=1
 				g.sound.play("hit",0.7)
 				break
-	_read_flight(f,r)
+	var hold:bool=not fresh and r.s=="air" and f.state=="air" and int(r.n)<mode_seq
+	if not hold:
+		if not fresh and r.s=="air" and mode_seq>=0 and int(r.n)>=mode_seq and r.manual!=wanted_manual:
+			f.notify("仍在手飞  /  请先恢复空速并改平机翼和机头" if r.manual else "手飞未接通  /  请在离地后重试",2.2)
+		wanted_manual=r.manual
+		mode_seq=-1
+	_read_flight(f,r,hold,not snap)
 	f.p=target if snap else f.p.lerp(target,0.42)
 	if r.s in ["dead","queued"]:
 		g.view=0
@@ -301,7 +354,7 @@ func _player(r):
 		f.rpm=0
 		f.pitch=0
 	if r.s=="service": f.timer=r.w*0.001
-	if r.s!="air": g.guidance=false
+	if r.s!="air" or f.manual_flight: g.guidance=false
 	g.war.heat=r.heat*0.01
 	g.war.overheated=r.hot
 
@@ -365,6 +418,8 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	g.t+=d
 	g.frames+=1
 	lag+=d
+	_watch_mode()
+	if f.manual_flight: g.guidance=false
 	if g.guidance: g.assist(d)
 	if leaving or (not g.headless and not g.get_window().has_focus()):
 		throttle=0
@@ -383,7 +438,7 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	if tx<=0:
 		link.send([0,0,generation,f.target_h,f.target_p,f.power,x,yaw,dive,int(boost),int(brake),
 			f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),Wire.WEAPONS.find(g.war.weapon),
-			int(shot),int(drop),g.loadout,throttle,int(g.guidance)])
+			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual)])
 		shot=false
 		drop=false
 		tx=1.0/30.0
@@ -411,12 +466,13 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 		c.pos=(c.pos+c.vel*dt).lerp(c.aim,minf(1.0,13*d))
 		var a=c.flight
 		a.p=c.pos
-		c.model.transform=Transform3D(a.body,c.pos)
+		c.shown_body=c.from_body.slerp(a.body,minf(1.0,lag*Wire.SNAP))
+		c.model.transform=Transform3D(c.shown_body,c.pos)
 		if g.frames%3!=0 and f.p.distance_squared_to(c.pos)>320*320: continue
 		c.model.pose(g.t,a.rpm,a.gear,a.hook,a.flaps,a.roll_cmd,a.pitch_cmd,a.ammo,a.hp)
 		c.model.set_rudder(a.rudder_angle)
 		if a.gear>0:
-			a._ride(dt,a.ground_v)
+			if a.state!="air": a._ride(dt,a.ground_v)
 			c.model.set_undercarriage(a)
 	for s in g.war.shots:
 		s.pos+=s.v*dt

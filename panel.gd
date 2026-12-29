@@ -65,6 +65,7 @@ func button_rect(i:int) -> Rect2:
 	if i==6 and g.mode=="pause": return Rect2(753,101,231,56)
 	if i==7: return Rect2(783,49,364,52)
 	if g.mode=="hangar":
+		if i==12: return Rect2(525,627,325,51)
 		if i==11: return Rect2(525,567,325,51)
 		if i in [9,10]: return Rect2(525,430+(i-9)*63,325,55)
 		return Rect2(82,430+i*47,425,42)
@@ -75,7 +76,7 @@ func button_at(p:Vector2) -> int:
 	if g.mode=="hangar" and button_rect(8).has_point(p): return 8
 	if g.mode=="hangar" and button_rect(7).has_point(p): return 7
 	if g.mode=="hangar":
-		for i in [9,10,11]:
+		for i in [9,10,11,12]:
 			if button_rect(i).has_point(p): return i
 	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost","reserve","victory"] else 3)):
 		if button_rect(i).has_point(p): return i
@@ -110,7 +111,9 @@ func _draw():
 			if g.online!=null and g.online.active:
 				if g.f.state not in ["dead","queued"] and g.online.state.winner<0: instruments()
 				g.online.draw_overlay(self)
-			else: instruments()
+			else:
+				instruments()
+				if g.school.active: g.school.draw(self)
 		"controls": g.controls.draw(self)
 		"crash": crash_view()
 
@@ -167,12 +170,18 @@ func hangar():
 	var codes:=Ops.IDS+["training"]
 	var idx:=hovered if hovered>=0 and hovered<codes.size() else 0
 	var code:String=Ops.LAND[hovered-9] if hovered in [9,10] else codes[idx]
-	txt(85,303,"1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
+	txt(85,303,"飞行教学   /   高空训练" if hovered==12 else "1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	var brief:String=Ops.BRIEF[code]
+	var note:="练习修正下滑线，漏索后全油门复飞。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
 	if g.japanese and code in Ops.LAND: brief="守住"+Ops.NAMES[code]+"的三处阵地，击退登陆部队"
-	if hovered==11: brief="航母决战或机场空战，双方各四架，AI 补位"
+	if hovered==11:
+		brief="航母决战或机场空战，双方各四架，AI 补位"
+		note="输入服务器地址和房间口令加入。"
+	elif hovered==12:
+		brief="手飞练习，完成筋斗、轴滚和桶滚"
+		note="从空中开始。按 1 / 2 / 3 选课，T 重新练习。"
 	txt(85,344,brief,21,IVORY,bold)
-	txt(85,382,"输入服务器地址和房间口令加入。" if hovered==11 else "每关 3 架飞机，完成目标即可获胜，返舰自选。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
+	txt(85,382,note,16,DIM)
 	for i in codes.size():
 		var title:String=Ops.NAMES[codes[i]]
 		if codes[i]!="training": title+="   ·   "+["对舰","防空","护航","侦察","海战"][i]
@@ -189,19 +198,25 @@ func hangar():
 		for k in g.records.get(g.record_id(campaign),0):
 			gem(Vector2(729+k*14,button_rect(9+j).get_center().y),4,INK if hovered==9+j else GOLD,2)
 	button(11,"联机对战   ·   4 对 4","8")
+	button(12,"飞行教学   ·   空中特技","9")
 	button(6,"结束游戏","")
 	txt(84,785,"M  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     F2 操纵设置     /     F3 画质",15,DIM)
-	plaque(708,631,662,116,Color("081c2be3"))
-	box(708,631,4,116,GOLD)
-	if hovered==11:
-		txt(738,664,"多人对战    /    海空战区",17,GOLD,bold)
-		txt(738,697,"击沉敌方航母，或从陆地机场起飞争夺制空权。",17,IVORY)
-		txt(738,727,"损失后 10 秒补机    ·    安全降落后 1 秒换机",15,DIM)
+	plaque(873,631,497,116,Color("081c2be3"))
+	box(873,631,4,116,GOLD)
+	txt(1347,664,"0.9.0   /   TEST 01",14,DIM,digits,2)
+	if hovered==12:
+		txt(896,664,"手飞操纵    /    空中特技",17,GOLD,bold)
+		txt(896,697,"↑ 拉杆，↓ 推杆，A / D 滚转，Q / E 踩舵。",17,IVORY)
+		txt(896,727,"鼠标移杆，X 回中。普通任务中按 R 切换手飞。",15,DIM)
 		return
-	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
-	txt(738,697,Ops.HINT[code],17,IVORY)
-	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.8.0   /   TEST 01",14,DIM,digits,2)
+	if hovered==11:
+		txt(896,664,"多人对战    /    海空战区",17,GOLD,bold)
+		txt(896,697,"击沉敌方航母，或从陆地机场起飞争夺制空权。",17,IVORY)
+		txt(896,727,"损失后 10 秒补机    ·    安全降落后 1 秒换机",15,DIM)
+		return
+	txt(896,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
+	txt(896,697,Ops.HINT[code],17,IVORY)
+	txt(896,727,"额外目标    "+Ops.BONUS[code],15,DIM)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -209,21 +224,24 @@ func manual():
 	box(94,70,1252,4,GOLD)
 	txt(152,146,"飞行暂停",36,IVORY,bold)
 	txt(153,181,"FLIGHT MANUAL    /    27",16,GOLD,digits)
-	txt(153,246,"返 航 程 序",19,BLUE,bold)
+	txt(153,246,"飞 行 教 学" if g.school.active else "返 航 程 序",19,BLUE,bold)
 	var notes = ["01   N 标出母舰及舰尾进场点","02   从舰尾向北对正，航向 000°","03   减速至约 184 km/h，放轮、襟翼、钩","04   瞄准舰艉白线内侧，下沉率约 3 m/s","05   漏索全油门复飞，停稳自动换机或结算"]
+	if g.school.active:
+		notes=["01   1 / 2 / 3 切换课程","02   T 重练当前动作","03   X 将鼠标杆回中","04   V 切换视角，C 放大","05   飞行中按 Esc 返回机库"]
 	for i in notes.size(): txt(153,289+38*i,notes[i],16,IVORY)
 	button(0,"继续飞行","ESC")
-	button(1,"结算胜利" if g.ops.stars>0 else "重新开始本关","R")
+	button(1,"重练当前动作" if g.school.active else ("结算胜利" if g.ops.stars>0 else "重新开始本关"),"R")
 	button(2,"返回主界面","BACKSPACE")
 	line(553,120,553,688,GRID)
 	txt(610,146,"操纵与火控",23,IVORY,bold)
 	settings_link()
 	txt(1283,146,"F3   画质 · "+("轻量" if g.low_spec else "标准"),15,DIM,regular,2)
 	var keys = [
-		["鼠标移动","指向飞行","W / S · 滚轮","增减油门"],
-		["A / D","转向","Q / E","左右方向舵"],
+		["鼠标移动","移杆" if g.f.manual_flight else "指向飞行","W / S · 滚轮","增减油门"],
+		["A / D","滚转" if g.f.manual_flight else "转向","Q / E","左右方向舵"],
+		["R / 按左摇杆","空中切换手飞","↑ / ↓","拉杆 / 推杆"],
 		["Shift","全油门","B","轮刹开关 / 空中减速"],
-		["X","改平","G / F / H","起落架 / 襟翼 / 尾钩"],
+		["X","鼠标杆回中" if g.f.manual_flight else "改平","G / F / H","起落架 / 襟翼 / 尾钩"],
 		["左键","机炮","右键 · 空格","投放已选挂载"],
 		["1 / 2 / 3","火箭 / 航弹 / 鱼雷","Tab","切换目标"],
 		["C / V","放大 / 切换视角","Z 按住","后视"],
@@ -231,13 +249,21 @@ func manual():
 		["L","进场辅助开关","N","返航导航"],
 		["I","精简仪表","M","声音开关"],
 		["O","战术图 / 派遣","J","甲板上更换挂载"]]
+	if g.school.active:
+		keys=[keys[0],keys[1],["↑ / ↓","拉杆 / 推杆","X","鼠标杆回中"],
+			["Shift","全油门","B","空中减速"],keys[7],
+			["1 / 2 / 3","切换课程","T","重新练习"],["F1","暂停","Esc","飞行中返回机库"]]
 	for i in keys.size():
-		var y:=188+i*39
+		var y:=188+i*36
 		for j in 2:
 			var x:=612+344*j
 			txt(x,y,keys[i][j*2],16,GOLD,bold)
 			txt(x+126,y,keys[i][j*2+1],16,IVORY)
 		line(610,y+14,1283,y+14,GRID)
+	if g.school.active:
+		txt(611,630,"白圈显示鼠标杆位置，金点显示实际舵面偏转。按 X 让鼠标杆回中。",16,DIM)
+		txt(611,665,"教学期间不使用武器和进场辅助。普通任务中按 R 即可切换手飞。",16,DIM)
+		return
 	txt(611,630,"跟随步兵和坦克争夺据点。摧毁工事可以打开进攻路线。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
 	txt(611,665,"O 打开陆战图，按 1–6 指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else "O 打开战术图，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
 
@@ -602,17 +628,17 @@ func sight():
 		optical_readout()
 		# This small command marker is the mouse flight director, never
 		# the gun line. Keep it outside the glass and clear of the dials.
-		if g.show_info and not g.guidance and not g.zoom and g.cockpit.sight.assist:
+		if g.show_info and not g.guidance and not f.manual_flight and not g.zoom and g.cockpit.sight.assist:
 			var command:Vector3=Basis(Vector3.UP,-f.target_h)*Basis(Vector3.RIGHT,f.target_p)*Vector3.FORWARD
 			var dot:=projection(f.p+command*440).clamp(Vector2(160,115),Vector2(1280,501))
 			if absf(dot.x-720)>129 or dot.y<304:
 				ring(dot,5,INK,3.8)
 				ring(dot,5,IVORY,1.8)
 		return
-	var dest:Vector3=Basis(Vector3.UP,-f.target_h)*Basis(Vector3.RIGHT,f.target_p)*Vector3.FORWARD
-	var pointer:=projection(f.p+dest*440)
 	var p:=projection(f.p+g.war.gun_dir()*420)
-	if not g.guidance:
+	if not g.guidance and not f.manual_flight:
+		var dest:Vector3=Basis(Vector3.UP,-f.target_h)*Basis(Vector3.RIGHT,f.target_p)*Vector3.FORWARD
+		var pointer:=projection(f.p+dest*440)
 		var clipped:=pointer.clamp(Vector2(156,104),Vector2(1284,654))
 		ring(clipped,6,INK,3.9)
 		ring(clipped,6,IVORY,2)
@@ -639,7 +665,9 @@ func sight():
 			if g.war.weapon=="bomb":
 				if p.distance_to(impact)>18: draw_line(p,impact,Color("ffbe5580"),1.5,true)
 				txt(impact.x,impact.y+33,"航弹落点",14,GOLD,bold,1,true)
-		elif g.war.weapon=="bomb": txt(720,538 if g.view==1 else 632,"↓  落点在下方，请俯冲或切换远视角",15,GOLD,bold,1,true)
+		elif g.war.weapon=="bomb":
+			var hint:="航弹落点在视野外" if f.manual_flight else "↓  落点在下方，请俯冲或切换远视角"
+			txt(720,632,hint,15,GOLD,bold,1,true)
 	elif g.war.weapon=="torpedo":
 		var fish:Vector3=g.war.impact()
 		var d:Vector3=f.vel
@@ -667,11 +695,74 @@ func landing():
 	txt(720,157,"中线 %+.1f m      下滑偏差 %+.1f m      下沉 %.1f m/s" % [diff.x,high,-f.vel.y],17,IVORY,bold,1)
 	var ref_speed:="目标空速 %d km/h" % roundi(f.approach_speed()*3.6)
 	var action:="X 轮   ↑ 襟翼   Y 钩   → 辅助" if g.pilot.menu_active else "G 轮   F 襟翼   H 尾钩   L 辅助"
+	if f.manual_flight: action="手飞中，进场辅助不可用"
 	if g.guidance: action="辅助接通   ·   "+("右摇杆推满复飞" if g.pilot.menu_active else "Shift 复飞")
 	txt(720,186,ref_speed+"   /   "+action,16,GOOD if g.guidance else GOLD,regular,1)
 
+# Project world down into the instrument plane. At the vertical the
+# entire dial shows sky or ground, with no arbitrary roll reference.
+func attitude_dial(center:Vector2,body:Basis):
+	const R:=33.0
+	const EARTH:=Color("965738")
+	var height:=clampf(-body.z.y*2.0,-1.0,1.0)
+	draw_circle(center,R,EARTH if height<=-0.999 else Color("326b86"))
+	if absf(height)<0.999:
+		var down:=Vector2(-body.x.y,body.y.y).angle()
+		var half_arc:=acos(height)
+		var ground:=PackedVector2Array()
+		for i in 33: ground.append(center+Vector2.from_angle(down+half_arc*(i/16.0-1.0))*R)
+		draw_colored_polygon(ground,EARTH)
+		draw_line(ground[0],ground[-1],IVORY,1.5,true)
+	ring(center,R,GRID,2)
+	for side in [-1,1]:
+		draw_line(center+Vector2(side*23,0),center+Vector2(side*8,0),GOLD,2.5,true)
+		draw_line(center+Vector2(side*8,0),center+Vector2(0,5),GOLD,2.5,true)
+
+func manual_panel():
+	var f=g.f
+	var lesson:bool=g.school.active
+	var y:=28 if lesson else 229
+	plaque(1094,y,314,249 if lesson else 150)
+	box(1094,y,4,36,BLUE)
+	txt(1110,y+25,"仪表" if lesson else "手飞",18,BLUE,bold)
+	txt(1162,y+24,"过载  %+.1f G"%f.load_g,16,IVORY,bold)
+	var status:="X  杆回中" if lesson else ("按左摇杆切换" if g.pilot.menu_active else "R  切换")
+	if f.stall>0.15: status="失速"
+	txt(1391,y+24,status,15,ALERT if f.stall>0.15 else GOLD,bold,2)
+	line(1108,y+36,1393,y+36,GRID)
+	var body:Basis=f.body
+	attitude_dial(Vector2(1150,y+82),body)
+	txt(1150,y+138,"姿态",14,DIM,regular,1)
+	var pitch:=rad_to_deg(f.pitch)
+	var bank:="—" if absf(f.track.z.y)>0.9999 else "%+d°"%roundi(rad_to_deg(f.bank))
+	txt(1250,y+71,"航迹   %+d°"%roundi(pitch),15,IVORY,regular,1)
+	txt(1250,y+99,"坡度   "+bank,15,IVORY,regular,1)
+	var center:=Vector2(1353,y+82)
+	draw_rect(Rect2(center-Vector2.ONE*32,Vector2.ONE*64),GRID,false,1.5)
+	line(center.x-32,center.y,center.x+32,center.y,GRID)
+	line(center.x,center.y-32,center.x,center.y+32,GRID)
+	ring(center+Vector2(f.stick.x,-f.stick.y)*30,6,IVORY,1.5)
+	draw_circle(center+Vector2(f.roll_cmd,-f.pitch_cmd)*30,3.7,GOLD)
+	txt(center.x,y+138,"杆位",14,DIM,regular,1)
+	if not lesson: return
+	line(1108,y+150,1393,y+150,GRID)
+	txt(1150,y+174,"空速 km/h",14,DIM,regular,1)
+	txt(1250,y+174,"高度 m",14,DIM,regular,1)
+	txt(1350,y+174,"升降 m/s",14,DIM,regular,1)
+	txt(1150,y+202,"%d"%roundi(f.speed*3.6),24,ALERT if f.stall>0.15 else IVORY,digits,1)
+	txt(1250,y+202,"%d"%roundi(f.p.y),24,IVORY,digits,1)
+	txt(1350,y+202,"%+.1f"%f.vel.y,22,IVORY,digits,1)
+	txt(1110,y+232,"油门  %d%%"%roundi(f.power*100),14,DIM)
+	box(1204,y+223,187,5,GRID)
+	box(1204,y+223,187*f.power,5,GOLD)
+
 func instruments():
 	var f=g.f
+	if g.school.active:
+		compass()
+		manual_panel()
+		if f.message_time>0: txt(720,104,f.message,16,IVORY,bold,1,true)
+		return
 	if f.flash>0:
 		for i in 8:
 			draw_rect(Rect2(6*i,6*i,1440-12*i,810-12*i),Color(1,0.17,0.04,(0.32-0.037*i)*f.flash),false,7)
@@ -681,6 +772,7 @@ func instruments():
 		radar()
 		parts_panel()
 		status_panel()
+		if f.manual_flight and f.state=="air": manual_panel()
 		if not (g.view==1 and g.zoom and not g.rear):stores()
 	if f.state=="air" and not g.rear:
 		# Selected-track labels and steering cues must not sit in the
@@ -707,9 +799,9 @@ func instruments():
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
 		"parked": tip="阻拦完成  /  飞机已停稳"
 		"air":
-			if f.stall>0.15: tip="失速警告   /   压低机头，推满油门"
-			elif f.p.y<18 and f.vel.y< -1.8: tip="高度过低  /  拉起"
-			elif f.since_launch<10 and not g.navigate: tip="X 收轮    ↑ 收襟翼    左摇杆转向    B 改平" if g.pilot.menu_active else "G 收轮    F 收襟翼    鼠标指向飞行    X 改平"
+			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
+			elif f.p.y<18 and f.vel.y< -1.8: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
+			elif f.since_launch<10 and not g.navigate and not f.manual_flight: tip="X 收轮    ↑ 收襟翼    左摇杆转向    B 改平" if g.pilot.menu_active else "G 收轮    F 收襟翼    鼠标指向飞行    X 改平"
 			elif g.rear: tip="后视"
 	if not tip.is_empty():
 		var top:=547 if g.view==1 and not g.rear else 644

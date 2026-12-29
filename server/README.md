@@ -1,8 +1,8 @@
-# 碧海归航 · Linux 联机服
+# 碧海归航 · Linux 联机服 v0.9.0-test.1
 
-适用 **x86_64 / amd64** 的 Linux 服务器，需要 Docker Engine 和 Compose V2。ARM 机器不能原生运行此包。无需显卡、桌面、外部数据库或单独安装 Godot。压缩包带有可离线导入的服务端镜像。
+发布的 Linux ZIP 适用 **x86_64 / amd64** 的 Linux 服务器，需要 Docker Engine 和 Compose V2。ARM 机器不能原生运行此包。无需显卡、桌面、外部数据库或单独安装 Godot。压缩包带有可离线导入的服务端镜像。Docker 启动脚本和游戏日志均不显示房间口令。
 
-一个服务端同时提供航母决战和空战团战，每种模式各一场 4 对 4。双方各有四个席位，缺人时由 AI 补位。两种模式共用 **UDP 27888** 和同一个房间口令。玩家用同版本 Windows 客户端，填主机公网 IP 或域名、外部端口、房间口令，再选择同一种模式。不要把宝塔管理地址、登录密码或 SSH 账号发给玩家。
+一个服务端同时提供航母决战和机场空战，每种模式各一场 4 对 4。双方各有四个席位，缺人时由 AI 补位。两种模式共用同一个 UDP 端口和房间口令，Docker 默认端口为 **27888**。玩家在同版本 Windows 客户端的机库按 **8**，填写完整地址（如 `example.org:27888`）和服务器密码。与好友选择相同的对战模式，再选阵营偏好，按 **Enter** 加入。不要把宝塔管理地址、登录密码或 SSH 账号发给玩家。
 
 ## 方式一 · 宝塔终端一条命令
 
@@ -19,7 +19,7 @@ sh start.sh
 
 ## 方式二 · 全程用宝塔面板
 
-1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.8.0-test.1`。
+1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.9.0-test.1`。
 2. 打开 **Docker → 容器编排 → 添加容器编排**，项目名填 `bluewake`。粘贴随包的 `docker-compose.yml`。
 3. 在面板的环境变量或 `.env` 区域填写 `BLUEWAKE_PASSWORD=` 后紧接房间口令。若面板没有该区域，将 YAML 中 `BLUEWAKE_PASSWORD` 这一行双引号里的内容整体替换为自己设置的随机字母与数字。口令长度为 6 至 80 个字符。保护面板和编排的读取权限。
 4. 提交并启动。容器日志中应显示 `BLUE WAKE READY udp=27888`。容器的健康检查仅表示内部端口在监听，不能证明公网访问已放行。
@@ -44,6 +44,20 @@ docker compose -p bluewake down
 ```
 
 出现 `UDP bind failed` 时检查端口冲突。出现 `Set BLUEWAKE_PASSWORD` 时检查环境变量和口令长度。若镜像导入后仍提示找不到镜像，核对镜像名、版本标签及面板连接的 Docker 主机。不要在网站下载路径存放 `.env` 或私有镜像。
+
+## 简幻欢 AIO 实例
+
+此方式独立于 Docker。**仅限允许在私有终端显示房间口令的实例。** 每次正常启动时，`run.sh` 会在终端和专用启动日志 `join-info.log` 中显示 `play.simpfun.cn:主端口`、现有口令与加入步骤。脚本把 `room.key` 和 `join-info.log` 的权限设为 `0600`，每次启动只保留一份联机信息。普通启动日志 `startup.log` 和游戏日志 `server.log` 不记录口令。面板可能保留终端历史，请限制访问，勿公开截图或分享整个目录。
+
+1. 在源码根目录用 Python 3.10 或更高版本运行下方命令。将上版 Linux 发布包放在当前目录即可离线构建，脚本会校验其 SHA-256，复用 Debian 基础层、Godot 和许可声明，游戏代码取自当前源码。命令生成 Docker ZIP 和一个全新的独立部署目录，后者不包含口令。
+
+   ```sh
+   python tools/package_server.py --reuse BlueWake-0.8.0-test.1-linux-amd64.zip --output dist --simpfun-dir dist/simpfun
+   ```
+
+2. 把 `dist/simpfun` 下的文件上传到实例的独立版本目录。源码中的 `server/simpfun.sh` 已随部署文件生成 `run.sh`。用旧版 `godot.gz` 时，须与新目录 `payload.sha256` 中的校验值一致。不要在面板编辑受校验的脚本。
+3. 在服务器上将原有的 `room.key` 放入新目录。首次部署时单独创建此文件，写入一行 6 至 80 个字符的独立口令。脚本不会生成或更换口令。不要把该文件加入源码、发布包或校验清单。
+4. 进入该目录，运行 `bash run.sh`。脚本从实例的 `SERVER_PORT` 读取主端口，校验部署文件和引擎。等终端出现 `BLUE WAKE READY` 后，按联机信息中的步骤连接。若口令泄露，更换 `room.key` 后重启实例。
 
 ## 镜像来源与授权
 

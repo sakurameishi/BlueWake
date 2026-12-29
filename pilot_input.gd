@@ -43,7 +43,7 @@ func press(code:int):
 		if confirm or code==JOY_BUTTON_START: g.crash.skip()
 		return
 	if g.mode!="flying":
-		var slots:Array=[0,1,2,3,4,9,10,11,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
+		var slots:Array=[0,1,2,3,4,9,10,11,12,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
 		if up or down: cursor=slots[posmod(slots.find(cursor)+(-1 if up else 1),slots.size())]
 		elif code==JOY_BUTTON_Y: g.open_controls()
 		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()
@@ -52,6 +52,18 @@ func press(code:int):
 			if g.mode=="pause": g.resume_game()
 			elif g.mode=="victory": g.choose(0)
 			elif g.mode in ["lost","clear","reserve"]: g.restart(false,true)
+		return
+	if g.school!=null and g.school.active:
+		match code:
+			JOY_BUTTON_START: g.flight_key(KEY_ESCAPE)
+			JOY_BUTTON_BACK: g.school.retry()
+			JOY_BUTTON_LEFT_SHOULDER: g.school.lesson(posmod(g.school.number-2,3)+1)
+			JOY_BUTTON_RIGHT_SHOULDER: g.school.lesson(g.school.number%3+1)
+			JOY_BUTTON_B: g.f.operate(KEY_X,g.home)
+			JOY_BUTTON_RIGHT_STICK: g.flight_key(KEY_V)
+		return
+	if code==JOY_BUTTON_LEFT_STICK and g.f.state=="air":
+		g.flight_key(KEY_R)
 		return
 	if confirm:
 		g.f.operate(KEY_B,g.home)
@@ -88,6 +100,14 @@ func tick(d:float):
 	var axes:Vector2=g.steering(keys,g.controls.read_pad())
 	var rudder:=pedal_axis(Input.is_key_pressed(KEY_Q),Input.is_key_pressed(KEY_E),right.x)
 	g.rear=Input.is_key_pressed(KEY_Z)
+	if g.school!=null and g.school.active:
+		shoot=false
+		drop=false
+	if g.f.manual_flight:
+		# Moving an axis on a physical control takes that axis back from the mouse.
+		if absf(axes.x)>0.01: g.f.stick.x=0
+		if absf(axes.y)>0.01: g.f.stick.y=0
+		axes=Vector2(axes.x+g.f.stick.x,axes.y-g.f.stick.y).clamp(Vector2(-1,-1),Vector2.ONE)
 	if g.guidance:
 		axes=Vector2.ZERO
 		rudder=0

@@ -28,6 +28,12 @@ func exercise(mode:String):
 	for n in 180: room.step(1.0/60)
 	var normal=pack(room,180)
 	check(not feed(rx,normal,-1,mode).is_empty(),"normal "+mode)
+	var f=room.players[1].f
+	f.set_manual(true)
+	f.track=Basis(Vector3.RIGHT,PI/2)*Basis(Vector3.BACK,-2.9)
+	f.load_g=-1.25
+	f.stall=0.62
+	f.attitude()
 	room.combat.shots.clear()
 	for i in 90:
 		room.combat.shots.append({"id":i+1,"team":i%2,"k":"gun","pos":Vector3(235*i,-i,i*11),"v":Vector3(i*53,i*9,-i*43)})
@@ -44,6 +50,16 @@ func exercise(mode:String):
 	check(feed(rx,busy,-1,"air" if mode=="fleet" else "fleet").is_empty(),"wrong game mode")
 	check(not state.is_empty(),"world decoded")
 	if state.is_empty(): return
+	var pilot=state.planes[0]
+	check(pilot.manual and pilot.ng==-1250 and pilot.stall==620 and Wire.track_basis(pilot.q).x.distance_to(f.track.x)<0.001,"vertical flight and negative load survive reassembly")
+	for q in [null,[],[0,0,0,0],[0,1,0,0],[10000,10000,0,0],[0,0,1.5,10000],[0,0,0,10001]]:
+		var broken:Dictionary=state.duplicate(true)
+		broken.planes[0].q=q
+		check(not Wire.valid_world(broken,183,mode),"malformed flight quaternion")
+	for field in ["manual","s","rates","cmd","ng","stall","spd"]:
+		var broken:Dictionary=state.duplicate(true)
+		broken.planes[0][field]={"manual":false,"s":"deck","rates":[0,0,0,100001],"cmd":[-1001,0],"ng":10001,"stall":-1,"spd":-1}[field]
+		check(not Wire.valid_world(broken,183,mode),"malformed manual data "+field)
 	check(rx.receive(busy[0],100,180,mode).is_empty(),"loss")
 	var fresh=pack(room,186)
 	check(feed(rx,fresh,180,mode).get("tick")==186 and rx.pending.is_empty(),"newer complete frame discards older partial")
@@ -69,7 +85,7 @@ func exercise(mode:String):
 	check(rx.pending.is_empty(),"invalid length, index and truncated header")
 	var altered=Wire.fragment(Wire.world(state),189)
 	check(feed(rx,altered,180,mode).is_empty(),"mismatched inner tick")
-	for field in ["p","v","s","a","hp","id","load","gen","c","n","bot","br","power"]:
+	for field in ["p","v","s","a","hp","id","load","gen","c","n","bot","br","power","manual","cmd","rates","ng","stall","spd"]:
 		var bad:Dictionary=state.duplicate(true)
 		bad.planes[1][field]=1 if field=="id" else null
 		check(not Wire.valid_world(bad,183,mode),"malformed seat "+field)

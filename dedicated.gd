@@ -61,9 +61,8 @@ func packet(id:int,bytes:PackedByteArray):
 	var msg:=Wire.read(bytes)
 	if msg.is_empty(): return
 	if u.slot>0:
-		if msg.size()==21 and Wire.integer(msg[0],0,0):
-			u.seen=elapsed
-			rooms[u.kind].control(u.slot,msg)
+		if Wire.integer(msg[0],0,0):
+			if rooms[u.kind].control(u.slot,msg): u.seen=elapsed
 		elif msg[0] is String and msg[0]=="bye":
 			forget(id)
 			net.disconnect_peer(id,true)

@@ -25,6 +25,7 @@ const Aftermath=preload("res://aftermath.gd")
 const Wreckage=preload("res://wreckage.gd")
 var controls
 var pilot
+var school
 var previous_mode:="hangar"
 var japanese:=false
 var wreckage
@@ -63,6 +64,9 @@ var navigate := false
 var zoom := false
 var view := 0
 var chase_heading := 0.0
+var _chase_lag := 0.0
+var _chase_level := Basis.IDENTITY
+var _level_return := false
 var online
 var sim_only := false
 var frames := 0
@@ -82,6 +86,7 @@ func _ready():
 	seed(194503)
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
+	school=preload("res://acro_school.gd").new(self)
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
@@ -125,6 +130,9 @@ func flip_side():
 	pilot.cursor=last
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	school.active=false
+	_level_return=false
+	_chase_lag=0.0
 	sound.reset_scene()
 	ambience.reset()
 	if world!=null: world.free()
@@ -446,6 +454,9 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 		_debrief("victory")
 
 func choose(i:int):
+	if mode=="hangar" and i==12:
+		school.start()
+		return
 	if mode=="hangar" and i==11:
 		online.open()
 		return
@@ -464,7 +475,10 @@ func choose(i:int):
 	elif mode=="pause":
 		if i==0: resume_game()
 		elif i==1:
-			if ops.stars>0: _debrief("clear")
+			if school.active:
+				resume_game()
+				school.retry()
+			elif ops.stars>0: _debrief("clear")
 			else: restart(practice,false,ops.id)
 		elif i==2: restart(false,true)
 	elif mode=="victory":
@@ -534,7 +548,7 @@ func _input(ev):
 		elif key in [KEY_ESCAPE,KEY_O]: close_chart()
 		else: chart.key(key)
 		return
-	if mode=="hangar" and key in [KEY_6,KEY_7,KEY_8]:
+	if mode=="hangar" and key in [KEY_6,KEY_7,KEY_8,KEY_9]:
 		choose(9+key-KEY_6)
 		return
 	if mode=="hangar" and key>=KEY_1 and key<=KEY_5:
@@ -554,7 +568,21 @@ func _input(ev):
 	flight_key(key)
 
 func flight_key(key:int):
-	if online!=null and online.active and online.command(key): return
+	if school.active:
+		match key:
+			KEY_ESCAPE:
+				restart(false,true)
+				pilot.cursor=12
+			KEY_1,KEY_2,KEY_3: school.lesson(key-KEY_1+1)
+			KEY_T: school.retry()
+			KEY_R: f.notify("飞行教学已启用手飞",1.5)
+			KEY_V: view=(view+1)%3
+			KEY_C: zoom=not zoom
+			KEY_X: f.operate(key,home)
+			KEY_F1: pause_game()
+			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
+		return
+	if online!=null and online.active and not (key==KEY_L and f.manual_flight) and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
 		KEY_0:
@@ -571,6 +599,8 @@ func flight_key(key:int):
 			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
 		KEY_C: zoom=not zoom
+		KEY_R:
+			if f.set_manual(not f.manual_flight): guidance=false
 		KEY_L: toggle_ils()
 		KEY_1: war.weapon="rocket"
 		KEY_2: war.weapon="bomb"
@@ -584,6 +614,9 @@ func flight_key(key:int):
 		_: f.operate(key,home)
 
 func toggle_ils():
+	if f.manual_flight:
+		f.notify("手飞时无法接通进场辅助，请先恢复指向飞行",2.5)
+		return
 	if guidance:
 		guidance=false
 		f.notify("已交还手动操纵")
@@ -707,7 +740,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		if not home.usable() and not home.sinking: f.fail("母舰飞行甲板失去作业能力")
 	war.step(d)
 	if land!=null and combat: land.step(d)
-	ops.tick(d)
+	if not school.active: ops.tick(d)
 	smoke_t-=d
 	if f.hp.engine<=0.15 and f.state=="air":
 		fx.falling_trail(f.p-f.body.z*2.2,f.vel,d,true)
@@ -715,7 +748,8 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		fx.smoke(f.p-f.body.z*2.2,1.1,false)
 		smoke_t=0.1
 	sync_model()
-	_resolve_sortie(old,d,contact)
+	if school.active: school.tick(d)
+	else: _resolve_sortie(old,d,contact)
 	wreckage.step(d,fx)
 	fx.step(d,ships,cam.position)
 
@@ -792,6 +826,25 @@ func _process(d:float):
 	sound.motor(f.rpm,mode=="flying" and f.state not in ["service","queued","dead"] and f.hp.engine>0 and f.fuel>0)
 	ui.queue_redraw()
 
+# Transport the external camera's horizon with the flight path. At the
+# vertical the compass flips by 180 degrees, but the view must not. The
+# aircraft can roll independently. Restore the horizon gently on rollout.
+func _camera_level(d:float)->Basis:
+	var level:=Basis(Vector3.UP,-f.heading)*Basis(Vector3.RIGHT,f.pitch)
+	var fresh_lesson:bool=d<=0 and school.active and f.track.is_equal_approx(Basis.IDENTITY)
+	if f.state!="air" or (not f.manual_flight and not _level_return) or fresh_lesson:
+		_level_return=false
+		_chase_level=level
+		return level
+	var path:Basis=f.track if f.manual_flight else level
+	_chase_level=(Basis(Quaternion(_chase_level.z,path.z))*_chase_level).orthonormalized()
+	var angle:=_chase_level.y.signed_angle_to(level.y,path.z)
+	var weight:=smoothstep(0.42,0.85,path.y.y) if f.manual_flight else 1.0
+	var limit:=1.45*d*weight
+	_chase_level*=Basis(Vector3.BACK,clampf(angle*(1.0-exp(-4.5*d*weight)),-limit,limit))
+	_level_return=f.manual_flight or absf(angle)>0.0001
+	return _chase_level
+
 func look(d:float):
 	# Keep the local aircraft stationary in the sun's shadow-texel grid.
 	# The plane, camera and ship share one translation. Their local coordinates
@@ -803,9 +856,12 @@ func look(d:float):
 		crash.look(d)
 		return
 	cockpit.visible = (view==1 and not rear and mode!="hangar")
+	cockpit.sight.visible = not school.active
 	cam.near=0.12 if cockpit.visible else 0.32
-	if not cockpit.visible: cockpit.sight.sleep()
-	if cockpit.visible: cockpit.update_gauges(f.speed,f.p.y,f.power,f.bank,f.heading,f.vel.y)
+	if not cockpit.visible or school.active: cockpit.sight.sleep()
+	if cockpit.visible:
+		var local_up:Vector3=f.body.transposed()*Vector3.UP if f.manual_flight else Vector3.ZERO
+		cockpit.update_gauges(f.speed,f.p.y,f.power,f.bank,f.heading,f.vel.y,local_up)
 	if mode=="hangar":
 		var phase:=sin(menu_time*0.22)
 		cam.fov=37
@@ -816,11 +872,14 @@ func look(d:float):
 	# Let the boom trail a curved path, without delaying the pilot's sight,
 	# changing the aircraft transform or carrying drift into other views.
 	if d<=0 or f.state!="air" or view==1 or rear or zoom:
-		chase_heading=f.heading
+		_chase_lag=0.0
+	elif f.manual_flight:
+		_chase_lag*=exp(-4.0*d)
 	else:
 		var lag:=wrapf(chase_heading-f.heading,-PI,PI)*exp(-4.0*d)
-		chase_heading=f.heading+clampf(lag,-0.07,0.07)
-	var orient:=Basis(Vector3.UP,-f.heading)*Basis(Vector3.RIGHT,f.pitch)
+		_chase_lag=clampf(lag,-0.07,0.07)
+	chase_heading=f.heading+_chase_lag
+	var orient:=_camera_level(d)
 	var place:Vector3
 	var dest:Vector3
 	var up:Vector3
@@ -840,7 +899,13 @@ func look(d:float):
 		fov=65
 	else:
 		var far_cam:=view==2
-		var follow := orient*Basis(Vector3.BACK,-f.bank*0.25)
+		# Use the lateral component of the wing normal, which goes
+		# smoothly back through zero inverted and after a full roll.
+		var lean:float=f.bank
+		if f.manual_flight or _level_return:
+			var wing_up:Vector3=f.track.y if f.manual_flight else f.body.y
+			lean=asin(clampf(orient.x.dot(wing_up),-0.94,0.94))
+		var follow:=orient*Basis(Vector3.BACK,-lean*0.25)
 		var boom:=Basis(Vector3.UP,f.heading-chase_heading)*follow
 		place=f.p+boom*(Vector3(0,8.7,28) if far_cam else Vector3(0,5.35,16.2))
 		dest=f.p+follow*Vector3(0,2.45,-8.0)
@@ -855,5 +920,11 @@ func look(d:float):
 	if absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
 	if land!=null:
 		cam.position.y=maxf(cam.position.y,land.terrain.height_at(cam.position)+1.2)
-	cam.look_at(to_global(dest),up)
-	if cockpit.visible: cockpit.update_sight(self)
+	if cockpit.visible:
+		# Terrain clearance can move the eye, never the gun axis.
+		cam.basis=f.body
+	else:
+		if (dest-cam.position).cross(up).length_squared()<0.000001:
+			dest=cam.position+(dest-place)
+		cam.look_at(to_global(dest),up)
+	if cockpit.visible and not school.active: cockpit.update_sight(self)

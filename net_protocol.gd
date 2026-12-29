@@ -1,5 +1,5 @@
 extends RefCounted
-const VERSION:=2
+const VERSION:=3
 const PORT:=27888
 const SLOTS:=4
 const WEAPONS:=["rocket","bomb","torpedo"]
@@ -67,6 +67,17 @@ func receive(part:PackedByteArray,now:int,last_tick:int,kind:String)->Dictionary
 static func integer(value,low:int,high:int)->bool:
 	return (value is int or value is float) and is_finite(value) and value>=low and value<=high and value==int(value)
 
+# A v3 control carries only the mode request in addition to the existing
+# stick axes. Older 21-field controllers continue to request assisted flight.
+static func valid_control(c:Array)->bool:
+	if c.size()!=21 and c.size()!=22: return false
+	if not integer(c[0],0,0) or not integer(c[1],0,2147483647) or not integer(c[2],0,2147483647): return false
+	if c.size()==22 and not integer(c[21],0,1): return false
+	for i in range(3,21):
+		var v=c[i]
+		if typeof(v) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(v)) or absf(float(v))>2147483647: return false
+	return true
+
 static func _row(row,count:int,low:int,high:int)->bool:
 	if not row is Array or row.size()!=count: return false
 	for value in row:
@@ -75,6 +86,17 @@ static func _row(row,count:int,low:int,high:int)->bool:
 
 static func _point(row)->bool:
 	return _row(row,3,-100000000,100000000)
+
+static func _rotation(row)->bool:
+	if not _row(row,4,-10000,10000): return false
+	var norm_squared:=0.0
+	for v in row: norm_squared+=v*v
+	# Quantizing four unit-quaternion components adds at most one unit
+	# of vector error at this scale. Reject invalid bases before slerping.
+	return absf(norm_squared-100000000.0)<=20002.0
+
+static func track_basis(row:Array)->Basis:
+	return Basis(Quaternion(row[0],row[1],row[2],row[3]).normalized())
 
 const PLANE_STATES:=["air","deck","queued","dead","rollout","wire","parked","service"]
 const HULLS:=["carrier","carrier","battleship","cruiser","destroyer","battleship","cruiser","destroyer"]
@@ -92,6 +114,12 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		var a=state.planes[i]
 		if not a is Dictionary or not integer(a.get("id"),i+1,i+1) or not a.get("s") is String or a.s not in PLANE_STATES: return false
 		if not a.get("bot") is bool or not a.get("hot") is bool or not a.get("br") is bool: return false
+		if not a.get("manual") is bool: return false
+		if a.manual:
+			if a.s!="air" or not _rotation(a.get("q")): return false
+		elif a.has("q"): return false
+		if not _row(a.get("rates"),4,-100000,100000) or not _row(a.get("cmd"),2,-1000,1000): return false
+		if not integer(a.get("ng"),-10000,10000) or not integer(a.get("stall"),0,1000) or not integer(a.get("spd"),0,100000): return false
 		if not _point(a.get("p")) or not _point(a.get("v")): return false
 		if not _row(a.get("a"),4,0,1000) or not _row(a.get("hp"),GEAR.size(),0,1000): return false
 		if not integer(a.get("c"),-1,4) or not integer(a.get("load"),0,2): return false
@@ -172,7 +200,7 @@ static func fill(parts:Dictionary,keys:Array,values:Array):
 
 static func aircraft(a:Dictionary)->Dictionary:
 	var f=a.f
-	return {"id":a.id,"bot":a.bot,"k":a.kills,"d":a.deaths,"s":f.state,
+	var row:={"id":a.id,"bot":a.bot,"k":a.kills,"d":a.deaths,"s":f.state,
 		"p":xyz(f.p),"v":xyz(f.vel),"h":roundi(f.heading*10000),"t":roundi(f.pitch*10000),
 		"b":roundi(f.bank*10000),"r":roundi(f.rpm*100),"g":roundi(f.gear*100),
 		"l":roundi(f.flaps*100),"o":roundi(f.hook*100),"c":f.cable,"z":roundi(f.ground_v*100),
@@ -180,7 +208,15 @@ static func aircraft(a:Dictionary)->Dictionary:
 		"fuel":roundi(f.fuel*10000),"heat":roundi(a.get("heat",0.0)*100),
 		"hot":a.get("overheated",false),"w":roundi((f.timer if f.state=="service" else a.wait)*1000),
 		"n":a.seq,"gen":a.generation,"br":f.brakes,"yaw":roundi(f.rudder_angle*1000),
-		"load":a.loadout,"power":roundi(f.power*1000),"land":f.recoveries}
+		"load":a.loadout,"power":roundi(f.power*1000),"land":f.recoveries,
+		"manual":f.state=="air" and f.manual_flight,
+		"rates":[roundi(f.roll_rate*10000),roundi(f.pitch_rate*10000),roundi(f.yaw_rate*10000),roundi(f.slip*10000)],
+		"cmd":[roundi(f.roll_cmd*1000),roundi(f.pitch_cmd*1000)],
+		"ng":roundi(f.load_g*1000),"stall":roundi(f.stall*1000),"spd":roundi(f.speed*100)}
+	if row.manual:
+		var q:Quaternion=f.track.get_rotation_quaternion().normalized()
+		row.q=[roundi(q.x*10000),roundi(q.y*10000),roundi(q.z*10000),roundi(q.w*10000)]
+	return row
 
 static func snapshot(room)->PackedByteArray:
 	var planes:=[]

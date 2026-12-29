@@ -28,6 +28,7 @@ func run():
 	var snapshots:={}
 	var started:=Time.get_ticks_msec()
 	var reports:={}
+	var observed:={}
 	while Time.get_ticks_msec()-started<14500:
 		for i in 5:
 			var link=links[i]
@@ -40,12 +41,22 @@ func run():
 			var a=state.planes[link.slot-1]
 			var airborne:bool=a.s=="air"
 			var c:=[0,0,a.gen,0.0,0.14,1.0,0,0,0,1,0,0 if airborne else 1,0 if airborne else 1,0,0,0,1,0,1 if i>=2 else 0,1,0]
+			# One extended controller and one classic 21-field controller
+			# share each arena. Check the other client's view of the roll.
+			if i%2==0:
+				c.append(int(airborne))
+				if airborne: c[6]=0.45
+			elif links[i-1].slot>0:
+				var other=state.planes[links[i-1].slot-1]
+				if other.manual and other.has("q") and other.cmd[0]>0 and other.rates[0]>0:
+					observed[i]=true
 			link.send(c)
 			if airborne and a.a[0]<(720 if i>=2 else 480): reports[i]=true
-		if reports.size()==4 and links[4].reason!="": break
+		if reports.size()==4 and observed.size()==2 and links[4].reason!="": break
 		await process_frame
 	print("LOOP ",reports," rejection ",links[4].reason)
 	check(links[4].reason.contains("口令") and not snapshots.has(4),"bad password denied before world data")
+	check(observed.has(1) and observed.has(3),"both observers receive manual flight controls and attitude")
 	for i in 4:
 		var link=links[i]
 		var state=snapshots.get(i,{})

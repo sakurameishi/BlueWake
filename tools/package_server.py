@@ -6,6 +6,11 @@ license notice from the matching Windows distribution. Example:
 
 python tools/package_server.py --cache ./dist/cache --output ./dist \
   --license ./dist/Godot-LICENSE.txt --download
+
+Offline, reuse only the pinned Debian layer, Godot and its notice:
+
+python tools/package_server.py --reuse BlueWake-0.8.0-test.1-linux-amd64.zip \
+  --output ./dist --simpfun-dir ./dist/simpfun
 """
 import argparse
 import gzip
@@ -22,7 +27,11 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 META = PROJECT / "server"
-VERSION = "0.8.0-test.1"
+VERSION = "0.9.0-test.1"
+REUSE_VERSION = "0.8.0-test.1"
+REUSE_SHA = "6e97cc9fe94b979506439dc9e315a4701f3d23aa98b9a3f16c6fa178e3b77171"
+BASE_SHA = "ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+ENGINE_SHA = "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e"
 TAG = f"bluewake-server:{VERSION}"
 ARCHIVE = f"BlueWake-{VERSION}-linux-amd64.zip"
 APP = ("dedicated.gd", "net_match.gd", "net_protocol.gd", "net_combat.gd", "flight.gd")
@@ -184,8 +193,12 @@ def make_image(dest, engine, base, files):
         }]))
 
 
-def verify_image(path, files, engine):
-    with tarfile.open(path) as image:
+def read_image(z, version):
+    data = z.read("BlueWake-server/bluewake-server.tar")
+    check(z.read("BlueWake-server/image.sha256") ==
+          f"{sha(data)}  bluewake-server.tar\n".encode(), "Packaged image checksum")
+    tag = f"bluewake-server:{version}"
+    with tarfile.open(fileobj=io.BytesIO(data)) as image:
         def read(name):
             return image.extractfile(name).read()
 
@@ -196,33 +209,91 @@ def verify_image(path, files, engine):
             return data
 
         docker = json.loads(read("manifest.json"))[0]
-        manifest = json.loads(resolve(json.loads(read("index.json"))["manifests"][0]))
+        entry = json.loads(read("index.json"))["manifests"][0]
+        manifest = json.loads(resolve(entry))
         config = json.loads(resolve(manifest["config"]))
-        check(config["config"]["Entrypoint"] == ENTRY and docker["RepoTags"] == [TAG] and
+        check(entry["annotations"]["org.opencontainers.image.ref.name"] == tag and
+              config["os"] == "linux" and config["architecture"] == "amd64" and
+              config["config"]["User"] == "65534:65534" and
+              config["config"]["Labels"]["org.opencontainers.image.version"] == version and
+              config["config"]["Entrypoint"] == ENTRY and docker["RepoTags"] == [tag] and
               docker["Config"] == BLOB + manifest["config"]["digest"][7:], "Image metadata")
+        check(len(manifest["layers"]) == len(docker["Layers"]) ==
+              len(config["rootfs"]["diff_ids"]) == 2, "Unexpected layer count")
         for i, descriptor in enumerate(manifest["layers"]):
             raw = resolve(descriptor)
             check(descriptor["digest"] == config["rootfs"]["diff_ids"][i] and
                   docker["Layers"][i] == BLOB + descriptor["digest"][7:], "Image layer order")
+            if i == 0:
+                check(descriptor["digest"] == "sha256:" + BASE_SHA, "Unexpected Debian layer")
+                base = raw
         with tarfile.open(fileobj=io.BytesIO(raw)) as app:
             check(app.getmember("opt/bluewake/godot").mode == 0o755, "Engine permissions")
-            for name, expected in {**files, "godot": engine}.items():
-                check(app.extractfile("opt/bluewake/" + name).read() == expected, name)
-    print("OCI + Docker manifests, Linux engine and all server files verified", flush=True)
+            files = {}
+            for member in app:
+                if member.isdir():
+                    continue
+                name = member.name.removeprefix("opt/bluewake/")
+                check(member.isfile() and member.name.startswith("opt/bluewake/") and
+                      "/" not in name and name not in files, "Unexpected application layer entry")
+                files[name] = app.extractfile(member).read()
+    engine = files.pop("godot")
+    check(sha(engine) == ENGINE_SHA, "Unexpected Godot executable")
+    return base, engine, files
+
+
+def reuse_dependencies(archive):
+    raw = archive.read_bytes()
+    check(sha(raw) == REUSE_SHA, f"Expected the official {REUSE_VERSION} Linux bundle")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        base, engine, previous = read_image(z, REUSE_VERSION)
+        notice = z.read("BlueWake-server/Godot-LICENSE.txt")
+        check(previous["Godot-LICENSE.txt"] == notice, "Previous image license mismatch")
+    print(f"Verified offline dependencies from {REUSE_VERSION}", flush=True)
+    return base, engine, notice
+
+
+def stage_simpfun(dest, files, engine):
+    # Never copy an existing instance, keys or logs. The operator provisions
+    # room.key separately on the target and may reuse a matching godot.gz.
+    script = (META / "simpfun.sh").read_bytes().replace(b"\r\n", b"\n")
+    check(VERSION.encode() in script, "Incorrect Simpfun version")
+    payload = {**files, "run.sh": script,
+               "godot.gz": gzip.compress(engine, compresslevel=5, mtime=0),
+               "engine.sha256": f"{sha(engine)}  godot\n".encode()}
+    checks = "".join(f"{sha(data)}  {name}\n" for name, data in payload.items())
+    dest.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for name, data in payload.items():
+        (dest / name).write_bytes(data)
+    (dest / "run.sh").chmod(0o700)
+    (dest / "payload.sha256").write_bytes(checks.encode())
+    print("Staged Simpfun files from verified image:", dest, flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--cache", type=Path)
+    inputs.add_argument("--reuse", type=Path, help=f"Verified {REUSE_VERSION} Linux ZIP")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--license", type=Path, required=True)
+    parser.add_argument("--license", type=Path)
     parser.add_argument("--download", action="store_true")
+    parser.add_argument("--simpfun-dir", type=Path, help="Stage an AIO payload in a new directory")
     options = parser.parse_args()
-    base = gzip.decompress(dependency(options, "base.tar.gz"))
-    with zipfile.ZipFile(io.BytesIO(dependency(options, "godot.zip"))) as z:
-        engine = z.read(ENGINE)
+    if options.simpfun_dir and options.simpfun_dir.exists():
+        parser.error("--simpfun-dir must name a new directory")
+    if options.reuse:
+        if options.download or options.license:
+            parser.error("--reuse is offline and includes its own license")
+        base, engine, notice = reuse_dependencies(options.reuse)
+    else:
+        if not options.license:
+            parser.error("--cache requires --license")
+        base = gzip.decompress(dependency(options, "base.tar.gz"))
+        with zipfile.ZipFile(io.BytesIO(dependency(options, "godot.zip"))) as z:
+            engine = z.read(ENGINE)
+        notice = options.license.read_bytes()
     packages = audit_binary(engine, base)
-    notice = options.license.read_bytes()
     check(notice.startswith(b"Godot Engine 4.7.2") and len(notice) > 40000, "Godot license mismatch")
     files = server_files(notice)
     compose = (META / "docker-compose.yml").read_bytes()
@@ -232,7 +303,6 @@ def main():
     with tempfile.TemporaryDirectory(dir=options.output) as work:
         image = Path(work) / "bluewake-server.tar"
         make_image(image, engine, base, files)
-        verify_image(image, files, engine)
         outer = Path(work) / ARCHIVE
         with zipfile.ZipFile(outer, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
             folder = "BlueWake-server/"
@@ -249,6 +319,12 @@ def main():
         with zipfile.ZipFile(outer) as z:
             check(z.testzip() is None and len(z.namelist()) == 7, "Archive integrity")
             check(z.getinfo(folder + "start.sh").external_attr >> 16 == 0o100755, "Script permissions")
+            packed_base, packed_engine, packed_files = read_image(z, VERSION)
+        check((packed_base, packed_engine, packed_files) == (base, engine, files),
+              "Packaged image differs from audited dependencies or project sources")
+        print("OCI + Docker manifests, Linux engine and all server files verified", flush=True)
+        if options.simpfun_dir:
+            stage_simpfun(options.simpfun_dir, packed_files, packed_engine)
         outer.replace(dest)
     digest = sha(dest.read_bytes())
     dest.with_suffix(".zip.sha256").write_bytes(f"{digest}  {ARCHIVE}\n".encode())

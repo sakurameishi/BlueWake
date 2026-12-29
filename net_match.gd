@@ -156,25 +156,29 @@ func _spawn(a:Dictionary):
 		f.vel=f.forward()*f.speed
 		f.attitude()
 
-func control(id:int,c:Array):
-	if not players.has(id) or c.size()!=21: return
-	for val in c:
-		if typeof(val) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(val)) or absf(float(val))>2147483647: return
+func control(id:int,c:Array)->bool:
+	if not players.has(id) or not Wire.valid_control(c): return false
 	var a:Dictionary=players[id]
-	if a.bot or int(c[1])<=a.seq or int(c[2])!=a.generation: return
+	if a.bot or int(c[1])<=a.seq or int(c[2])!=a.generation: return false
 	a.seq=int(c[1])
 	a.quiet=0.0
 	a.input=c
 	var f=a.f
-	if f.state not in ["air","rollout","deck"]: return
+	if f.state not in ["air","rollout","deck"] or winner>=0: return true
 	if f.state=="deck":
 		if f.brakes and kind!="air" and int(c[18])!=a.loadout:
 			a.loadout=clampi(int(c[18]),0,2)
 			_load(a)
 		f.brakes=c[14]>0
 	if f.state!="rollout":
-		f.target_h=wrapf(float(c[3]),-PI,PI)
-		f.target_p=clampf(c[4],-1.28,1.25)
+		# The server tests the actual airframe before handing back control.
+		# Never use the client's heading or pitch to complete a mode change.
+		var manual:bool=c.size()==22 and c[21]>0
+		if f.state=="air" and manual!=f.manual_flight:
+			f.set_manual(manual)
+		elif not f.manual_flight:
+			f.target_h=wrapf(float(c[3]),-PI,PI)
+			f.target_p=clampf(c[4],-1.28,1.25)
 		f.power=clampf(c[5],0,1)
 		f.flap_cmd=float(c[12]>0)
 		if f.state=="air":
@@ -183,6 +187,7 @@ func control(id:int,c:Array):
 	a.weapon=Wire.WEAPONS[clampi(int(c[15]),0,2)]
 	a.shoot=c[16]>0
 	a.drop=c[17]>0
+	return true
 
 func _human(a:Dictionary,d:float):
 	var f=a.f
@@ -195,7 +200,7 @@ func _human(a:Dictionary,d:float):
 		a.drop=false
 		f.step(d,home,0,0,0,0,false,false)
 	else:
-		f.step(d,home,clampf(c[19],-1,1),clampf(c[6],-1.6,1.6),clampf(c[7],-1.6,1.6),clampf(c[8],-1.6,1.6),c[9]>0,c[10]>0,c[20]>0)
+		f.step(d,home,clampf(c[19],-1,1),clampf(c[6],-1.6,1.6),clampf(c[7],-1.6,1.6),clampf(c[8],-1.6,1.6),c[9]>0,c[10]>0,c[20]>0 and not f.manual_flight and kind=="fleet")
 	if f.state=="parked":
 		f.begin_service(home)
 		a.shoot=false

@@ -35,6 +35,8 @@ func run():
 		var start:=Time.get_ticks_msec()
 		var flew:=false
 		var fired:=false
+		var stage:=0
+		var exit_seq:=-1
 		while Time.get_ticks_msec()-start<21000:
 			await process_frame
 			net.poll()
@@ -53,7 +55,35 @@ func run():
 			g.ui.queue_redraw()
 			g.sound.field(g,1.0/60)
 			g.ambience.step(g,1.0/60)
-			if fired:
+			if not fired or g.f.state!="air" or net.local.s!="air" or g.f.p.y<30: continue
+			if stage==0:
+				g.flight_key(KEY_R)
+				net._player(net.local)
+				check(g.f.manual_flight and net.mode_seq>net.link.last_input,"pre-send snapshot preserves entry")
+				stage=1
+			elif stage==1 and net.local.manual and net.mode_seq<0:
+				check(g.f.manual_flight and g.f.track.y.y>0.9,"manual entry acknowledged")
+				g.flight_key(KEY_R)
+				net._player(net.local)
+				check(not g.f.manual_flight and net.mode_seq>net.link.last_input,"pre-send snapshot preserves exit")
+				exit_seq=net.mode_seq
+				stage=2
+			elif stage==2 and net.link.last_input>=exit_seq:
+				# Re-enter before the previous exit reply gets back. Deliver
+				# that reply now, then require a real newer server snapshot.
+				g.flight_key(KEY_R)
+				var delayed:Dictionary=net.local.duplicate(true)
+				delayed.manual=false
+				delayed.erase("q")
+				delayed.n=exit_seq
+				net._player(delayed)
+				check(g.f.manual_flight and net.mode_seq>exit_seq,"rapid re-entry survives delayed exit acknowledgment")
+				stage=3
+			elif stage==3 and net.local.manual and net.mode_seq<0:
+				g.flight_key(KEY_R)
+				stage=4
+			elif stage==4 and not net.local.manual and net.mode_seq<0:
+				stage=5
 				g.flight_key(KEY_O)
 				g.ui.queue_redraw()
 				await process_frame
@@ -63,6 +93,7 @@ func run():
 		check(g.planes.size()==4 and g.allies.size()==3 and net.remote.size()==7,"models")
 		check(g.ships.size()==(8 if j==0 else 2) and net.fields.size()==j*2,"bases")
 		check(flew and fired,"takeoff and fire")
+		check(stage==5 and not g.f.manual_flight,"authority confirms exit after re-entry")
 		check(net.roster and g.mode=="flying","scoreboard")
 		print("PLAY ",j," slot ",net.link.slot," state ",g.f.state," gun ",g.f.ammo.gun," tick ",net.link.last_tick)
 		net.leave()

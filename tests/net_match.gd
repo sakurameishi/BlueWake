@@ -27,6 +27,78 @@ func controls(a)->Array:
 	return [0,a.seq+1,a.generation,f.target_h,f.target_p,f.power,0,0,0,0,0,
 		f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),0,0,0,a.loadout,0,0]
 
+func manual_flight(kind:String):
+	var room=Room.new(kind)
+	var a=room.players[room.join(101,0)]
+	var f=a.f
+	var c:=controls(a)
+	c.append(1)
+	check(room.control(a.id,c) and not f.manual_flight,"deck ignores manual mode request")
+	for seat in room.players.values():
+		if seat.bot: seat.f.state="queued"
+	f.state="air"
+	f.p=Vector3(0,1600,0)
+	f.brakes=false
+	f.gear=0
+	f.gear_cmd=0
+	f.flaps=0
+	f.flap_cmd=0
+	f.power=1
+	f.speed=140
+	f.vel=f.forward()*f.speed
+	f.attitude()
+	c=controls(a)
+	c.append(1)
+	for value in [-1,2,0.5,NAN,null,"1",true]:
+		var bad:=c.duplicate()
+		bad[21]=value
+		check(not room.control(a.id,bad) and a.seq==c[1]-1,"invalid mode ignored")
+	var wrong:=c.duplicate()
+	wrong[2]-=1
+	check(not room.control(a.id,wrong) and not f.manual_flight,"stale generation cannot change mode")
+	check(not room.control(a.id,c+[42]),"client cannot supply an extra pose")
+	c[6]=0.8
+	c[3]=PI
+	c[4]=1.25
+	check(room.control(a.id,c) and f.manual_flight and absf(f.target_p)<0.001,"manual flight starts from current attitude")
+	check(not room.control(a.id,c.slice(0,21)) and f.manual_flight,"replayed assisted input ignored")
+	for i in 300:
+		if i%2==0:
+			var stick:=controls(a)
+			stick[6]=0.8
+			stick.append(1)
+			room.control(a.id,stick)
+		room.step(D)
+		if f.track.y.y< -0.95: break
+	var state:=snapshot(room)
+	var row=state.planes[a.id-1]
+	check(Wire.valid_world(state,room.tick,kind) and row.manual and row.n==a.seq,"manual snapshot and input acknowledgment")
+	var track:=Wire.track_basis(row.q)
+	check(track.y.y< -0.94 and track.x.distance_to(f.track.x)<0.001 and track.z.distance_to(f.track.z)<0.001,"inverted quaternion round trip")
+	check(absf(row.rates[0]*0.0001-f.roll_rate)<0.0001 and row.cmd[0]==800 and row.ng>0,"roll rate, surface and load retained")
+	for extended in [true,false]:
+		var exit:=controls(a)
+		exit[3]=0
+		exit[4]=0
+		if extended: exit.append(0)
+		check(room.control(a.id,exit) and a.seq==exit[1] and f.manual_flight,"inverted exit denied and acknowledged")
+	for i in 30: room.step(D)
+	check(f.manual_flight and f.track.y.y< -0.9 and absf(f.roll_cmd)<0.01,"input timeout neutralizes controls while inverted")
+	f.track=Basis.IDENTITY
+	f.roll_rate=0
+	f.attitude()
+	var level:=controls(a)
+	level.append(0)
+	level[3]=PI
+	level[4]=1.25
+	check(room.control(a.id,level) and not f.manual_flight and absf(f.target_p)<0.001 and absf(f.target_h)<0.001,"safe exit retains the server's course")
+	check(room.control(a.id,controls(a)) and not f.manual_flight,"legacy assisted input still accepted")
+	var before:=controls(a)
+	before.append(1)
+	room.control(a.id,before)
+	room.leave(101)
+	check(a.bot and not f.manual_flight and not snapshot(room).planes[a.id-1].has("q"),"AI handover clears manual state")
+
 func full(kind:String):
 	var room=Room.new(kind)
 	var side:=[0,0]
@@ -252,6 +324,7 @@ func run():
 	for kind in ["air","fleet"]:
 		full(kind)
 		landing(kind)
+		manual_flight(kind)
 	queues()
 	duel()
 	fleet()
