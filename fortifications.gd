@@ -1,7 +1,7 @@
 extends Node3D
 # Island structures in simulation coordinates. Local -Z is the front.
 # Intact copies share one mesh per design, but never share health or wrecks.
-const LABELS := {"bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"油罐组","tree":"椰树",
+const LABELS := {"bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
 	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍"}
 const CELL := 80.0
 const SIDES := [-1.0,1.0]

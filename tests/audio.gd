@@ -101,6 +101,26 @@ func run():
 	fighter.gone=true
 	mix.field(g,0.1)
 	check(not mix._flyby.player.playing,"despawned aircraft stop")
+	var escort={"vel":Vector3(0,0,-94),"pos":Vector3(-95,44,68),"dead":false,"gone":false,"bomber":false,"staged":false}
+	g.allies=[escort]
+	g.f.vel=Vector3(0,0,-95)
+	mix.field(g,0.1)
+	check(not mix._flyby.player.playing and mix._plane==null,"formation flight does not loop a flyby")
+	fighter.gone=false
+	fighter.pos=Vector3(160,0,0)
+	mix.field(g,0.1)
+	check(mix._flyby.player.playing and mix._plane==fighter,"real crossing remains audible beyond co-moving escort")
+	fighter.gone=true
+	escort.vel.z=18
+	mix.field(g,0.1)
+	check(mix._flyby.player.playing and mix._plane==escort,"genuine friendly pass")
+	g.allies=[]
+	g.f.vel=Vector3.ZERO
+	var cursor_before:int=mix._cursor
+	mix.play("motor")
+	mix.play("power")
+	mix.play("pass")
+	check(mix._cursor==cursor_before,"loop recordings cannot leak into one-shot voices")
 	g.war.shots=[{"team":2,"k":"enemy","pos":Vector3(-14,0,-33),"v":Vector3.BACK*810}]
 	mix.field(g,0.02)
 	check(voice("whiz")==null,"incoming bullet has yet to cross")

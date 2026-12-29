@@ -385,7 +385,7 @@ func test_command():
 		a.landed=true
 	game.combat=true
 	game.ops.tick(STEP)
-	check(game.f.state=="dead","Escort cannot stall after both aircraft abort")
+	check(game.ops.done and game.ops.escaped==2,"Both bombers saved even if they had to abort")
 	game.restart(false,false,"defend")
 	game.combat=true
 	game.ops.wave=3
@@ -396,7 +396,7 @@ func test_command():
 	torpedo.life=0
 	game.war.step(STEP)
 	game.ops.tick(STEP)
-	check(game.ops.done and game.mode!="clear","Threat cleared requires actual recovery")
+	check(game.ops.done and game.f.state!="dead","Defense complete once the last threat has passed")
 	game.restart(false,false,"recon")
 	game.flagship.sinking=true
 	game.ship_down(game.flagship)

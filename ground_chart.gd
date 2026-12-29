@@ -2,7 +2,7 @@ extends RefCounted
 # North-up local map. Clicks pick the same simulation coordinates used for
 # cover, ground movement and naval gunfire. No terrain data is copied back.
 const BUTTONS:=["步兵机动","坦克机动","呼叫舰炮","派遣护航","召回友机"]
-const NOTES:=["步兵向集结点推进","装甲向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","空中编队返航"]
+const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","空中编队返航"]
 const AREA:=Rect2(43,114,836,593)
 const CLOSE:=Rect2(1201,35,194,52)
 const SCALE:=0.207
@@ -186,8 +186,8 @@ func draw(ui):
 	for j in 3:
 		var p:=map_point(land.zones[j])
 		var col:Color=ui.GOLD if j==land.phase else (ui.GOOD if j<land.phase else ui.DIM)
-		ui.ring(p,24,col,2)
-		ui.line(p.x+24,p.y,p.x+97,p.y,col,1)
+		ui.ring(p,land.RADIUS*SCALE,col,2)
+		ui.line(p.x+land.RADIUS*SCALE,p.y,p.x+97,p.y,col,1)
 		ui.txt(p.x+107,p.y+6,("%02d   "%(j+1))+land.SECTORS[land.code][j],16,col,ui.bold,0,true)
 	for unit in land.units:
 		if unit.dead: continue
@@ -205,7 +205,7 @@ func draw(ui):
 	for key_ in land.destinations:
 		var dest:=map_point(land.destinations[key_])
 		ui.ring(dest,12,ui.BLUE,1.7)
-		ui.txt(dest.x,dest.y+29,"步兵" if key_=="rifle" else "战车",14,ui.BLUE,ui.bold,1,true)
+		ui.txt(dest.x,dest.y+29,"步兵" if key_=="rifle" else "坦克",14,ui.BLUE,ui.bold,1,true)
 	var plane:=map_point(g.f.p).clamp(AREA.position+Vector2(17,17),AREA.end-Vector2(17,17))
 	var dir:=Vector2.UP.rotated(g.f.heading)
 	ui.draw_colored_polygon(PackedVector2Array([plane+dir*11,plane-dir.rotated(-0.74)*9,plane-dir.rotated(0.74)*9]),ui.IVORY)
@@ -233,7 +233,11 @@ func draw(ui):
 	ui.txt(924,623,"R    重选当前目标",16,ui.GOLD,ui.bold)
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.txt(1272,625,"V    近看标定点",16,ui.GOLD,ui.bold,1)
-	ui.txt(924,661,"点击地图设定坐标，再下达命令。",16,ui.IVORY)
-	ui.txt(924,695,"手柄左右换点，上下选命令，A 确认。",15,ui.DIM)
+	ui.txt(924,664,land.status_line(),16,ui.IVORY,ui.bold)
+	var rule:="圈内兵力占优 %d 秒可攻占据点，落后时进度回退"%land.CAPTURE
+	if g.japanese: rule="每处坚守 %d 秒，敌军占优 %d 秒则失守"%[land.HOLD,land.BREAKTHROUGH]
+	ui.txt(924,695,rule+"。",15,ui.DIM)
+	ui.txt(924,725,"步兵算 1，坦克算 3。点地图选位置，再下令。",15,ui.DIM)
+	ui.txt(924,755,"手柄左右换点，上下选命令，A 确认。",15,ui.DIM)
 	ui.txt(44,741,"蓝色  我军     /     红色  敌军     /     菱形  装甲与登陆艇     /     空心圆  高炮     /     圆点  步兵",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.txt(44,784,g.ops.messages[-1],17,ui.IVORY,ui.bold)

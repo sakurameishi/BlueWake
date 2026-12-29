@@ -50,7 +50,8 @@ func press(code:int):
 		elif confirm: g.choose(cursor)
 		elif code in [JOY_BUTTON_B,JOY_BUTTON_START]:
 			if g.mode=="pause": g.resume_game()
-			elif g.mode in ["lost","clear"]: g.restart(false,true)
+			elif g.mode=="victory": g.choose(0)
+			elif g.mode in ["lost","clear","reserve"]: g.restart(false,true)
 		return
 	if confirm:
 		g.f.operate(KEY_R if g.f.state=="parked" else KEY_B,g.home)

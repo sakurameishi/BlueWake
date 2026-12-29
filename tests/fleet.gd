@@ -106,6 +106,7 @@ func sortie(jp:bool)->bool:
 		var throttle:=clampf((power-f.power)*6,-1,1) if not g.guidance else 0.0
 		var brake:bool=not g.guidance and f.speed>speed+7
 		g.simulate(DT,throttle,0,0,0,f.state=="deck",brake)
+		if g.mode=="victory": g.choose(1)
 		# Only player hits update last_hit. Fleet artillery must not satisfy this check.
 		if f.ammo.bomb<2 and g.war.hit_time>0 and g.war.last_hit.begins_with(cv.label): hit=true
 		if g.ops.done and not rtb:

@@ -4,22 +4,22 @@ const IDS := ["strike","defend","escort","recon","fleet"]
 const LAND := ["iwo","okinawa"]
 const NAMES := {"iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
-	"iwo":"黑沙滩登陆，争夺元山机场与北部高地",
-	"okinawa":"穿过沿海村落，争夺谷地与首里防线",
-	"strike":"击沉敌方航母，挂索归舰",
-	"defend":"抵御三波空袭，击落至少两架攻击机",
-	"escort":"护送轰炸机完成攻击，掩护撤离",
-	"recon":"查明敌舰位置，组织对舰打击",
-	"fleet":"击沉敌方航母，守住母舰并返航",
+	"iwo":"攻占黑沙滩、元山机场和北部高地",
+	"okinawa":"攻占西岸村庄、谷地公路和首里山脊",
+	"strike":"突破护航舰队，击沉敌方航母",
+	"defend":"守住母舰，抵御三波空袭",
+	"escort":"掩护轰炸机出击，至少护回一架",
+	"recon":"找到并击沉敌方航母",
+	"fleet":"掩护己方舰队，击沉敌方航母",
 	"training":"修正航迹，完成挂索与甲板整备"
 }
 const HINT := {
 	"iwo":"O 打开陆战图，指挥装甲推进，呼叫舰炮开辟通道。",
 	"okinawa":"房屋和石墙会阻挡射击。炸开缺口，改变地面交火。",
 	"strike":"沿舰身方向投弹，或从侧面投雷攻击轮机。",
-	"defend":"打开战术图派出巡逻机，优先截击低空雷击机。",
+	"defend":"巡逻机将自动升空，优先拦截低空雷击机。",
 	"escort":"保护蓝色双菱形标记的两架轰炸机，至少护回一架。",
-	"recon":"飞往搜索区，或先派侦察机。确认位置后才能派遣攻击队。",
+	"recon":"侦察机将先行搜索。发现航母后按 O 派出攻击机。",
 	"fleet":"可绕过护航圈直袭旗舰。按 O 查看炮战和鱼雷航迹。",
 	"training":"按 H 放尾钩，可用 L 修正下滑线。停稳后按 R 整备。"
 }
@@ -45,6 +45,8 @@ var assisted:=false
 var spotted_self:=false
 var stars:=0
 var best_updated:=false
+var bonus_earned:=false
+var landing_star:=false
 var deck_alert:=false
 var vips_escaped:=[]
 var _rng:=RandomNumberGenerator.new()
@@ -76,7 +78,7 @@ func deploy():
 		return
 	if id=="fleet":
 		g.fleet.deploy()
-		radio("旗舰决战  /  可绕过护航圈直袭敌航母，击沉后返舰。")
+		radio("旗舰决战  /  可绕开护航舰队，直击敌方航母。")
 		return
 	var origin:=Vector3(235,0,-5160)
 	if id=="recon":
@@ -102,7 +104,7 @@ func deploy():
 		g.add_ship("cruiser",false,origin+Vector3(900,0,770),-0.08)
 		g.add_ship("destroyer",false,origin+Vector3(-820,0,380),-0.13)
 		g.flagship.reserve=0
-		radio(g.carrier_name() + "  /  三波来袭，按 O 提前部署巡逻机。")
+		radio(g.carrier_name() + "  /  守住母舰，敌机将分三波来袭。")
 	elif id=="escort":
 		g.add_ship("cruiser",false,origin+Vector3(-1350,0,520),-0.15)
 		g.add_ship("destroyer",false,origin+Vector3(950,0,840),-0.09)
@@ -112,7 +114,7 @@ func deploy():
 		g.new_enemy("fighter",Vector3(890,510,-4780),PI,-1)
 		g.wing.launch_escort_mission()
 		survivors=2
-		radio("远征队  /  双机等待会合，请掩护投弹与返航。")
+		radio("远征队  /  两架轰炸机准备就绪，至少护回一架。")
 	else:
 		g.add_ship("battleship",false,origin+Vector3(-1010,0,400),-0.09)
 		g.add_ship("cruiser",false,origin+Vector3(970,0,450),-0.12)
@@ -121,7 +123,7 @@ func deploy():
 		g.new_enemy("fighter",Vector3(-660,440,-3950),PI,1)
 		g.new_enemy("fighter",Vector3(1500,280,-4720),PI,-1)
 		g.flagship.launch_clock=115
-		radio("情报组  /  确认搜索区。可按 O 派出侦察机。")
+		radio("情报组  /  搜索区已标出，找到并击沉敌方航母。")
 
 func visible_target(unit)->bool:
 	if unit==null: return false
@@ -150,17 +152,17 @@ func recommended():
 
 func objective()->String:
 	if id=="training": return "完成阻拦着舰并整备"
-	if done: return "返回" + g.carrier_name() + "，完成阻拦着舰"
+	if done: return "已获胜  ·  返回" + g.carrier_name() + "着舰"
 	if id in LAND: return g.land.objective()
 	match id:
 		"fleet": return "击沉敌航母  ·  己方 %d  /  敌方 %d 艘" % [g.fleet.afloat(true),g.fleet.afloat(false)]
 		"defend":
-			if wave==0: return "拦截三波来袭攻击机"
+			if wave==0: return "保护母舰，抵御三波空袭"
 			if wave==3 and threat_count==0:
-				return "警戒水面，等待来袭弹药解除"
-			return "第 %d/3 波  ·  已拦截 %d 架" % [wave,intercepts]
+				return "守住母舰  ·  来袭弹药尚未解除"
+			return "保护母舰  ·  第 %d/3 波  ·  来袭 %d 架" % [wave,threat_count]
 		"escort":
-			if dropped==0 and not g.flagship.sinking: return "掩护轰炸机  ·  存活 %d/2" % survivors
+			if dropped==0 and not g.flagship.sinking: return "护回至少一架轰炸机  ·  存活 %d/2" % survivors
 			return "掩护撤离  ·  安全抵达 %d/2" % escaped
 		"recon":
 			if not contact: return "搜索海域，确认敌方航母"
@@ -171,8 +173,8 @@ func complete():
 	done=true
 	g.navigate=true
 	g.selected=g.home
-	g.f.notify("作战目标达成  /  返回" + g.carrier_name() + "挂索着舰",6)
-	radio(g.carrier_name() + "  /  舰尾开放进场，航向 000°。")
+	g.f.notify("任务已完成  /  可返回" + g.carrier_name() + "练习着舰",6)
+	radio(g.carrier_name() + "  /  作战目标已达成，舰尾开放进场。")
 
 func on_sink(ship):
 	if ship.friendly: return
@@ -214,21 +216,17 @@ func _defense():
 	if wave!=3 or threat_count>0: return
 	for shot in g.war.shots:
 		if shot.team==2 and shot.k in ["raid","torpedo"]: return
-	if intercepts<2:
-		g.f.fail("拦截不足两架，防空任务失败")
-	else: complete()
+	if g.home.usable(): complete()
 
 func _escort():
 	survivors=0
 	dropped=0
-	var committed:=0
 	for a in g.allies:
 		if not a.vip: continue
 		if a.dropped: dropped+=1
 		if a.dead or (a.gone and not a.landed): continue
 		survivors+=1
-		if not a.landed or a.dropped: committed+=1
-		if (a.dropped or g.flagship.sinking) and (a.landed or a.pos.distance_to(g.home.pos)<=1800):
+		if a.landed or ((a.dropped or g.flagship.sinking) and a.pos.distance_to(g.home.pos)<=1800):
 			if a not in vips_escaped:
 				vips_escaped.append(a)
 				radio("远征队  /  一架轰炸机已进入母舰保护区。")
@@ -236,9 +234,7 @@ func _escort():
 	if escaped>0:
 		complete()
 	elif survivors==0:
-		g.f.fail("远征队全损，护航失败")
-	elif committed==0:
-		g.f.fail("远征队未完成攻击，护航任务失败")
+		g.f.fail("远征队的两架轰炸机均已损失")
 	elif survivors<2 and not _handed_over:
 		_handed_over=true
 		radio("远征队  /  僚机损失，请掩护最后一架！")
@@ -304,10 +300,14 @@ func bonus()->bool:
 		"escort": return escaped==2
 	return false
 
-func grade():
-	stars=1+int(bonus())+int(g.f.touchdown<=3.8 and g.f.launches==g.f.recoveries)
-	best_updated=stars>g.records.get(g.record_id(id),0)
-	if best_updated:
+func grade(landed:=false):
+	# Record success as soon as the objective is secured. A voluntary return
+	# can add a star, but subsequent damage cannot take away a recorded win.
+	bonus_earned=bonus_earned or bonus()
+	landing_star=landing_star or (landed and g.f.recoveries>0 and g.f.touchdown<=3.8)
+	stars=1+int(bonus_earned)+int(landing_star)
+	if stars>g.records.get(g.record_id(id),0):
+		best_updated=true
 		g.records[g.record_id(id)]=stars
 		if not g.headless:
 			var cfg:=ConfigFile.new()

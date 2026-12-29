@@ -30,6 +30,81 @@ func draw():
 	await process_frame
 	await process_frame
 
+func control_checks(code:String):
+	# Remove the defenders from the test sector, without altering a single
+	# structure. Only mobile ground strength can advance the attack.
+	var l=g.land
+	l._wave()
+	l._progress(5.0)
+	check(l.attackers==0 and l.capture_time==0.0,"empty attack has no progress")
+	for u in l.units:
+		if not u.us: u.dead=true
+	var counter=l.spawn("tank",false,l.zones[0],PI)
+	l.column[0].pos=l.zones[0]
+	l._progress(1.0)
+	check(l.attackers==3 and l.defenders==3 and l.capture_time==0,"equal strength contests sector")
+	counter.dead=true
+	l._progress(l.CAPTURE*0.5)
+	check("50%" in l.objective() and "攻占" in l.objective(),"visible capture percentage")
+	l.column[0].pos=l.zones[0]+Vector3.RIGHT*(l.RADIUS+1)
+	l._progress(1.0)
+	check(l.capture_time<l.CAPTURE*0.5,"leaving the ring costs progress")
+	for phase in 3:
+		check(l.phase==phase and l.sector() in l.objective() and not l.objectives[phase].dead,"direct objective is place name")
+		if phase==1 and code=="okinawa":
+			check(l.objectives[phase].kind=="fuel" and l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional scenery")
+		l.column[0].pos=l.zones[phase]
+		l._progress(l.CAPTURE)
+	check(g.ops.done and l.phase==3 and l.hits==0 and l.designations==0,"no hidden pilot hit, location or command requirement")
+	g.japanese=true
+	g.restart(false,false,code)
+	l=g.land
+	l._wave()
+	for phase in 3:
+		check("守住" in l.objective() and l.phase==phase,"defend the named sector")
+		l._progress(l.HOLD)
+	check(g.ops.done and l.phase==3 and not l.column[0].dead,"holding ground wins without eliminating tanks")
+	g.restart(false,false,code)
+	l=g.land
+	l._wave()
+	l.command("armor",l.zones[0])
+	var rear_armor:=0
+	var front_armor:=0
+	for u in l.units:
+		if u.friendly and u.kind=="tank":
+			var before:Vector3=u.pos
+			l._drive(u,0.1)
+			if u.post>0 and before==u.pos: rear_armor+=1
+			if u.post==0 and before!=u.pos: front_armor+=1
+		if not u.us or u.kind=="tank": u.dead=true
+	check(rear_armor==4 and front_armor>0,"orders advance front line without emptying rear garrisons")
+	l.spawn("rifle",true,l.zones[0],0.0)
+	l._progress(l.BREAKTHROUGH*0.5)
+	check(l.attackers==1 and "50%" in l.status_line(),"unopposed infantry can break through")
+	l._progress(l.BREAKTHROUGH*0.5)
+	check(g.f.mission_failed and l.sector() in g.f.reason,"defense lost on full enemy capture")
+	g.japanese=false
+
+func armor_checks():
+	# A clear runway keeps line of sight identical for all target choices.
+	var l=g.land
+	for u in l.units: u.dead=true
+	var gun=l.spawn("tank",true,l.point(140,90),0)
+	var soldier=l.spawn("rifle",false,l.point(165,54),PI)
+	var enemy=l.spawn("tank",false,l.point(140,-85),PI)
+	var screen=l.spawn("tank",true,l.point(140,12),0)
+	l._scan(gun)
+	check(gun.target==enemy and not soldier.dead,"friendly armour prioritises a dangerous tank")
+	gun.reload=0
+	l._fire(gun,1.0)
+	check(gun.reload==0,"hold when ally blocks shot")
+	screen.dead=true
+	l._fire(gun,1.0)
+	check(gun.reload>0,"shoot as soon as line is clear")
+	enemy.dead=true
+	l._scan(gun)
+	check(gun.target==soldier,"retarget after threat destroyed")
+
 func run():
 	g=Game.new()
 	g.sim_only=true
@@ -109,6 +184,10 @@ func run():
 			check(g.crash.grounded and g.crash.report.contains("陆地") and g.crash.impact_time==0.0,"land impact sequence")
 		g.restart(false,false,code)
 		check(absf(g.land.terrain.height_at(pt)-pt.y)<0.04 and g.land.broken==0,"clean restart")
+		control_checks(code)
+		if code=="iwo":
+			g.restart(false,false,code)
+			armor_checks()
 	for code in g.Ops.IDS:
 		g.restart(false,false,code)
 		check(g.land==null and g.ops.id==code and g.f.ammo.torpedo==1,"isolation "+code)

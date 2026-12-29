@@ -76,7 +76,7 @@ func button_at(p:Vector2) -> int:
 	if g.mode=="hangar":
 		for i in [9,10]:
 			if button_rect(i).has_point(p): return i
-	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost"] else 3)):
+	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost","reserve","victory"] else 3)):
 		if button_rect(i).has_point(p): return i
 	return -1
 func button(i:int,title:String,key:String):
@@ -101,7 +101,7 @@ func _draw():
 		"hangar": hangar()
 		"chart": g.chart.draw(self)
 		"pause": manual()
-		"clear","lost": result()
+		"clear","lost","reserve","victory": result()
 		"flying": instruments()
 		"controls": g.controls.draw(self)
 		"crash": crash_view()
@@ -161,9 +161,9 @@ func hangar():
 	var code:String=Ops.LAND[hovered-9] if hovered in [9,10] else codes[idx]
 	txt(85,303,"1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	var brief:String=Ops.BRIEF[code]
-	if g.japanese and code in Ops.LAND: brief="保卫"+Ops.NAMES[code]+"，截击三波登陆装甲"
+	if g.japanese and code in Ops.LAND: brief="守住"+Ops.NAMES[code]+"的三处阵地，击退登陆部队"
 	txt(85,344,brief,21,IVORY,bold)
-	txt(85,382,"完成任务后，返回"+g.carrier_name()+"阻拦着舰。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
+	txt(85,382,"每关 3 架飞机，完成目标即可获胜，返舰自选。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
 	for i in codes.size():
 		var title:String=Ops.NAMES[codes[i]]
 		if codes[i]!="training": title+="   ·   "+["对舰","防空","护航","侦察","海战"][i]
@@ -186,7 +186,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.5.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.6.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -198,7 +198,7 @@ func manual():
 	var notes = ["01   N 标出母舰及舰尾进场点","02   从舰尾向北对正，航向 000°","03   减速至约 184 km/h，放轮、襟翼、钩","04   瞄准舰艉白线内侧，下沉率约 3 m/s","05   漏索立刻全油门，挂索停稳按 R"]
 	for i in notes.size(): txt(153,289+38*i,notes[i],16,IVORY)
 	button(0,"继续飞行","ESC")
-	button(1,"重新出动","R")
+	button(1,"结算胜利" if g.ops.stars>0 else "重新开始本关","R")
 	button(2,"返回主界面","BACKSPACE")
 	line(553,120,553,688,GRID)
 	txt(610,146,"操纵与火控",23,IVORY,bold)
@@ -223,32 +223,48 @@ func manual():
 			txt(x,y,keys[i][j*2],16,GOLD,bold)
 			txt(x+126,y,keys[i][j*2+1],16,IVORY)
 		line(610,y+14,1283,y+14,GRID)
-	txt(611,630,"压制据点并掩护推进，或坚守阵地击退敌军。完成后挂索返舰。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
-	txt(611,665,"打开战术图后时间暂停。点选目标，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
+	txt(611,630,"跟随步兵和坦克争夺据点。摧毁工事可以打开进攻路线。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
+	txt(611,665,"O 打开陆战图，按 1–5 指挥步兵、坦克、舰炮、护航或召回。" if g.land!=null else "O 打开战术图，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
 
 func result():
-	var win:bool=g.mode=="clear"
+	var win:bool=g.mode in ["clear","victory"]
+	var spare:bool=g.mode=="reserve"
+	var offer:bool=g.mode=="victory"
+	var accent:Color=GOOD if win else (GOLD if spare else ALERT)
 	box(0,0,1440,810,Color("06152597"))
 	plaque(368,116,704,570,Color("081d2bf5"))
-	box(368,116,704,4,GOLD if win else ALERT)
-	txt(720,165,g.ops.title+"     /     飞行记录",17,DIM,bold,1)
+	box(368,116,704,4,accent)
+	txt(720,165,g.ops.title+"     /     "+g.carrier_name(),17,DIM,bold,1)
 	if win: insignia(666,211,g.ops.stars,20)
 	else: badge(720,208)
-	txt(720,265,("着舰合格" if g.practice else "任务完成") if win else "出击失败",37,IVORY,bold,1)
-	if win:
-		txt(720,300,"完成归舰    /    一次轻着舰    /    "+g.ops.BONUS[g.ops.id],16,IVORY,regular,1)
-		var landing:bool=g.f.touchdown<=3.8 and g.f.launches==g.f.recoveries
-		txt(720,330,("刷新纪录   ·   " if g.ops.best_updated else "")+"接地 %.1f m/s   ·   %s   ·   %s" % [g.f.touchdown,"轻着舰达成" if landing else "轻着舰未达成","额外目标达成" if g.ops.bonus() else "额外目标未达成"],15,GOOD,regular,1)
+	var title:="任务失败"
+	if win: title="着舰合格" if g.practice else "任务胜利"
+	elif spare: title="本机损失，尚有 %d 架备用机"%g.reserves
+	txt(720,265,title,34,IVORY,bold,1)
+	if offer:
+		txt(720,301,"战果已保存。可直接结算，或继续飞回母舰。",18,IVORY,regular,1)
+		txt(720,332,"挂索停稳且接地下沉率不超过 3.8 m/s，可再获一星。",16,GOLD,regular,1)
+	elif win:
+		var record:="刷新纪录    /    " if g.ops.best_updated else ""
+		txt(720,300,record+("着舰训练通过" if g.practice else "作战目标达成")+"    /    "+("轻着舰达成" if g.ops.landing_star else "未获轻着舰星"),17,IVORY,regular,1)
+		txt(720,331,"额外目标    "+g.ops.BONUS[g.ops.id]+("    ✓" if g.ops.bonus_earned else "    未达成"),16,GOOD if g.ops.bonus_earned else DIM,regular,1)
 	else:
-		txt(720,302,g.f.reason,19,ALERT,regular,1)
-		if not g.crash.report.is_empty(): txt(720,332,g.crash.report,16,GOLD,regular,1)
+		var report:String=g.f.reason
+		if not g.crash.report.is_empty() and not g.f.mission_failed: report+="    /    "+g.crash.report
+		txt(720,302,report,17,accent,regular,1)
+		if spare: txt(720,332,"从移动母舰重新起飞，保留战果、友军和战场进度。",16,IVORY,regular,1)
+		elif not g.practice and not g.f.mission_failed: txt(720,332,"备用机已耗尽",16,ALERT,regular,1)
 	line(423,357,1017,357,GRID)
 	for i in 5:
 		var val=[g.f.aces,g.wing.kills,g.war.sinks,g.f.recoveries,int(g.seconds)][i]
 		txt(476+i*122,411,str(val),30,IVORY,digits,1)
 		txt(476+i*122,441,["个人击落","友机击落","合计击沉","着舰","用时 / 秒"][i],15,DIM,regular,1)
-	button(0,"再次出动","ENTER")
-	button(1,"返回主界面","ESC")
+	if offer:
+		button(0,"直接结算","ENTER")
+		button(1,"继续返舰","R")
+	else:
+		button(0,"驾驶备用机继续" if spare else "重新开始本关","ENTER")
+		button(1,"返回主界面","ESC")
 
 func distance_text(v:float)->String:
 	return ("%.1f km" % (v/1000.0)) if v>=1000 else ("%d m" % roundi(v))
@@ -377,10 +393,13 @@ func status_panel():
 	plaque(32,28,337,95)
 	box(32,28,4,95,GOLD)
 	txt(53,56,g.ops.title,17,GOLD,bold)
+	if not g.practice:
+		var stock:="已获胜" if g.ops.stars>0 else ("备用机 × %d"%g.reserves if g.reserves>0 else "最后一架")
+		txt(260,56,stock,15,GOOD if g.ops.stars>0 else (IVORY if g.reserves>0 else ALERT),bold,2)
 	txt(350,56,"%02d:%02d" % [int(g.seconds/60),int(g.seconds)%60],17,DIM,digits,2)
 	txt(53,85,g.ops.objective(),17,IVORY,bold)
 	if g.land!=null:
-		txt(53,110,"击破 %02d    构件 %03d    /    O 陆战指挥"%[g.land.knocked_out,g.land.broken],14,DIM)
+		txt(53,110,"击毁 %02d    破坏 %03d 处    /    O 陆战图"%[g.land.knocked_out,g.land.broken],14,DIM)
 	else: txt(53,110,"击落 %02d   合计击沉 %02d   /   %s" % [f.aces,w.sinks,"F1 操纵指南" if g.practice else "O 战术图"],14,DIM)
 	if not g.practice:
 		plaque(32,128,337,36)
@@ -404,9 +423,7 @@ func status_panel():
 		txt(1117,56,"地面目标  /  "+g.land.sector(),17,GOLD,bold)
 		txt(1387,56,distance_text(a.distance_to(f.p)),16,IVORY,digits,2)
 		line(1117,68,1386,68,GRID)
-		var line1:String="拦截装甲，阻止突破" if g.japanese else "摧毁标记工事，掩护部队跟进"
-		if g.japanese and g.land.capture_time>0: line1="阵地正遭突破  剩余 %d 秒"%ceili(65-g.land.capture_time)
-		txt(1117,95,line1,16,IVORY,bold)
+		txt(1117,95,g.land.status_line(),16,IVORY,bold)
 		txt(1117,120,"O  地面调度    /    Tab  切换",14,DIM)
 		return
 	var ship:bool=o in g.ships

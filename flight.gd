@@ -167,8 +167,11 @@ func hurt(section: String, amount: float):
 		notify("发动机停车  /  仅能滑翔")
 
 func fail(why:String):
-	if state == "dead": return
+	if mission_failed: return
 	mission_failed = true
+	if state == "dead":
+		reason = why
+		return
 	die(why)
 
 func die(why:String):

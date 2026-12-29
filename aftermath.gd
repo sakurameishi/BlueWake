@@ -120,9 +120,8 @@ func _impact(hit:Array):
 	g.f.p=point
 
 func skip():
-	if impact_time>=0:
-		g.mode="lost"
-		g.capture()
+	if g.mode!="crash": return
+	if impact_time>=0: g.finish_crash()
 	else: accelerating=true
 
 func step(d:float):

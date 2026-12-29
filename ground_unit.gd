@@ -23,6 +23,7 @@ var smoke_time:=0.0
 var suppressed:=0.0
 var lane:=0.0
 var serial:int
+var post:=-1
 var cargo:=[]
 var unload:=0.0
 var blocked:=0.0

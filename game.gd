@@ -52,6 +52,9 @@ var ships := []
 var planes := []
 var selected
 var mode := "hangar"
+const SORTIE_LIMIT := 3
+var reserves := SORTIE_LIMIT-1
+var support_ordered := false
 var practice := false
 var combat := false
 var guidance := false
@@ -147,6 +150,8 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	seconds=0
 	mode="hangar" if menu else "flying"
 	practice=drill
+	reserves=0 if practice else SORTIE_LIMIT-1
+	support_ordered=false
 	combat=false
 	guidance=false
 	navigate=drill
@@ -235,7 +240,9 @@ func close_chart():
 func order(kind:String)->bool:
 	if practice or mode!="chart": return false
 	var accepted:bool=wing.dispatch(kind)
-	if accepted and not sound.muted: ambience.command_pending=true
+	if accepted:
+		support_ordered=true
+		if not sound.muted: ambience.command_pending=true
 	return accepted
 
 func apply_loadout():
@@ -322,6 +329,89 @@ func steering(keys:Vector2,stick:Vector2)->Vector2:
 	if controls.invert_y: stick.y=-stick.y
 	return (keys*controls.key_gain+stick*controls.pad_gain).clampf(-1.6,1.6)
 
+func launch_support():
+	# One first flight per battle. An order or recall on the planning map
+	# takes precedence, and replacements never create extra squadrons.
+	if practice or support_ordered or ops.done: return
+	support_ordered=true
+	var task:="escort"
+	if ops.id in ["defend","fleet"]: task="cap"
+	elif ops.id=="recon": task="scout"
+	wing.dispatch(task)
+
+func _debrief(next:String):
+	pilot.cursor=0
+	mode=next
+	sound.motor(0,false)
+	capture()
+
+func finish_crash():
+	if mode!="crash" or crash.impact_time<0: return
+	# Keep the entire impact shot, even when the last strike sank the target.
+	if ops.stars>0 or (ops.done and home.usable() and not f.mission_failed):
+		ops.grade()
+		_debrief("clear")
+		return
+	if not home.usable() and not practice:
+		f.fail("母舰已无法放飞替补机")
+	if not practice and not f.mission_failed and ops.id=="escort":
+		ops._escort()
+		if ops.done:
+			ops.grade()
+			_debrief("clear")
+			return
+	_debrief("reserve" if reserves>0 and not f.mission_failed else "lost")
+
+func replace_aircraft():
+	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
+	reserves-=1
+	# Keep the pilot object (AI targets refer to it), battle clocks, ordnance,
+	# unit damage, existing wrecks, capture progress and all combat credits.
+	sound.reset_scene()
+	ambience.reset()
+	crash=Aftermath.new(self)
+	f.respot(home)
+	f.reason=""
+	f.timer=0
+	f.message_time=0
+	war.cooldown=0
+	war.heavy_cd=0
+	war.hit_time=0
+	smoke_t=0
+	apply_loadout()
+	view=0
+	zoom=false
+	rear=false
+	guidance=false
+	navigate=false
+	selected=ops.recommended()
+	pilot.cursor=0
+	resume_game()
+	sync_model()
+	look(0)
+	f.notify("替补机已就位  /  B 松开轮刹，Shift 全油门起飞",5)
+	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else "战斗继续，另有一架备用。"))
+
+func _resolve_sortie(old:Vector3,d:float,contact:Array):
+	if f.state=="dead":
+		if not f.mission_failed:
+			pilot.cursor=0
+			crash.begin(old,d,contact)
+		else: _debrief("clear" if ops.stars>0 else "lost")
+		return
+	if practice:
+		if f.recoveries>0 and f.state=="deck":
+			ops.grade(true)
+			_debrief("clear")
+		return
+	if not ops.done: return
+	if f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05):
+		ops.grade(f.state=="parked")
+		_debrief("clear")
+	elif ops.stars==0:
+		ops.grade()
+		_debrief("victory")
+
 func choose(i:int):
 	if i==(8 if mode=="hangar" else 6):
 		open_controls()
@@ -337,8 +427,19 @@ func choose(i:int):
 		elif i==6: get_tree().quit()
 	elif mode=="pause":
 		if i==0: resume_game()
-		elif i==1: restart(practice,false,ops.id)
+		elif i==1:
+			if ops.stars>0: _debrief("clear")
+			else: restart(practice,false,ops.id)
 		elif i==2: restart(false,true)
+	elif mode=="victory":
+		if i==0: _debrief("clear")
+		elif i==1:
+			pilot.cursor=0
+			resume_game()
+			f.notify("胜利已记录  /  返舰挂索，按 Esc 可直接结算",6)
+	elif mode=="reserve":
+		if i==0: replace_aircraft()
+		elif i==1: restart(false,true)
 	elif mode in ["lost","clear"]:
 		if i==0: restart(practice,false,ops.id)
 		elif i==1: restart(false,true)
@@ -405,9 +506,10 @@ func _input(ev):
 		match key:
 			KEY_ENTER,KEY_KP_ENTER: choose(0)
 			KEY_T: if mode=="hangar": choose(5)
-			KEY_R: if mode=="pause": choose(1)
+			KEY_R: if mode in ["pause","victory"]: choose(1)
 			KEY_ESCAPE:
 				if mode=="pause": resume_game()
+				elif mode=="victory": choose(0)
 				elif mode!="hangar": restart(false,true)
 			KEY_BACKSPACE: if mode=="pause": restart(false,true)
 		return
@@ -520,7 +622,9 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		fx.step(d,ships,cam.position)
 		return
 	if guidance: assist(d)
-	if f.launches>0 and not practice: combat=true
+	if f.launches>0 and not practice and not combat:
+		combat=true
+		launch_support()
 	if fleet!=null and combat: fleet.step(d)
 	for s in ships: s.update(d,self)
 	if fleet!=null and combat and frames%240==0: chart.sample_tracks()
@@ -561,17 +665,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		fx.smoke(f.p-f.body.z*2.2,1.1,false)
 		smoke_t=0.1
 	sync_model()
-	if f.state=="dead":
-		pilot.cursor=0
-		if f.mission_failed:
-			mode="lost"
-			capture()
-		else: crash.begin(old,d,contact)
-	elif f.recoveries>0 and ((practice and f.state=="deck") or (not practice and ops.done and (f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05)))):
-		pilot.cursor=0
-		ops.grade()
-		mode="clear"
-		capture()
+	_resolve_sortie(old,d,contact)
 	wreckage.step(d,fx)
 	fx.step(d,ships,cam.position)
 

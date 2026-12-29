@@ -72,7 +72,9 @@ func _space(g,d:float):
 		fire=maxf(fire,minf(1,s.fire*2.7)*(1.0-smoothstep(14,330,dist)))
 	var sea:=1.0-smoothstep(4,180,f.p.y)
 	_loop("ocean",cover*(0.092*sea+0.094*wash),0.84+wash*0.19,d)
-	_loop("hull",cover*machinery*0.17,0.78+machinery*0.23,d)
+	# Keep the ship's machinery behind the player's idle on the flight deck.
+	var hull_level:=0.17 if f.state=="service" or f.hp.engine<=0 or f.fuel<=0 else 0.085
+	_loop("hull",cover*machinery*hull_level,0.78+machinery*0.23,d)
 	_loop("fire",cover*fire*0.41,1.0,d)
 	var roll:=0.0
 	if f.state in ["deck","rollout","wire"]: roll=smoothstep(0.5,35,f.ground_v)

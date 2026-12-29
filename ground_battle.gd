@@ -137,6 +137,7 @@ func hit(contact:Array,kind:String,team:int)->String:
 func _scan(u):
 	var closest:=510.0 if u.kind=="tank" else 164.0
 	var candidate=null
+	var best:=INF
 	var a:Vector3=u.aim_point()
 	for other in units:
 		if other.us==u.us or other.dead: continue
@@ -144,9 +145,17 @@ func _scan(u):
 		var range_m:=a.distance_to(b)
 		if range_m>closest: continue
 		if u.kind=="rifle" and other.kind!="rifle": continue
+		# Allied tanks prioritise the gun that can kill them, then AA
+		# threatening the pilot. Cover still prevents target acquisition.
+		var score:=range_m
+		if u.friendly and u.kind=="tank":
+			if other.kind=="tank" and other.turret>0: score-=360.0
+			elif other.kind=="aa" and other.turret>0: score-=85.0
+			elif other.kind=="landing" and other.cargo.is_empty(): continue
+		if score>=best: continue
 		if not terrain.trace(a,b).is_empty(): continue
 		if not forts.trace(a,b).is_empty(): continue
-		closest=range_m
+		best=score
 		candidate=other
 	u.target=candidate
 
@@ -161,7 +170,18 @@ func _fire(u,d:float)->bool:
 	var tank:bool=u.kind=="tank"
 	var speed:=310.0 if tank else 530.0
 	var error:float=(0.0038 if tank else 0.012)*r
-	var dir:Vector3=p+v.vel*(r/speed)-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
+	var lead:Vector3=p+v.vel*(r/speed)
+	if u.friendly:
+		# A nearby infantry screen can move through the line of fire
+		# between staggered scans. Hold a round until the lane is clear.
+		if tank:
+			for ally in units:
+				if not ally.friendly or ally.dead or ally==u: continue
+				if ally.pos.distance_squared_to(lead)<8.0*8.0: return true
+		var block:=trace(a,lead,0.13)
+		if not block.is_empty() and (block.size()!=2 or block[1].friendly): return true
+		error*=0.69
+	var dir:Vector3=lead-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
 	g.war.spawn(u.kind,a,dir.normalized()*speed,1 if u.friendly else 2,(r+38.0)/speed)
 	u.reload=rng.randf_range(4.1,6.1) if tank else rng.randf_range(1.7,3.8)
 	g.fx.flash(a,2.4 if tank else 0.43)

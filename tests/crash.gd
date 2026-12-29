@@ -107,9 +107,9 @@ func run():
 		verify(g.cam.is_position_in_frustum(g.to_global(g.crash.point)),"impact remains in camera view")
 		verify(g.crash.point.distance_to(p)>0.5 and g.wreckage.active_count()==1,"debris site follows moving vessel")
 		g.crash.skip()
-		verify(g.mode=="lost" and g.ops.stars==0,"impact never awards a safe return")
+		verify(g.mode=="reserve" and g.reserves==2 and g.ops.stars==0,"impact offers a replacement after the shot")
 		g.choose(0)
-		verify(g.mode=="flying" and g.wreckage.active_count()==0 and g.f.state=="deck" and g.japanese==japan,"clean restart, same navy")
+		verify(g.mode=="flying" and g.wreckage.active_count()==1 and g.f.state=="deck" and g.japanese==japan and g.flagship==ship and ship.parts.deck==0,"same battle, damaged ship and navy after replacement")
 	g.restart(false)
 	var target=g.ships[4]
 	airborne(target.pos+Vector3(0,35,60),-0.56)

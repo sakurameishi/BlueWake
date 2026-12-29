@@ -122,6 +122,6 @@ func engagement():
 	g.ship_down(bb)
 	check(not g.f.mission_failed,"escort loss is survivable")
 	g.ship_down(g.flagship)
-	check(g.ops.done and g.selected==g.home and g.mode=="flying","flagship triggers return, not immediate victory")
+	check(g.ops.done and g.selected==g.home,"flagship defeat sets optional return destination")
 	g.ship_down(g.home)
 	check(g.f.mission_failed,"carrier loss still fatal")

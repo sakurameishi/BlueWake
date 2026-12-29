@@ -5,6 +5,9 @@ const RATE := 22050
 const SPEED := 343.0
 const MAX_PENDING := 96
 const VOICES := 12
+# Dominant pulse in each radial recording (Hz), measured from the bundled PCM.
+const RADIAL_HZ := [67.0,130.2,120.3]
+const SHIFT_SECONDS := 0.105
 # Source, pitch, reference radius, amplitude and priority. Ship batteries share
 # a recording, but a destroyer is higher and carries less far than a battleship.
 const CUES := {
@@ -27,6 +30,10 @@ var _idle:AudioStreamPlayer
 var _full:AudioStreamPlayer
 var _prop:AudioStreamPlayer
 var _cough:AudioStreamPlayer
+var _radials:Array[AudioStreamPlayer]=[]
+var _band:=-1
+var _outgoing:=-1
+var _shift:=1.0
 var _canopy:AudioEffectLowPassFilter
 var _flight
 var _far := false
@@ -100,6 +107,7 @@ func _start_mixer():
 	engine=_channel(radial)
 	_idle=_channel(radial)
 	_full=_channel(radial)
+	_radials.assign([_idle,engine,_full])
 	_prop=_channel(radial)
 	_cough=_channel(radial)
 	_wind=_channel(_mix_bus)
@@ -196,6 +204,9 @@ func reset_scene():
 	_flight=null
 	_falling=false
 	_running=false
+	_band=-1
+	_outgoing=-1
+	_shift=1.0
 	_spool=0
 	_shaft=0
 	_miss=0
@@ -208,6 +219,8 @@ func reset_scene():
 
 func play(key:String, gain:=1.0):
 	if muted or _paused or not _bank.has(key): return
+	# Looping streams belong to their dedicated channels, never the one-shot pool.
+	if _bank[key].loop_mode!=AudioStreamWAV.LOOP_DISABLED: return
 	var player:=_local[_cursor]
 	_cursor=(_cursor+1)%_local.size()
 	player.stream=_bank[key]
@@ -232,14 +245,44 @@ func _fire_cough(strength:float, tone:float):
 	_cough.volume_db=linear_to_db(strength)-_duck*10
 	_cough.play()
 
+func _select_band(rpm:float) -> int:
+	# Two dead bands avoid restarting adjacent loops around a governor set point.
+	if rpm<0.35 or (_band==0 and rpm<0.42): return 0
+	if rpm>0.79 or (_band==2 and rpm>0.72): return 2
+	return 1
+
+func _radial(rpm:float, drive:float, tone:float):
+	# A single combustion source at steady RPM. Only crossfade briefly when a
+	# threshold is crossed, matching firing rate and power through the join.
+	if _band<0: _band=_select_band(rpm)
+	if _outgoing<0 and _running:
+		var next:=_select_band(rpm)
+		if _band!=next:
+			_outgoing=_band
+			_band=next
+			_shift=0.0
+	_shift=minf(1.0,_shift+_delta/SHIFT_SECONDS)
+	var pulse_hz:float=(57.0+86.0*rpm)*tone*(0.66+0.34*_spool)
+	var gain:float=drive*(0.31+0.12*rpm*rpm)
+	for i in _radials.size():
+		var mix:=0.0
+		if i==_band: mix=sin(_shift*PI*0.5)
+		elif i==_outgoing: mix=cos(_shift*PI*0.5)
+		_layer(_radials[i],gain*mix,pulse_hz/RADIAL_HZ[i])
+	if _shift>=1.0: _outgoing=-1
+
 func motor(rpm:float, active:bool):
 	if muted or _paused: return
 	if _flight==null:
-		if active:
-			_layer(engine,0.15+0.22*rpm,0.72+0.56*rpm)
-		else:
-			for player in [engine,_idle,_full,_prop,_cough]: player.stop()
-			_running=false
+		_band=-1
+		_outgoing=-1
+		_shift=1.0
+		_running=false
+		_spool=0
+		_shaft=0
+		for player in [_idle,_full,_prop,_cough]: player.stop()
+		if active: _layer(engine,0.15+0.22*rpm,0.72+0.56*rpm)
+		else: engine.stop()
 		return
 	var f=_flight
 	var powered:bool=f.state not in ["service","dead"] and f.hp.engine>0 and f.fuel>0
@@ -277,14 +320,11 @@ func motor(rpm:float, active:bool):
 	var torque:float=f.power if powered else 0.0
 	var load_gain:float=(0.80+0.31*torque+0.20*maxf(0,torque-rpm))
 	var drive:=load_gain*_spool*(1.0+0.12*pulse-0.68*_miss)
-	var low:=1.0-smoothstep(0.14,0.54,rpm)
-	var high:=smoothstep(0.6,0.98,rpm)
-	var middle:=sqrt(maxf(0,1.0-low-high))
-	_layer(_idle,drive*sqrt(low)*0.32,wobble*(0.62+0.29*_spool+0.63*rpm))
-	_layer(engine,drive*(0.045+middle*0.29),wobble*(0.67+0.57*rpm))
-	_layer(_full,drive*sqrt(high)*0.43,wobble*(0.63+0.4*rpm))
+	_radial(rpm,drive,wobble)
+	# The powered recordings already include blade noise. Let the independent
+	# prop come forward only when it windmills after fuel or ignition loss.
 	var blade:float=(0.058*_spool+0.19*_shaft+0.08*flow)*(0.66 if _cockpit else 1.0)
-	_layer(_prop,blade,tone*(0.49+_shaft*0.71+0.14*flow))
+	_layer(_prop,blade*(1.0-0.82*_spool),tone*(0.49+_shaft*0.71+0.14*flow))
 
 func at(key:String, point:Vector3, gain:=1.0):
 	if muted or _paused or not CUES.has(key) or gain<=0: return
@@ -351,13 +391,21 @@ func _flypast(g,d:float):
 	# Keep the same motor through a crossing unless a clearly closer one takes over.
 	var best=null
 	var cost:=850.0
+	var motion:=0.0
 	for friendly in [false,true]:
 		var squad:Array=g.allies if friendly else g.planes
 		for a in squad:
 			if a.dead or a.gone or (friendly and a.staged): continue
-			var r:float=a.pos.distance_to(_ear)*(0.83 if a==_plane else 1.0)
+			# Same-speed escorts are not flybys. Use the full relative velocity:
+			# at the closest point of a real crossing the radial component is zero.
+			var relative:=smoothstep(10.0,55.0,a.vel.distance_to(g.f.vel))
+			if relative<=0.001: continue
+			var distance:float=a.pos.distance_to(_ear)
+			if distance>=850.0: continue
+			var r:float=distance*(0.83 if a==_plane else 1.0)/relative
 			if r<cost:
 				best=a
+				motion=relative
 				cost=r
 	_plane=best
 	var player:AudioStreamPlayer=_flyby.player
@@ -371,7 +419,7 @@ func _flypast(g,d:float):
 	var pitch:=ratio*(0.8 if best.bomber else 1.0)*(1.0+0.18*dive)
 	player.pitch_scale=lerpf(player.pitch_scale,pitch,1.0-exp(-d*15)) if player.playing else pitch
 	var r:=offset.length()
-	var volume:=(0.54+0.18*dive)*(1.0-smoothstep(415,850,r))/(1.0+r/88.0)
+	var volume:=motion*(0.54+0.18*dive)*(1.0-smoothstep(415,850,r))/(1.0+r/88.0)
 	_place(_flyby,offset,volume*(1.0-0.62*_duck))
 	if not player.playing: player.play()
 

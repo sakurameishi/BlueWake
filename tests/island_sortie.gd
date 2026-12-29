@@ -110,8 +110,21 @@ func commands(tick:int):
 		g.close_chart()
 		if troops and tanks: support+=1
 	if land.fire_cd<=0.0 and (g.japanese or released) and land.wave_ready:
-		# Do not call artillery down on troops occupying a captured bunker.
-		if not g.japanese and land.objectives[land.phase].dead: return
+		# Engage enemy troops with naval fire, without shelling our own rally point.
+		if not g.japanese:
+			var nearest:=INF
+			for enemy in land.units:
+				if enemy.friendly or enemy.dead: continue
+				var distance:float=enemy.pos.distance_to(land.zones[land.phase])
+				if distance>145: continue
+				if enemy.kind=="tank": distance-=90
+				if distance<nearest:
+					point=enemy.aim_point()
+					nearest=distance
+			if nearest==INF: return
+		for ally in land.units:
+			if ally.dead or not ally.friendly: continue
+			if ally.pos.distance_to(point)<30: return
 		g.open_chart()
 		var accepted:bool=land.command("fire",point)
 		g.close_chart()
@@ -190,6 +203,7 @@ func sortie(code:String)->bool:
 		var throttle:=clampf((power-f.power)*6,-1,1) if not g.guidance else 0.0
 		var brake:bool=not g.guidance and f.speed>speed+7
 		g.simulate(DT,throttle,0,0,0,f.state=="deck",brake)
+		if g.mode=="victory": g.choose(1)
 		if released and g.land.hits>0: hit=true
 		if g.ops.done and not rtb:
 			if f.state!="air" or f.recoveries!=0 or g.mode!="flying": return false

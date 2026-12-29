@@ -33,7 +33,15 @@ func player_in_pattern() -> bool:
 	if g.f.state in ["wire","rollout","parked","service"]: return true
 	if g.f.state!="air": return false
 	var r:Vector3 = g.f.p - g.home.pos
+	# A departure also has extended gear and a heading along the centreline.
+	# Let the launch order through as the player climbs over the bow.
+	if g.f.launches>0 and g.f.since_launch<3 and r.z<125 and g.f.vel.y>0: return false
 	return r.z>-150 and r.z<1250 and absf(r.x)<125 and r.y<125 and absf(g.f.heading)<0.46 and g.f.gear_cmd>0
+
+func deck_reserved()->bool:
+	# A replacement can issue orders from the deck. Other aircraft must
+	# wait to start their roll or begin final approach until it clears.
+	return g.f.state=="deck" or player_in_pattern()
 
 func dispatch(order:String) -> bool:
 	if g.practice: return _deny("训练空域不安排支援")

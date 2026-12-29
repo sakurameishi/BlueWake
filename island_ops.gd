@@ -5,7 +5,14 @@ const Terrain=preload("res://island.gd")
 const Forts=preload("res://fortifications.gd")
 const Models=preload("res://ground_models.gd")
 const SECTORS={"iwo":["黑沙滩","元山机场","北部高地"],"okinawa":["西岸村庄","谷地公路","首里山脊"]}
-const STAFF={"infantry":"步兵","armor":"战车","fire":"舰炮"}
+const STAFF={"infantry":"步兵","armor":"坦克","fire":"舰炮"}
+# Control is determined by live ground strength, independent of destructible scenery.
+const RADIUS:=87.0
+const CAPTURE:=8.0
+const BREAKTHROUGH:=35.0
+const HOLD:=70.0
+var attackers:=0
+var defenders:=0
 var phase:=0
 var zones:Array=[]
 var objectives:Array=[]
@@ -20,7 +27,6 @@ var accumulator:=0.0
 var capture_time:=0.0
 var wave_ready:=false
 var reinforcements:=0.0
-var entered:=false
 var designations:=0
 var ordered:={}
 var locked:=Vector3.ZERO
@@ -59,14 +65,17 @@ func deploy(game,scenario:String):
 		var z:float=zones[i].z-center.z
 		var sx:float=zones[i].x-center.x
 		for j in 6:
-			spawn("rifle",false,point(sx-39+j*15,z-8-4*(j%2)),PI)
-		spawn("tank",false,point(sx+48,z-63),PI)
+			spawn("rifle",false,point(sx-39+j*15,z-8-4*(j%2)),PI).post=i
+		spawn("tank",false,point(sx+48,z-63),PI).post=i
+		# Player-controlled defenders cover both approaches to each sector.
+		if g.japanese: spawn("tank",false,point(sx-48,z-63),PI).post=i
 		spawn("aa",false,point(sx-49,z-18),PI)
 	# Defenders have forward armour, but their aircraft also face AA on
 	# the beach. The landing force brings its own mobile batteries.
 	g.new_enemy("fighter",center+Vector3(530,395,-830),PI,-1)
 	locked=goal()
-	g.ops.radio(("守备队  /  截击登陆装甲，守住三道阵地" if g.japanese else "登陆队  /  破坏三处据点，掩护部队跟进")+"。O 打开战术图。")
+	_count_forces()
+	g.ops.radio(("守备队  /  守住"+sector()+"，拦住登陆部队" if g.japanese else "登陆队  /  掩护步兵和坦克攻占"+sector())+"。O 打开战术图。")
 
 func _place(kind:String,x:float,z:float,yaw:=0.0):
 	var p:=point(x,z)
@@ -155,18 +164,37 @@ func sector()->String:
 func goal()->Vector3:
 	if phase>=3: return g.home.pos
 	if g.japanese:
-		for u in column:
-			if not u.dead: return u.aim_point()
+		var threat=null
+		var nearest:=INF
+		for u in units:
+			if u.dead or not u.us or u.kind not in ["rifle","tank"]: continue
+			var distance:float=u.pos.distance_to(zones[phase])
+			if distance>580: continue
+			if u.kind=="tank": distance-=185
+			if distance<nearest:
+				nearest=distance
+				threat=u
+		if threat!=null: return threat.aim_point()
 		for craft in transports:
 			if not craft.dead and craft.pos.z>center.z+976: return craft.aim_point()
 	return zones[phase]+Vector3.UP*1.3
 
 func objective()->String:
-	if phase>=3: return "返回母舰挂索"
-	var action:String="压制"+objectives[phase].label
-	if g.japanese: action="拦截登陆" if not wave_ready else "击退装甲"
-	elif objectives[phase].dead: action="掩护推进"
-	return "%d/3  %s · %s"%[phase+1,sector(),action]
+	if phase>=3: return "已守住全部阵地" if g.japanese else "已攻占全部据点"
+	var action:String=("守住" if g.japanese else "攻占")+sector()
+	var progress:="准备迎击" if g.japanese else "登陆中"
+	if wave_ready:
+		progress="%d 秒"%ceili(HOLD-sector_time) if g.japanese else "%d%%"%floori(capture_time/CAPTURE*100)
+	return "%d/3  %s  ·  %s"%[phase+1,action,progress]
+
+func status_line()->String:
+	if phase>=3: return objective()
+	var strengths:="兵力  我 %d  敌 %d"%([defenders,attackers] if g.japanese else [attackers,defenders])
+	if g.japanese:
+		if capture_time>0: return strengths+"  ·  敌占 %d%%"%floori(capture_time/BREAKTHROUGH*100)
+		return strengths+"  ·  坚守阵地"
+	if attackers>defenders: return strengths+"  ·  正在占领"
+	return strengths+("  ·  增援前线" if attackers>0 else "  ·  掩护推进")
 
 func command(kind:String,at:Vector3)->bool:
 	if phase>=3 or not kind in STAFF: return false
@@ -195,7 +223,7 @@ func command(kind:String,at:Vector3)->bool:
 	else:
 		var group:="tank" if kind=="armor" else "rifle"
 		destinations[group]=at
-		g.ops.radio(STAFF[kind]+"  /  收到，向指定位置机动")
+		g.ops.radio("前线"+STAFF[kind]+"  /  收到，向指定位置机动")
 	ordered[kind]=true
 	designations+=1
 	g.ambience.command_pending=true
@@ -259,59 +287,87 @@ func _wave():
 			for j in 3: spawn("rifle",true,q+Vector3(6+j*2,0,j*6),0)
 	if phase>0: spawn("aa",true,point(at.x-89,advance+37),0)
 	if not pending: locked=goal()
-	g.ops.radio(("前哨  /  敌装甲部队接近" if g.japanese else "先遣队  /  向前推进，目标")+sector())
+	g.ops.radio(("前哨  /  敌军正向"+sector()+"推进" if g.japanese else "先遣队  /  目标"+sector()+"，掩护步兵和坦克占领据点"))
+
+func _count_forces():
+	attackers=0
+	defenders=0
+	for u in units:
+		if u.dead or u.kind not in ["tank","rifle"]: continue
+		var offset:Vector3=u.pos-zones[phase]
+		if offset.x*offset.x+offset.z*offset.z>RADIUS*RADIUS: continue
+		var strength:=3 if u.kind=="tank" else 1
+		if u.us: attackers+=strength
+		else: defenders+=strength
 
 func _progress(d:float):
+	if phase>=3 or not wave_ready: return
 	sector_time+=d
-	if not wave_ready: return
-	var alive:=0
-	var near:=0
-	for u in units:
-		if u.dead or not u.us or u.kind not in ["tank","rifle"]: continue
-		if u.kind=="tank" and u in column: alive+=1
-		if u.pos.distance_to(zones[phase])<87: near+=1
+	_count_forces()
+	var limit:=BREAKTHROUGH if g.japanese else CAPTURE
+	var change:=-0.5
+	if attackers>defenders: change=1.0
+	elif attackers==defenders and attackers>0: change=0.0
+	capture_time=clampf(capture_time+d*change,0.0,limit)
 	if g.japanese:
-		capture_time=clampf(capture_time+d*(1.0 if near>0 and alive>0 else -0.5),0,65)
-		if capture_time>=65:
+		if capture_time>=limit:
 			g.f.fail(sector()+"失守")
 			return
-		if alive>0 or sector_time<30: return
+		if sector_time<HOLD: return
 	else:
 		reinforcements-=d
-		if alive==0 and near==0 and reinforcements<=0.0:
-			reinforcements=37
-			if units.size()<145: _wave()
-			else: g.f.fail("登陆部队耗尽")
+		if capture_time<limit:
+			if reinforcements<=0.0 and attackers<=defenders:
+				var advancing:=false
+				for u in column:
+					if not u.dead and u.tracks>0 and u.turret>0:
+						advancing=true
+						break
+				if not advancing:
+					if units.size()<145:
+						_wave()
+						reinforcements=37
+					elif attackers==0: g.f.fail("登陆部队耗尽")
 			return
-		if not objectives[phase].dead: return
-		capture_time=clampf(capture_time+d*(1 if near>0 else -0.3),0.0,4.0)
-		if capture_time<4: return
-	# The pilot must reach the battle. Staging a flight at the deck alone
-	# cannot settle an island, even when the friendly force wins locally.
-	if not entered or (phase==2 and hits==0 and designations==0): return
-	g.ops.radio(sector()+("防线稳固" if g.japanese else "已控制")+"  /  部队重新集结")
+	g.ops.radio("前线  /  "+("守住了" if g.japanese else "已攻占")+sector())
 	phase+=1
 	capture_time=0
 	sector_time=0
+	reinforcements=0
 	destinations.clear()
 	pending=false
 	if phase>=3:
 		g.ops.complete()
 		return
+	_count_forces()
 	_wave()
 
 func _drive(u,d:float):
 	var defend:bool=not u.us
 	var group:String=u.kind
 	var custom:bool=u.friendly and destinations.has(group)
+	# Orders move the front line, leaving the next sector's garrison in place.
+	if defend and u.post>phase:
+		u.vel=Vector3.ZERO
+		return
 	var dest:Vector3=destinations[group] if custom else zones[phase]
 	if not custom and defend:
 		if u.pos.distance_to(dest)>275:
 			u.vel=Vector3.ZERO
 			return
 		dest+=Vector3(0,0,-38)
+	# Friendly armour holds firing lanes on each flank. Infantry take the
+	# centre. An explicit rally point always takes precedence.
+	if u.friendly and not custom:
+		if group=="tank":
+			dest.z+=26.0 if not defend else 15.0
+		elif defend:
+			dest.z+=32.0
 	var spread:float=(float(u.serial%9)-4)*4.2
-	if group=="tank": spread=(float(u.serial%3)-1)*24.0
+	if group=="tank":
+		spread=(float(u.serial%3)-1)*24.0
+		if u.friendly and not custom:
+			spread=clampf(u.lane-(dest.x-center.x),-46.0,46.0)
 	dest.x+=spread
 	dest.z+=float(u.serial%5)*3.8
 	if u.pos.distance_to(dest)<12.0 or u.tracks<=0:
@@ -326,7 +382,6 @@ func step(d:float):
 		hit([forts.secondary.pop_back()],"fuel",1)
 	_salvos(d)
 	if phase>=3 or g.mode=="crash": return
-	entered=entered or (g.f.state=="air" and g.f.p.distance_to(center)<1950)
 	accumulator+=d
 	if accumulator<0.095: return
 	var delta:=accumulator

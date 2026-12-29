@@ -26,6 +26,58 @@ func advance(n:int):
 		mix.field(g,1.0/60)
 		mix.motor(f.rpm,g.mode=="flying" and f.state!="service" and f.hp.engine>0 and f.fuel>0)
 
+func active_motors()->int:
+	var count:=0
+	for player in [mix._idle,mix.engine,mix._full]:
+		if player.playing: count+=1
+	return count
+
+func shift_checks():
+	# Hold several RPMs, including values that used to stack two independent
+	# exhaust notes indefinitely. Also sweep rapidly across both shift points.
+	var single:=true
+	var bounded:=true
+	var aligned:=true
+	var distinct:=true
+	var joins:=0
+	for target in [0.12,0.31,0.54,0.67,0.86,1.0,0.76,0.55,0.38,0.12]:
+		f.rpm=target
+		for i in 12:
+			advance(1)
+			var n:=active_motors()
+			bounded=bounded and n>0 and n<=2
+			var hz:=0.0
+			var power:=0.0
+			for j in 3:
+				var player:AudioStreamPlayer=[mix._idle,mix.engine,mix._full][j]
+				if not player.playing: continue
+				var pulse:float=player.pitch_scale*Sound.RADIAL_HZ[j]
+				if hz>0: aligned=aligned and absf(pulse-hz)<0.02
+				hz=pulse
+				power+=pow(db_to_linear(player.volume_db),2)
+			if n==2: joins+=1
+			var expected:float=(0.31+0.12*f.rpm*f.rpm)*0.8
+			bounded=bounded and absf(sqrt(power)-expected)<0.001
+		single=single and active_motors()==1
+		distinct=distinct and (not mix._prop.playing or db_to_linear(mix._prop.volume_db)<0.07)
+	check(single,"one combustion loop at every steady throttle")
+	check(joins>0 and bounded,"equal power through short changes without stacking or dropping out")
+	check(aligned,"matching firing rate during each join")
+	check(distinct,"powered prop sits below engine note")
+	for i in 40:
+		f.rpm=0.36 if i%2==0 else 0.41
+		advance(1)
+		single=single and active_motors()==1 and mix._idle.playing
+	check(single,"small RPM oscillation does not retrigger the governor")
+	f.rpm=1
+	advance(1)
+	check(active_motors()==2,"transition underway")
+	mix.reset_scene()
+	check(active_motors()==0 and not mix._prop.playing and not mix._cough.playing,"respawn flushes outgoing and incoming engines")
+	f.rpm=0.12
+	advance(60)
+	check(active_motors()==1 and mix._idle.playing,"new plane starts alone")
+
 func listen(tap:AudioEffectCapture)->float:
 	# Let one-shot starter or shutdown knocks finish before measuring loops.
 	if mix._cough.playing:
@@ -35,7 +87,11 @@ func listen(tap:AudioEffectCapture)->float:
 	await create_timer(0.2).timeout
 	var audio:=tap.get_buffer(tap.get_frames_available())
 	var energy:=0.0
-	for frame in audio: energy+=frame.length_squared()
+	var peak:=0.0
+	for frame in audio:
+		energy+=frame.length_squared()
+		peak=maxf(peak,maxf(absf(frame.x),absf(frame.y)))
+	check(peak>0.0001 and peak<1.0,"nonempty and unclipped radial bus")
 	return sqrt(energy/maxi(1,2*audio.size()))
 
 func run():
@@ -60,7 +116,8 @@ func run():
 	advance(3)
 	check(mix._spool<0.2 and mix._cough.playing,"starter catches")
 	advance(60)
-	check(mix._idle.playing and not mix._full.playing,"deck idle")
+	check(mix._idle.playing and active_motors()==1,"deck idle")
+	shift_checks()
 	f.rpm=0.55
 	f.power=0.5
 	f.state="air"
@@ -76,7 +133,7 @@ func run():
 	check(mix.engine.volume_db>mid_db,"torque before governor catches up")
 	f.rpm=1.0
 	advance(45)
-	check(mix._full.playing and mix._prop.playing and mix.engine.pitch_scale>mid_pitch,"full power")
+	check(mix._full.playing and mix._prop.playing and active_motors()==1 and mix._full.pitch_scale*Sound.RADIAL_HZ[2]>mid_pitch*Sound.RADIAL_HZ[1],"full power")
 	var us:float=mix._full.pitch_scale
 	f.japanese=true
 	advance(1)

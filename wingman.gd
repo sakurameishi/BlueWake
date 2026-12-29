@@ -31,6 +31,10 @@ var smoke_t:=0.0
 var fire_t:=0.0
 var burst:=0
 var break_t:=0.0
+# Contacts stay in the sortie roster after leaving. Store indices so a fighter
+# and an enemy tracking each other never form a RefCounted reference cycle.
+var intercept_id:=-1
+var scan_t:=0.0
 var entry:=Vector3.ZERO
 var tangent:=Vector3.ZERO
 var glide_time:=0.0
@@ -88,6 +92,7 @@ func hit(point:Vector3, weapon:String, g):
 
 func rtb():
 	returning=true
+	intercept_id=-1
 	if state=="mission":
 		state="return"
 		status="返航"
@@ -107,6 +112,38 @@ func _fly(d:float, goal:Vector3, cruise:float, omega:float):
 	vel=Vector3(sin(heading)*cos(pitch),sin(pitch),-cos(heading)*cos(pitch))*speed
 	pos+=vel*d
 
+func _pick_threat(g,center:Vector3,course:Vector3)->int:
+	var best:=-1
+	var score:=INF
+	for i in g.planes.size():
+		var enemy=g.planes[i]
+		if enemy.dead or enemy.gone or (enemy.bomber and enemy.returning): continue
+		var dist:float=center.distance_to(enemy.pos)
+		var range_m:float=pos.distance_to(enemy.pos)
+		var raid:bool=enemy.bomber
+		if order=="cap" and dist>(4900 if raid else 2400): continue
+		if order=="escort" and dist>2450: continue
+		# Compare projected risks to the protected aircraft, not just range.
+		var closing:float=(enemy.vel-course).dot(enemy.pos.direction_to(center))
+		var value:=dist+range_m*0.36-clampf(closing,-60,140)*3.0
+		if order=="cap" and raid:
+			value-=7000
+			if enemy.torpedo_run: value-=630
+		elif order=="escort":
+			if raid: value+=2650
+			elif dist<1200 and enemy.vel.normalized().dot(enemy.pos.direction_to(center))>0.83:
+				value-=1650
+		# Keep a committed pass. Spread a pair over separate inbound threats,
+		# but converge when there is only one priority attacker.
+		if i==intercept_id: value-=500
+		for other in g.allies:
+			if other==self or other.dead or other.gone or other.returning: continue
+			if other.intercept_id==i: value+=2100
+		if value<score:
+			score=value
+			best=i
+	return best
+
 func _screen(g) -> Array:
 	# Escorts pair with live strike aircraft. Without a strike group the
 	# player's aircraft becomes their lead. CAP defends the home carrier.
@@ -123,25 +160,32 @@ func _screen(g) -> Array:
 				leaders.append(a)
 		if not leaders.is_empty():
 			var leader=leaders[-1] if slot>0 else leaders[0]
-			center=leader.pos
-			course=leader.vel
-	var best
-	var score:=INF
-	for enemy in g.planes:
-		if enemy.dead or enemy.gone: continue
-		var dist:float=center.distance_to(enemy.pos)
-		var raid:bool=enemy.bomber and not enemy.returning
-		if order=="cap" and dist>(4750 if raid else 2350): continue
-		if order=="escort" and dist>1850: continue
-		var value:=dist+pos.distance_to(enemy.pos)*0.23
-		if order=="cap" and raid: value-=7000
-		if order=="escort" and enemy.bomber: value+=2700
-		if value<score:
-			score=value
-			best=enemy
-	return [best,center,course]
+			# One wingman stays with a separated player. Keep both protecting
+			# the strike group while the player is still in formation.
+			if slot>0 or g.f.state!="air" or g.f.p.distance_to(leader.pos)<700:
+				center=leader.pos
+				course=leader.vel
+	if scan_t<=0 or intercept_id>=g.planes.size() or (intercept_id>=0 and (g.planes[intercept_id].dead or g.planes[intercept_id].gone)):
+		intercept_id=_pick_threat(g,center,course)
+		scan_t=0.28
+	return [g.planes[intercept_id] if intercept_id>=0 else null,center,course]
+
+# Hold fire if a friendly would cross the shot during its time of flight.
+func _crossing(delta:Vector3,relative:Vector3,flight:float)->bool:
+	var time:=clampf(-delta.dot(relative)/maxf(0.01,relative.length_squared()),0.0,flight)
+	return (delta+relative*time).length_squared()<14.0*14.0
+
+func _clear_shot(g,aim:Vector3)->bool:
+	var flight:=aim.length()/608.0
+	var bullet:=aim.normalized()*608.0
+	if g.f.state=="air" and _crossing(g.f.p-pos,g.f.vel-bullet,flight): return false
+	for a in g.allies:
+		if a==self or a.gone or a.dead or a.staged: continue
+		if _crossing(a.pos-pos,a.vel-bullet,flight): return false
+	return true
 
 func _fighter(d:float,g):
+	scan_t-=d
 	var contacts:=_screen(g)
 	var enemy=contacts[0]
 	var center:Vector3=contacts[1]
@@ -164,21 +208,29 @@ func _fighter(d:float,g):
 		return
 	status="截击"
 	var distance:float=pos.distance_to(enemy.pos)
-	if distance<108:
-		break_t=2.3
+	if distance<125:
+		break_t=1.8
 	var lead:Vector3=enemy.pos
 	for i in 3: lead=enemy.pos+enemy.vel*pos.distance_to(lead)/608
 	var aim:=lead-pos
-	if distance<720 and distance>90 and fire_t<=0 and vel.normalized().dot(aim.normalized())>0.95:
-		var miss:=Vector3(randf_range(-10,10),randf_range(-7,7),randf_range(-9,9))
+	var alignment:=vel.normalized().dot(aim.normalized())
+	if distance<795 and distance>100 and fire_t<=0 and alignment>0.97 and _clear_shot(g,aim):
+		# Angular error translates to a smaller shot group as range closes.
+		var spread:=1.4+distance*0.0075+(1.0-alignment)*65.0
+		var miss:=Vector3(randf_range(-1,1),randf_range(-0.7,0.7),randf_range(-1,1))*spread
 		var muzzle_offset:Vector3=model.basis*g.war.muzzle(model)
-		var bullet=g.war.spawn("escort",pos+muzzle_offset,(aim+miss-muzzle_offset).normalized()*608,1,1.45)
+		var bullet=g.war.spawn("escort",pos+muzzle_offset,(aim+miss-muzzle_offset).normalized()*608,1,1.55)
 		bullet.wingman=true
-		burst=(burst+1)%4
-		fire_t=1.55 if burst==0 else 0.16
-	var desired:=lead + Vector3(slot*clampf((distance-400)*0.18,0,125),0,0)
-	desired.y=maxf(desired.y,55)
-	_fly(d,desired,127 if distance>425 else 103,0.42)
+		burst=(burst+1)%6
+		fire_t=1.05 if burst==0 else 0.13
+	# Steer to a cut-off point on a crossing pass. Use the shorter gun lead
+	# only in firing range and slow down when settling behind the target.
+	var pursuit:=maxf(0.0,distance-670.0)
+	var desired:Vector3=lead+enemy.vel*minf(4.0,pursuit/220.0)
+	desired+=aim.normalized().cross(Vector3.UP)*slot*minf(102.0,pursuit*0.12)
+	desired.y=maxf(desired.y,48)
+	var pace:=clampf(enemy.vel.length()+(distance-305.0)*0.13,83.0,133.0)
+	_fly(d,desired,pace,0.45)
 
 func _strike(d:float,g):
 	if target==null or target.sinking or target.gone:
@@ -195,30 +247,39 @@ func _strike(d:float,g):
 	point.y=184+slot*16
 	point.x+=slot*clampf((range_m-900)*0.055,0,72)
 	status="投弹航线" if range_m<1750 else "编队"
-	# Compare the actual ballistic impact to the moving flight deck. If a
-	# damaged aircraft misses its first pass, turn clear and re-approach.
-	var dy:float=pos.y-target.height-0.82
-	var fall:float=(vel.y+sqrt(maxf(0,vel.y*vel.y+19.62*dy)))/9.81
-	var offset:Vector3=target.pos+target.course.z*slot*target.length*0.115-pos-relative*fall
-	offset.y=0
+	# Check both racks separately against the future deck in ship space.
+	# Semi-implicit gravity adds half a step to the integrated velocity.
+	var release:Vector3=pos+model.basis*Vector3(-2.6 if stores.bomb==2 else 2.6,-0.82,-0.2)
+	var dy:float=release.y-target.pos.y-target.height
+	var vy:=vel.y-0.5*9.81*d
+	var fall:float=(vy+sqrt(maxf(0,vy*vy+19.62*dy)))/9.81
+	var error:Vector3=release+relative*fall-target.pos
+	var deck:Vector3=target.course.transposed()*error
 	var track:=Vector3(relative.x,0,relative.z).normalized()
-	var ready:=absf(offset.dot(track))<8 and absf(offset.dot(track.cross(Vector3.UP)))<12 and relative.dot(horizontal)>0
-	if fire_t<=0 and (ready or dropped) and stores.bomb>0:
-		var point_of_release:Vector3=pos+model.basis*Vector3(-2.6 if stores.bomb==2 else 2.6,-0.82,-0.2)
-		var round_=g.war.spawn("bomb",point_of_release,vel,1,19)
+	var along:float=absf(track.dot(target.course.z))
+	var interval:=lerpf(0.09,0.30,along*along)
+	var ahead:float=(target.course.z*slot*target.length*0.115-error).dot(track)
+	var window:float=interval*0.5*relative.length() if stores.bomb==2 else 0.0
+	var ready:bool=dy>0 and relative.dot(horizontal)>0 and ahead<=window+1.0
+	ready=ready and absf(deck.x)<target.beam*0.40 and absf(deck.z)<target.length*0.36
+	if fire_t<=0 and ready and stores.bomb>0 and run_away<=0:
+		var round_=g.war.spawn("bomb",release,vel,1,19)
 		round_.wingman=true
 		stores.bomb-=1
-		if not dropped: g.ops.radio(label+" · 已投弹，脱离目标")
 		dropped=true
-		fire_t=0.37
+		fire_t=interval
 		if stores.bomb==0:
+			g.ops.radio(label+" · 投弹完毕，脱离目标")
 			state="egress"
 			status="脱离"
 			timer=4.0
 			return
-	if range_m<360 and not dropped and run_away<=0: run_away=14.0
+	# Make room for a full turn instead of releasing the second rack into
+	# the sea after a near miss, damage or an evasive change of course.
+	if run_away<=0 and range_m<360 and stores.bomb>0: run_away=14.0
 	if run_away>0:
 		run_away-=d
+		status="重新进场"
 		point=pos+vel.normalized()*380
 		point.y=200
 	_fly(d,point,cruise,0.25)
@@ -247,7 +308,7 @@ func _approach(d:float,g,wing):
 	# moving ship. Reserve the landing lane for only one plane at a time.
 	var relative:Vector3=pos-g.home.pos
 	var fix:=Vector3(slot*490,128,1620)
-	var clear:bool=wing.final_plane==null and wing.deck_cd<=0 and not wing.player_in_pattern() and g.home.usable()
+	var clear:bool=wing.final_plane==null and wing.deck_cd<=0 and not wing.deck_reserved() and g.home.usable()
 	var gap:=relative.distance_to(fix)
 	if gap<355 or (absf(relative.x)<660 and relative.z>1550 and relative.z<2020):
 		if clear:
@@ -262,7 +323,7 @@ func _approach(d:float,g,wing):
 func _base(d:float,g,wing):
 	var relative:Vector3=pos-g.home.pos
 	pattern_time+=d
-	if wing.player_in_pattern() or not g.home.usable() or pattern_time>37:
+	if wing.deck_reserved() or not g.home.usable() or pattern_time>37:
 		wing.final_plane=null
 		state="return"
 		status="复飞"
@@ -278,7 +339,7 @@ func _base(d:float,g,wing):
 	_fly(d,g.home.pos+Vector3(0,75,905),64,0.46)
 
 func _final(d:float,g,wing):
-	if wing.player_in_pattern() or not g.home.usable():
+	if wing.deck_reserved() or not g.home.usable():
 		wing.final_plane=null
 		state="return"
 		status="复飞"
@@ -300,7 +361,7 @@ func _final(d:float,g,wing):
 func step(d:float,g,wing):
 	if gone: return
 	# Preserve deck spacing even when recovery temporarily blocks the launch queue.
-	if staged and (wing.player_in_pattern() or wing.final_plane!=null or not g.home.usable() or (g.f.state=="deck" and g.f.launches==0)):
+	if staged and (wing.deck_reserved() or wing.final_plane!=null or not g.home.usable()):
 		return
 	timer-=d
 	fire_t-=d

@@ -85,7 +85,7 @@ func sortie(op:String):
 				g.close_chart()
 		elif f.state=="air" and not g.guidance:
 			if leg==0:
-				check(g.navigate and g.selected==g.home and f.recoveries==0 and g.mode=="flying",op+" requires a landing")
+				check(g.navigate and g.selected==g.home and f.recoveries==0 and g.mode=="flying",op+" voluntary return remains playable")
 				dir=1.0 if rel.x>=0 else -1.0
 				leg=1
 				print("RTB ",op," at ",int(g.seconds)," s ",Vector3i(rel)," hdg ",int(rad_to_deg(f.heading)))
@@ -111,6 +111,7 @@ func sortie(op:String):
 				g.toggle_ils()
 				if g.guidance: leg=4
 		g.simulate(DT,0,0,0,0,false,brake)
+		if g.mode=="victory": g.choose(1)
 		if g.f.state=="wire": caught=true
 		if i%50==0:
 			g.look(DT)
@@ -118,7 +119,7 @@ func sortie(op:String):
 		if i%600==0 and leg>0: print("leg ",leg," ",Vector3i(rel)," ",roundi(rad_to_deg(f.heading))," ",roundi(f.speed)," ",g.guidance)
 		if g.mode!="flying": break
 	print(g.carrier_name(),"  ",op,"  ",g.mode,"  ",snappedf(g.seconds,0.1)," s  ",f.reason,"   wire ",f.cable+1," hit ",g.war.allied_hits," losses ",g.wing.losses)
-	if op=="defend": check(g.ops.intercepts>=2 and g.ops.wave==3 and g.home.usable(),"three waves defended")
+	if op=="defend": check(g.ops.wave==3 and g.ops.threat_count==0 and g.home.usable(),"three waves defended")
 	if op=="escort": check(g.ops.escaped>0 and g.ops.dropped>0,"protected bomber returned after attack")
 	if op=="recon": check(sent and g.ops.contact and not g.ops.spotted_self and g.war.allied_hits>0 and g.flagship.sinking,"scout to strike chain")
 	check(g.mode=="clear" and f.state=="parked" and f.recoveries==1 and caught and g.records.get(g.record_id(op),0)>0,op+" recovery and record")
