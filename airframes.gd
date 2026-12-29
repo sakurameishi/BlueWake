@@ -29,6 +29,7 @@ var _i := PackedInt32Array()
 var _type: String
 var _player: bool
 var _twin: bool
+var japanese: bool
 var _skin: Color
 var _bottom: Color
 var _seam: Color
@@ -46,12 +47,14 @@ var _damage := {}
 var _prop_phase := 0.0
 var _last_t := -1.0
 
-func build(kind: String) -> void:
-	_type = kind
+func build(kind: String, swap_sides: bool = false) -> void:
+	# The role selects the animated parts. The nation selects the airframe.
 	_player = kind == "player"
 	_twin = kind == "bomber"
-	_skin = NAVY if _player else (GREEN if _twin else GREY)
-	_bottom = BELLY if _player else Color("d0d0bf")
+	japanese = swap_sides == _player
+	_type = kind + ("_jp_" if japanese else "_us_")
+	_skin = (GREEN if _player or _twin else GREY) if japanese else NAVY
+	_bottom = Color("d0d0bf") if japanese else BELLY
 	_seam = _skin.darkened(0.29)
 	_configure()
 	if not _cached("airframe"):
@@ -227,7 +230,7 @@ func _loft(table: Array, x: float, color: Color, steps: int, camouflage := false
 			if camouflage:
 				if (u.y+v.y) * 0.5 < -0.51:
 					tint = _bottom
-				elif _player and (u.y+v.y) * 0.5 < 0.27:
+				elif not japanese and (u.y+v.y) * 0.5 < 0.27:
 					tint = BLUE
 			_patch(_ring(a,x,u),_ring(a,x,v),_ring(b,x,v),_ring(b,x,u),tint,
 				_rnormal(a,u,da),_rnormal(a,v,da),_rnormal(b,v,db),_rnormal(b,u,db))
@@ -246,12 +249,30 @@ func _band(q: Vector4, thickness: float, color: Color) -> void:
 
 # Wing stations = (half span X, leading Z, trailing Z, datum Y).
 func _configure() -> void:
-	if _twin:
+	if _twin and not japanese:
+		# Straight inner panel, descending outboard panels and endplate fins.
+		_wing = [Vector4(0,-2.68,2.38,0.22),Vector4(3.12,-2.53,2.14,0.41),
+			Vector4(8.28,-1.84,1.20,0.30),Vector4(10.11,-1.51,0.83,0.26),
+			Vector4(10.44,-1.36,0.66,0.25),Vector4(10.51,-1.23,0.51,0.25)]
+		_tail = [Vector4(0,5.47,8.58,0.71),Vector4(3.24,5.91,8.51,0.76),
+			Vector4(4.42,6.22,8.35,0.78),Vector4(4.58,6.32,8.25,0.78)]
+	elif _twin:
 		_wing = [Vector4(0,-2.8,2.43,0),Vector4(3.12,-2.53,2.23,0.1),Vector4(8.8,-1.34,1.85,0.53),Vector4(11.2,-0.64,1.5,0.79),Vector4(11.63,-0.13,1.23,0.86),Vector4(11.78,0.42,0.65,0.90)]
 		_tail = [Vector4(0,5.7,8.5,0.52),Vector4(3.9,6.65,8.24,0.73),Vector4(4.37,7.28,8.06,0.78),Vector4(4.45,7.55,7.7,0.79)]
-	elif _player:
+	elif not japanese:
 		_wing = [Vector4(0,-2.27,1.54,-0.36),Vector4(0.88,-2.18,1.41,-0.37),Vector4(2.1,-1.96,1.21,-0.30),Vector4(3.37,-1.73,1.01,-0.18),Vector4(5.82,-1.26,0.61,0.09),Vector4(6.22,-1.15,0.49,0.135),Vector4(6.43,-0.92,0.28,0.153),Vector4(6.54,-0.62,0.02,0.168),Vector4(6.57,-0.35,-0.22,0.171)]
 		_tail = [Vector4(0,3.41,5.56,0.30),Vector4(0.45,3.54,5.49,0.32),Vector4(2.31,4.08,5.25,0.43),Vector4(2.52,4.20,5.15,0.45),Vector4(2.68,4.46,4.95,0.465),Vector4(2.72,4.69,4.73,0.47)]
+	elif _player:
+		# A shorter, rounded wing with more dihedral. Keep the flap and
+		# aileron hinge breaks at indices 1, 3 and 4 on both deck aircraft.
+		_wing = [Vector4(0,-2.36,1.41,-0.39),Vector4(0.88,-2.24,1.31,-0.39),
+			Vector4(2.1,-1.89,1.19,-0.32),Vector4(3.23,-1.59,1.07,-0.15),
+			Vector4(5.02,-1.13,0.87,0.13),Vector4(5.52,-0.99,0.75,0.21),
+			Vector4(5.86,-0.71,0.54,0.26),Vector4(6.04,-0.38,0.19,0.29),
+			Vector4(6.08,-0.14,-0.04,0.30)]
+		_tail = [Vector4(0,3.53,5.53,0.23),Vector4(0.45,3.63,5.49,0.26),
+			Vector4(1.97,4.00,5.35,0.38),Vector4(2.27,4.17,5.27,0.42),
+			Vector4(2.42,4.43,5.08,0.44),Vector4(2.49,4.64,4.82,0.45)]
 	else:
 		_wing = [Vector4(0,-2.29,1.33,-0.38),Vector4(2.59,-1.71,1.14,-0.19),Vector4(5.42,-1.0,0.7,0.11),Vector4(5.82,-0.71,0.49,0.16),Vector4(6.0,-0.33,0.09,0.19),Vector4(6.02,-0.18,-0.1,0.20)]
 		_tail = [Vector4(0,3.53,5.53,0.23),Vector4(1.99,4.0,5.35,0.38),Vector4(2.37,4.30,5.16,0.43),Vector4(2.49,4.64,4.82,0.45)]
@@ -268,6 +289,7 @@ func _pt(q: Vector4, side: float, layer: float, k: int) -> Vector3:
 	var ht: float = THICK[k] * (1.18 if layer > 0 else 0.82)
 	return Vector3(q.x*side,q.w+(q.z-q.y)*ht*layer,lerpf(q.y,q.z,CROSS[k]))
 
+# A negative offset projects the insignia onto the underside of the wing.
 func _on(table:Array, side:float, x:float, z:float, rise := 0.009) -> Vector3:
 	var q := _station(table,absf(x))
 	var f := clampf((z-q.y)/(q.z-q.y),0.0,1.0)
@@ -275,7 +297,8 @@ func _on(table:Array, side:float, x:float, z:float, rise := 0.009) -> Vector3:
 	while k < CROSS.size()-2 and f > CROSS[k+1]:
 		k += 1
 	var frac := inverse_lerp(CROSS[k],CROSS[k+1],f)
-	var p := _pt(q,side,1,k).lerp(_pt(q,side,1,k+1),frac)
+	var layer := -1.0 if rise < 0 else 1.0
+	var p := _pt(q,side,layer,k).lerp(_pt(q,side,layer,k+1),frac)
 	p.y += rise
 	return p
 
@@ -287,7 +310,7 @@ func _wing_skin(table: Array, side: float, tail: bool) -> void:
 		for k in (5 if movable else 6):
 			for layer in [1.0,-1.0]:
 				var tint := _skin if layer > 0 else _bottom
-				if not tail and not _player and k == 0 and j < table.size()-3:
+				if not tail and japanese and k == 0 and j < (4 if _player else table.size()-3):
 					tint = AMBER
 				elif k == 5 or (_player and j == 2 and k == 3):
 					tint = tint.darkened(0.055)
@@ -342,9 +365,9 @@ func _surface(id:String,table:Array,side:float,start:int,end:int) -> Node3D:
 
 func _fighter_body() -> void:
 	var n := 20 if _player else 12
-	var cowl := _skin if _player else BLACK
+	var cowl := BLACK if japanese else _skin
 	_loft([Vector4(-4.06,0,0.63,0.64),Vector4(-3.98,0,0.79,0.80),
-		Vector4(-3.74,0,0.87,0.86),Vector4(-2.55,0,0.90,0.90)],0,cowl,n,_player)
+		Vector4(-3.74,0,0.87,0.86),Vector4(-2.55,0,0.90,0.90)],0,cowl,n,not japanese)
 	_loft([Vector4(-2.56,0,0.85,0.86),Vector4(-2.23,0,0.86,0.85),
 		Vector4(-1.51,-0.02,0.84,0.88),Vector4(-0.45,0,0.81,0.91),
 		Vector4(0.86,0.07,0.74,0.84),Vector4(2.05,0.11,0.579,0.698),
@@ -357,7 +380,7 @@ func _fighter_body() -> void:
 			var p := Vector3(0,0,-4.055)
 			_tube(p+radial*0.2,p+radial*0.56,0.084,0.105,STEEL,6)
 			_rod(p+radial*0.28+Vector3.FORWARD*0.09,p+radial*0.5+Vector3.FORWARD*0.116,0.019,METAL)
-		_loft([Vector4(-4.073,0,0.623,0.635),Vector4(-4.0,0,0.797,0.806),Vector4(-3.85,0,0.847,0.846)],0,AMBER,n)
+		_loft([Vector4(-4.073,0,0.623,0.635),Vector4(-4.0,0,0.797,0.806),Vector4(-3.85,0,0.847,0.846)],0,BLACK if japanese else AMBER,n)
 		for z in [-3.54,-3.18,-2.82]:
 			_band(Vector4(z,0,0.887+(z+3.54)*0.019,0.879+(z+3.54)*0.028),0.014,_seam)
 		_band(Vector4(-2.55,0,0.902,0.904),0.055,DARK)
@@ -368,33 +391,44 @@ func _fighter_body() -> void:
 				var p := Vector3(s*0.802+0.081*s*sin(PI*j*0.25),-0.37+j*0.165,-2.56)
 				_tube(p,p+Vector3(s*0.08,-0.048,0.26),0.068,0.048,BLACK,6)
 			_rod(Vector3(s*0.58,0.715,-3.08),Vector3(s*0.55,0.705,-1.55),0.027,_seam,4)
-			_rod(Vector3(s*0.57,0.51,-1.4),Vector3(s*0.57,0.58,0.95),0.052,NAVY)
+			_rod(Vector3(s*0.57,0.51,-1.4),Vector3(s*0.57,0.58,0.95),0.052,_skin)
 			_rod(Vector3(s*0.75,0.13,-2.06),Vector3(s*0.75,0.13,0.76),0.024,DARK,4)
 		_tube(Vector3(0,0.87,0.9),Vector3(0,1.73,1.19),0.04,0.022,STEEL,5)
-		_rod(Vector3(0,1.7,1.16),Vector3(0,2.14,4.86),0.009,BLACK,4)
+		_rod(Vector3(0,1.7,1.16),Vector3(0,2.03 if japanese else 2.14,4.86),0.009,BLACK,4)
 		_rod(Vector3(0,0.75,2.15),Vector3(0,1.76,1.76),0.006,BLACK,4)
+	if japanese:
+		_loft([Vector4(2.56,0.132,0.521,0.636),Vector4(2.82,0.144,0.483,0.596)],0,WHITE,n)
+		_canopy([Vector4(-1.55,0.69,0.39,0.172),Vector4(-1.04,0.71,0.49,0.65),
+			Vector4(-0.53,0.72,0.495,0.739),Vector4(-0.12,0.72,0.50,0.748),
+			Vector4(0.32,0.72,0.485,0.716),Vector4(0.74,0.71,0.45,0.633),
+			Vector4(1.29,0.70,0.36,0.415),Vector4(1.82,0.69,0.19,0.097)],0,_player)
+		_fin([Vector2(2.82,0.53),Vector2(3.87,1.11),Vector2(4.35,1.81),
+			Vector2(4.65,2.04),Vector2(4.95,2.07),Vector2(5.27,1.96),
+			Vector2(5.49,1.74),Vector2(5.65,1.31),Vector2(5.70,0.77),
+			Vector2(5.62,0.33),Vector2(5.36,0.09),Vector2(4.92,0.05)],Vector2(4.78,0.84),0.149)
 	else:
-		_loft([Vector4(2.42,0.125,0.543,0.655),Vector4(2.72,0.144,0.499,0.61)],0,WHITE,12)
-	_canopy([Vector4(-1.75,0.65,0.39,0.145),Vector4(-1.16,0.64,0.53,0.711),
-		Vector4(-0.7,0.67,0.56,0.755),Vector4(0.14,0.68,0.54,0.738),
-		Vector4(0.63,0.69,0.50,0.613),Vector4(1.18,0.695,0.39,0.375),
-		Vector4(1.66,0.69,0.267,0.129)],0,_player)
-	var profile := [Vector2(2.72,0.55),Vector2(3.55,0.88),Vector2(4.12,1.74),
-		Vector2(4.47,2.1),Vector2(4.82,2.22),Vector2(5.17,2.2),
-		Vector2(5.35,2.02),Vector2(5.64,0.58),Vector2(5.52,0.17),Vector2(4.94,0.06)]
-	_fin(profile,Vector2(4.71,0.86),0.149)
+		_canopy([Vector4(-1.75,0.65,0.39,0.145),Vector4(-1.16,0.64,0.53,0.711),
+			Vector4(-0.7,0.67,0.56,0.755),Vector4(0.14,0.68,0.54,0.738),
+			Vector4(0.63,0.69,0.50,0.613),Vector4(1.18,0.695,0.39,0.375),
+			Vector4(1.66,0.69,0.267,0.129)],0,_player)
+		_fin([Vector2(2.72,0.55),Vector2(3.55,0.88),Vector2(4.12,1.74),
+			Vector2(4.47,2.1),Vector2(4.82,2.22),Vector2(5.17,2.2),
+			Vector2(5.35,2.02),Vector2(5.64,0.58),Vector2(5.52,0.17),Vector2(4.94,0.06)],Vector2(4.71,0.86),0.149)
 	if _player:
 		for s in [-1.0,1.0]:
-			_side_stripe(s,Vector2(4.74,0.48),Vector2(4.97,2.17),0.022,_seam)
-			_side_stripe(s,Vector2(4.28,1.90),Vector2(5.32,1.90),0.13,WHITE)
-			_side_stripe(s,Vector2(4.50,2.07),Vector2(5.24,2.07),0.051,WHITE)
+			if japanese:
+				_side_stripe(s,Vector2(4.47,1.77),Vector2(5.30,1.77),0.068,AMBER)
+			else:
+				_side_stripe(s,Vector2(4.74,0.48),Vector2(4.97,2.17),0.022,_seam)
+				_side_stripe(s,Vector2(4.28,1.90),Vector2(5.32,1.90),0.13,WHITE)
+				_side_stripe(s,Vector2(4.50,2.07),Vector2(5.24,2.07),0.051,WHITE)
 			_tail_code(s)
 
 func _bomber_body() -> void:
 	_loft([Vector4(-7.32,0.045,0.36,0.5),Vector4(-6.66,0.05,0.783,0.88),
 		Vector4(-4.99,0.1,1.13,1.17),Vector4(-2.7,0.11,1.23,1.3),
 		Vector4(0,0.1,1.22,1.31),Vector4(2.6,0.14,1.02,1.09),
-		Vector4(5.9,0.45,0.545,0.63),Vector4(8.28,0.66,0.31,0.298)],0,GREEN,14,true)
+		Vector4(5.9,0.45,0.545,0.63),Vector4(8.28,0.66,0.31,0.298)],0,_skin,14,true)
 	_loft([Vector4(-7.91,0.1,0.12,0.145),Vector4(-7.63,0.05,0.475,0.51),Vector4(-6.9,0.09,0.677,0.775)],0,GLASS,12)
 	_rod(Vector3(0,0.1,-7.8),Vector3(0,0.03,-8.85),0.044,BLACK)
 	_canopy([Vector4(-6.28,0.62,0.52,0.25),Vector4(-5.24,0.78,0.884,1.09),
@@ -404,14 +438,20 @@ func _bomber_body() -> void:
 	_rod(Vector3(0,1.64,1.42),Vector3(0,2.03,3.02),0.041,BLACK)
 	_loft([Vector4(8.26,0.65,0.33,0.326),Vector4(8.71,0.69,0.117,0.12)],0,GLASS,10)
 	_rod(Vector3(0,0.71,8.62),Vector3(0,0.74,9.65),0.047,BLACK)
-	_fin([Vector2(4.11,1.18),Vector2(5.68,1.92),Vector2(6.31,3.23),Vector2(6.98,3.92),
-		Vector2(7.8,3.99),Vector2(8.1,3.71),Vector2(8.42,0.83),Vector2(7.81,0.28)],Vector2(7.1,1.78),0.195)
+	if japanese:
+		_fin([Vector2(4.11,1.18),Vector2(5.68,1.92),Vector2(6.31,3.23),Vector2(6.98,3.92),
+			Vector2(7.8,3.99),Vector2(8.1,3.71),Vector2(8.42,0.83),Vector2(7.81,0.28)],Vector2(7.1,1.78),0.195)
 	for s in [-1.0,1.0]:
+		if not japanese:
+			_fin([Vector2(5.73,0.66),Vector2(6.28,1.91),Vector2(6.79,2.61),
+				Vector2(7.48,2.95),Vector2(8.12,2.91),Vector2(8.43,2.55),
+				Vector2(8.61,0.34),Vector2(8.47,-0.63),Vector2(7.62,-0.84),
+				Vector2(6.64,-0.54)],Vector2(7.54,0.85),0.168,s*4.42)
 		var x: float = 3.14*s
 		_loft([Vector4(-3.23,0.1,0.71,0.72),Vector4(-3.02,0.105,0.86,0.86),
-			Vector4(-1.61,0.11,0.86,0.86)],x,BLACK,12)
+			Vector4(-1.61,0.11,0.86,0.86)],x,BLACK if japanese else NAVY,12)
 		_loft([Vector4(-1.62,0.11,0.83,0.85),Vector4(-0.44,0.075,0.78,0.86),
-			Vector4(1.42,0.05,0.52,0.61),Vector4(2.8,0.08,0.097,0.14)],x,GREEN,10,true)
+			Vector4(1.42,0.05,0.52,0.61),Vector4(2.8,0.08,0.097,0.14)],x,_skin,10,true)
 		_tube(Vector3(x,0.1,-3.24),Vector3(x,0.1,-3.03),0.73,0.72,STEEL,12)
 		for k in 4:
 			_box(Vector3(s*(1.174-k*0.045),0.48,0.5+k*0.51),Vector3(0.076,0.381,0.25),GLASS)
@@ -437,16 +477,16 @@ func _canopy(rings: Array, x: float, detail: bool) -> void:
 			if detail and k==n-3:
 				_rod(a.lerp(b,0.68),d.lerp(c,0.68),0.009,Color("caedf2"),4)
 
-func _fin(pts: Array, center: Vector2, half_width: float) -> void:
+func _fin(pts: Array, center: Vector2, half_width: float, x := 0.0) -> void:
 	for j in pts.size():
 		var u: Vector2 = pts[j]
 		var v: Vector2 = pts[(j+1)%pts.size()]
 		for s in [-1.0,1.0]:
-			var p := Vector3(s*half_width,center.y,center.x)
-			var a := Vector3(s*0.063,u.y,u.x)
-			var b := Vector3(s*0.063,v.y,v.x)
+			var p := Vector3(x+s*half_width,center.y,center.x)
+			var a := Vector3(x+s*0.063,u.y,u.x)
+			var b := Vector3(x+s*0.063,v.y,v.x)
 			_face(p,a,b,_skin if j != pts.size()-4 else _skin.darkened(0.12),Vector3.RIGHT*s)
-		_quad(Vector3(0.063,u.y,u.x),Vector3(-0.063,u.y,u.x),Vector3(-0.063,v.y,v.x),Vector3(0.063,v.y,v.x),_skin,Vector3(0,u.y-center.y,u.x-center.x))
+		_quad(Vector3(x+0.063,u.y,u.x),Vector3(x-0.063,u.y,u.x),Vector3(x-0.063,v.y,v.x),Vector3(x+0.063,v.y,v.x),_skin,Vector3(0,u.y-center.y,u.x-center.x))
 
 func _side_stripe(s:float, a: Vector2,b: Vector2,w: float,color:Color) -> void:
 	var u := (b-a).normalized().orthogonal()*w*0.5
@@ -462,16 +502,37 @@ func _tail_code(s:float) -> void:
 	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[4,0,6,0],[6,0,4.5,4]]:
 		var a := Vector2(start+step*seg[0],1.57-0.121*seg[1])
 		var b := Vector2(start+step*seg[2],1.57-0.121*seg[3])
-		_side_stripe(s,a,b,0.059,WHITE)
+		_side_stripe(s,a,b,0.059,AMBER if japanese else WHITE)
+
+# Shared by the barrel mesh, the attached flash and the projectile origin.
+func gun_port(side: float, j: int) -> Vector3:
+	if not _player:
+		var q := _station(_wing,2.59 if japanese else 2.44)
+		return Vector3(side*q.x,q.w,q.y-0.015)
+	var x := (2.23+0.31*j) if japanese else (2.44+0.28*j)
+	var q := _station(_wing,x)
+	var extension := (0.35+0.08*j) if japanese else (0.576-0.11*j)
+	return Vector3(side*x,q.w+0.01,q.y-extension)
 
 func _markings(side: float) -> void:
-	if _player:
-		if side < 0:
-			_star(side,Vector2(4.72,-0.465),0.635,false)
-		else:
+	if japanese:
+		var center := Vector2(8.08,0.031) if _twin else Vector2(4.12,-0.35)
+		var radius := 1.07 if _twin else 0.624
+		_circle(side,center,radius*1.069,WHITE,false,0.013)
+		_circle(side,center,radius,ROUND,false,0.029)
+		_circle(side,center,radius,ROUND,false,-0.023)
+		var body_center := Vector2(3.63,0.32) if _twin else Vector2(1.82,0.132)
+		var body_radius := 0.60 if _twin else 0.39
+		_circle(side,body_center,body_radius*1.07,WHITE,true,0.018)
+		_circle(side,body_center,body_radius,ROUND,true,0.033)
+	else:
+		var center := Vector2(7.48,-0.31) if _twin else Vector2(4.72,-0.465)
+		_star(side,center,1.0 if _twin else 0.635,false,side > 0)
+		_star(side,Vector2(3.96,0.29) if _twin else Vector2(2.27,0.147),0.57 if _twin else 0.414,true)
+		if not _twin and side > 0:
 			_wing_code(side)
-		_star(side,Vector2(2.27,0.147),0.414,true)
-		var wingtip := _on(_wing,side,6.48,-0.55,0.0)
+	if _player:
+		var wingtip := _on(_wing,side,_wing.back().x-0.09,-0.30 if japanese else -0.55,0.0)
 		var lens := Color("d14728") if side < 0 else Color("3ae5aa")
 		_tube(wingtip+Vector3.FORWARD*0.13,wingtip+Vector3.BACK*0.12,0.055,0.051,lens,8)
 		# Anti-slip strip at the root and a yellow stencil along the hinge.
@@ -486,13 +547,14 @@ func _markings(side: float) -> void:
 			_rod(_pt(_station(_wing,x),side,1,5)+Vector3.UP*0.008,
 				_pt(_station(_wing,x+0.114),side,1,5)+Vector3.UP*0.008,0.013,AMBER,4)
 		for j in 3:
-			var x := 2.44 + 0.28*j
+			var port := gun_port(side,j)
+			var x := absf(port.x)
 			var q := _station(_wing,x)
 			var socket := Vector3(side*x,q.w+0.01,q.y+0.07)
-			var muzzle := socket + Vector3.FORWARD*(0.641-j*0.11)
+			var muzzle := port + Vector3.BACK*0.005
 			_tube(socket,muzzle,0.084,0.046,BLACK,8)
 			_tube(muzzle,muzzle+Vector3.BACK*0.075,0.063,0.059,STEEL,8)
-			_tube(muzzle+Vector3.FORWARD*0.005,muzzle,0.04,0.04,BLACK,8)
+			_tube(port,muzzle,0.04,0.04,BLACK,8)
 			var left := _station(_wing,x-0.10)
 			var right := _station(_wing,x+0.10)
 			for i in [2,3]:
@@ -504,16 +566,9 @@ func _markings(side: float) -> void:
 			var rack := _station(_wing,x)
 			_box(Vector3(side*x,rack.w-0.18,-0.65),Vector3(0.096,0.152,0.88),STEEL)
 		_box(Vector3(side*2.6,-0.55,-0.55),Vector3(0.185,0.28,0.93),STEEL)
-	else:
-		var center := Vector2(8.08,0.031) if _twin else Vector2(4.12,-0.419)
-		var radius := 1.07 if _twin else 0.624
-		_circle(side,center,radius*1.069,WHITE,false,0.013)
-		_circle(side,center,radius,ROUND,false,0.029)
-		if _twin:
-			_circle(side,Vector2(3.63,0.32),0.64,WHITE,true,0.018)
-			_circle(side,Vector2(3.63,0.32),0.6,ROUND,true,0.033)
-		else:
-			_circle(side,Vector2(1.82,0.132),0.39,ROUND,true,0.015)
+	elif not _twin:
+		var port := gun_port(side,0)
+		_tube(port,port+Vector3.BACK*0.115,0.05,0.077,BLACK)
 
 func _projection(s: float, p: Vector2, body: bool, rise: float) -> Vector3:
 	if not body:
@@ -530,7 +585,7 @@ func _projection(s: float, p: Vector2, body: bool, rise: float) -> Vector3:
 
 func _circle(s:float,c:Vector2,r:float,color:Color,body:bool,rise:float) -> void:
 	var n := 32 if _player else 16
-	var hint := Vector3.RIGHT*s if body else Vector3.UP
+	var hint := Vector3.RIGHT*s if body else Vector3.UP*signf(rise)
 	for j in n:
 		var a := c+Vector2.from_angle(TAU*j/n)*r
 		var b := c+Vector2.from_angle(TAU*(j+1)/n)*r
@@ -545,26 +600,27 @@ func _circle(s:float,c:Vector2,r:float,color:Color,body:bool,rise:float) -> void
 		else:
 			_face(p,q,t,color,hint)
 
-func _star(s:float,center:Vector2,r:float,body:bool) -> void:
-	var hint := Vector3.RIGHT*s if body else Vector3.UP
+func _star(s:float,center:Vector2,r:float,body:bool,below := false) -> void:
+	var layer_sign := -1.0 if below else 1.0
+	var hint := Vector3.RIGHT*s if body else Vector3.UP*layer_sign
 	for layer in 2:
 		var width := r*(2.05 if layer==0 else 1.944)
 		var ht := r*(0.366 if layer==0 else 0.259)
-		var lift := 0.014+layer*0.008
+		var lift := (0.014+layer*0.008)*layer_sign
 		for j in 2:
 			var a := center + Vector2(-width,(j-1)*ht)
 			var b := center + Vector2(width,(j-1)*ht)
 			_quad(_projection(s,a,body,lift),_projection(s,b,body,lift),
 				_projection(s,b+Vector2.DOWN*ht,body,lift),_projection(s,a+Vector2.DOWN*ht,body,lift),
 				MARK if layer==0 else WHITE,hint)
-	_circle(s,center,r,MARK,body,0.033)
+	_circle(s,center,r,MARK,body,0.033*layer_sign)
 	for i in 10:
 		var a := center+Vector2.from_angle(i*PI/5+PI/2)*r*(0.87 if i%2==0 else 0.337)
 		var b := center+Vector2.from_angle((i+1)*PI/5+PI/2)*r*(0.337 if i%2==0 else 0.87)
 		if not body:
 			a.y = 2*center.y-a.y
 			b.y = 2*center.y-b.y
-		_face(_projection(s,center,body,0.054),_projection(s,a,body,0.054),_projection(s,b,body,0.054),WHITE,hint)
+		_face(_projection(s,center,body,0.054*layer_sign),_projection(s,a,body,0.054*layer_sign),_projection(s,b,body,0.054*layer_sign),WHITE,hint)
 
 func _wing_code(s:float) -> void:
 	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[3.3,0,5.3,0],[5.3,0,3.75,4]]:
@@ -579,7 +635,7 @@ func _wing_code(s:float) -> void:
 func _prop(p: Vector3,r: float) -> void:
 	if not _cached("spinner"):
 		_tube(Vector3(0,0,0.22),Vector3(0,0,-0.15),0.21,0.195,STEEL,12)
-		_tube(Vector3(0,0,-0.145),Vector3(0,0,-0.395),0.199,0.083,AMBER if _player else METAL,12)
+		_tube(Vector3(0,0,-0.145),Vector3(0,0,-0.395),0.199,0.083,METAL if japanese else AMBER,12)
 	_part("spinner",p)
 	if not _cached("blades"):
 		for j in 3:
@@ -621,7 +677,7 @@ func _landing_gear() -> void:
 			_tube(p*0.55,p,0.059,0.072,METAL)
 			_rod(Vector3(-0.33*s,0,0.3),p*0.68,0.038,STEEL)
 			_rod(p,axle,0.087,METAL)
-			_box(Vector3(0.051*s,-0.303,-0.073),Vector3(0.31,0.55,0.071),BELLY)
+			_box(Vector3(0.051*s,-0.303,-0.073),Vector3(0.31,0.55,0.071),_bottom)
 			_tube(axle-Vector3.RIGHT*0.075,axle+Vector3.RIGHT*0.075,0.351,0.351,BLACK,20,false)
 			for direction in [-1.0,1.0]:
 				var u: Vector3 = Vector3.RIGHT * direction

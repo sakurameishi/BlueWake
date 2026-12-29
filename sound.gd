@@ -45,6 +45,11 @@ func make(k:String, seconds:float):
 				y = (0.52*sin(t*185+11*sin(t*12))*exp(-6.6*t)+2.8*low+0.52*mid*exp(-7*t))*exp(-2.9*t)
 			"hit":
 				y = (mid+0.18*sin(t*2560)+0.31*n+0.46*sin(t*461))*exp(-14*t)
+			"alarm":
+				# Ramp the siren up and down once, with a short noise transient.
+				var u:=t/seconds
+				var phase:=TAU*(315*t+210*t*t/seconds-110*t*t*t/(seconds*seconds))
+				y=(0.46*sin(phase)+0.12*sin(phase*2.0)+0.08*mid)*sin(PI*u)
 			"wire":
 				y = (mid*0.63+sin(800*t+470*t*t)*0.08+low*0.91)*exp(-2.6*t)
 		bytes.encode_s16(i*2,int(clampf(y,-1,1)*30000))
@@ -83,3 +88,8 @@ func motor(power:float, active:bool):
 		engine.pitch_scale = 0.72+0.91*power
 	else:
 		engine.stop()
+
+func alert():
+	if muted: return
+	if not sounds.has("alarm"): make("alarm",1.65)
+	play("alarm",0.6)

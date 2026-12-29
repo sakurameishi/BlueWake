@@ -43,11 +43,11 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.1.0-test.1")
+    cli.add_argument("--version", default="0.2.0-test.1")
     options = cli.parse_args()
     exe = options.godot.resolve(strict=True)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9a-zA-Z.-]+)?", options.version):
-        cli.error("Expected a version such as 0.1.0-test.1")
+        cli.error("Expected a version such as 0.2.0-test.1")
     if exe.stem.endswith("_console") or exe.with_suffix(".pck").exists():
         cli.error("Provide a standalone Godot Windows x64 editor executable without a companion PCK")
     dest = options.output.resolve()
@@ -89,7 +89,8 @@ def main():
         if "res://main.tscn" not in report:
             raise RuntimeError("Packaged game did not load its main scene")
         print("Boot OK", flush=True)
-        for suite, marker in [("regression", "RESULT "), ("mission", "SORTIE PASS")]:
+        for suite, marker in [("regression", "RESULT "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
+                              ("handling", "HANDLING "), ("crash", "CRASH ")]:
             report = run(app, game, work / f"{suite}.log",
                          "--script", str(PROJECT / "tests" / f"{suite}.gd"))
             if marker not in report:

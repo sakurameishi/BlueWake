@@ -1,0 +1,81 @@
+extends RefCounted
+# Paused menus use edge-triggered button events. Analogue axes are sampled
+# once per physics step, so key repeat and frame rate cannot change response.
+const BUTTONS = {
+	JOY_BUTTON_START:KEY_ESCAPE, JOY_BUTTON_BACK:KEY_O,
+	JOY_BUTTON_B:KEY_X, JOY_BUTTON_X:KEY_G, JOY_BUTTON_Y:KEY_H,
+	JOY_BUTTON_DPAD_UP:KEY_F, JOY_BUTTON_DPAD_DOWN:KEY_TAB,
+	JOY_BUTTON_DPAD_LEFT:KEY_N, JOY_BUTTON_DPAD_RIGHT:KEY_L,
+	JOY_BUTTON_LEFT_STICK:KEY_J, JOY_BUTTON_RIGHT_STICK:KEY_V
+}
+const WEAPONS = ["rocket","bomb","torpedo"]
+var g
+var cursor:=0
+var menu_active:=false
+
+func _init(game):
+	g=game
+
+func press(code:int):
+	var up:=code==JOY_BUTTON_DPAD_UP
+	var down:=code==JOY_BUTTON_DPAD_DOWN
+	var confirm:=code==JOY_BUTTON_A
+	menu_active=true
+	if g.mode=="chart":
+		if code in [JOY_BUTTON_BACK,JOY_BUTTON_START,JOY_BUTTON_B]:
+			g.close_chart()
+		elif up or down: cursor=posmod(cursor+(-1 if up else 1),5)
+		elif confirm: g.chart.key(KEY_1+cursor)
+		elif code in [JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
+			g.pick(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
+		elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+			g.chart.scroll=clampi(g.chart.scroll+(1 if code==JOY_BUTTON_LEFT_SHOULDER else -1),0,maxi(0,g.ops.messages.size()-3))
+		return
+	if g.mode=="crash":
+		if confirm or code==JOY_BUTTON_START: g.crash.skip()
+		return
+	if g.mode!="flying":
+		var count:=6 if g.mode=="hangar" else (3 if g.mode=="pause" else 2)
+		if up or down: cursor=posmod(cursor+(-1 if up else 1),count)
+		elif code==JOY_BUTTON_Y: g.open_controls()
+		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()
+		elif confirm: g.choose(cursor)
+		elif code in [JOY_BUTTON_B,JOY_BUTTON_START]:
+			if g.mode=="pause": g.resume_game()
+			elif g.mode in ["lost","clear"]: g.restart(false,true)
+		return
+	if confirm:
+		g.f.operate(KEY_R if g.f.state=="parked" else KEY_B,g.home)
+	elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		var i:=WEAPONS.find(g.war.weapon)
+		g.war.weapon=WEAPONS[posmod(i+(1 if code==JOY_BUTTON_RIGHT_SHOULDER else -1),3)]
+	elif code in BUTTONS: g.flight_key(BUTTONS[code])
+
+func tick(d:float):
+	var id:int=g.controls.joy_id()
+	var right:=Vector2.ZERO
+	var brake:=Input.is_key_pressed(KEY_B)
+	var shoot:=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var drop:=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_SPACE)
+	if id>=0:
+		right=g.controls.stick(Vector2(Input.get_joy_axis(id,JOY_AXIS_RIGHT_X),Input.get_joy_axis(id,JOY_AXIS_RIGHT_Y)))
+		shoot=shoot or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT)>0.38
+		drop=drop or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT)>0.38
+		brake=brake or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
+	var boost:=Input.is_key_pressed(KEY_SHIFT) or right.y< -0.95
+	if g.guidance and boost: g.wave_off()
+	var throttle:=clampf(float(Input.is_key_pressed(KEY_W))-float(Input.is_key_pressed(KEY_S))-right.y,-1,1)
+	var keys:=Vector2(float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A)),float(Input.is_key_pressed(KEY_DOWN))-float(Input.is_key_pressed(KEY_UP)))
+	var axes:Vector2=g.steering(keys,g.controls.read_pad())
+	var rudder:=clampf((float(Input.is_key_pressed(KEY_E))-float(Input.is_key_pressed(KEY_Q)))*g.controls.key_gain+right.x*g.controls.pad_gain,-1.6,1.6)
+	g.rear=Input.is_key_pressed(KEY_Z)
+	if g.guidance:
+		axes=Vector2.ZERO
+		rudder=0
+		throttle=0
+	if g.guns_safe:
+		g.guns_safe=shoot or drop
+	else:
+		if shoot: g.war.shoot()
+		if drop: g.war.drop()
+	g.simulate(d,throttle,axes.x,rudder,-axes.y,boost,brake)

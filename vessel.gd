@@ -39,15 +39,15 @@ var target := Vector3.ZERO
 var launch_clock := 66.0
 var reserve := 3
 
-func setup(mesh, type:String, allied:bool, xyz:Vector3, angle:float):
+func setup(mesh, type:String, allied:bool, xyz:Vector3, angle:float, swap_sides:=false):
 	kind = type
 	friendly = allied
 	pos = xyz
 	model = mesh
-	model.build(type,allied)
+	model.build(type,allied!=swap_sides)
 	zones = model.zones()
 	boxes = model.hit_boxes()
-	label = "母舰 · 曙光" if friendly else NAMES[kind]
+	label = ("母舰 · 朝凪" if swap_sides else "母舰 · 曙光") if friendly else ("美军" if swap_sides else "日军")+NAMES[kind]
 	length = SPEC[kind][0]
 	beam = SPEC[kind][1]
 	armour = SPEC[kind][2] * (1.65 if friendly else 1.0)
@@ -116,13 +116,13 @@ func damage(k:String, pt:Vector3, weapon:String, factor:=1.0) -> Array:
 		return lost
 	flash = 0.32
 	splash_side = -1 if pt.x<0 else 1
-	var force:float = {"rocket":0.34,"bomb":1.29,"torpedo":1.82,"shell":0.52,"raid":0.68}[weapon]*mul
+	var force:float = {"rocket":0.34,"bomb":1.29,"torpedo":1.82,"shell":0.52,"raid":0.68,"impact":1.08}[weapon]*mul
 	var limit:float = 0.012 if weapon=="rocket" else (0.043 if weapon=="torpedo" else 0.034)
-	var breach:float = {"rocket":0.14,"bomb":1.03,"torpedo":1.85,"shell":0.16,"raid":0.45}[weapon]*mul
+	var breach:float = {"rocket":0.14,"bomb":1.03,"torpedo":1.85,"shell":0.16,"raid":0.45,"impact":0.60}[weapon]*mul
 	break_part(k,force,lost)
 	if k != deep:
 		break_part(deep,force*(0.20 if weapon=="rocket" else 0.68),lost)
-	if weapon in ["torpedo","bomb","raid","shell"]:
+	if weapon in ["torpedo","bomb","raid","shell","impact"]:
 		if k != "deck": break_part("deck",force*0.45,lost)
 		for section in ["bridge","aa","guns"]:
 			if section==k: continue
@@ -130,7 +130,7 @@ func damage(k:String, pt:Vector3, weapon:String, factor:=1.0) -> Array:
 				if box.grow(22 if weapon=="bomb" else 15).has_point(pt):
 					break_part(section,force*0.65,lost)
 					break
-	if weapon=="rocket" and pt.y>height*0.55: breach *= 0.2
+	if weapon in ["rocket","impact"] and pt.y>height*0.55: breach *= 0.2
 	if "magazine" in lost:
 		breach += 1.2
 		fire += 0.65

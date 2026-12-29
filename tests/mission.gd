@@ -10,6 +10,14 @@ func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
+	var us:bool=await sortie(false)
+	var jp:bool=await sortie(true)
+	g.queue_free()
+	await process_frame
+	quit(0 if us and jp else 1)
+
+func sortie(japanese:bool)->bool:
+	g.japanese=japanese
 	seed(27)
 	g.restart(false)
 	var f=g.f
@@ -73,7 +81,5 @@ func run():
 		if g.mode!="flying": break
 	print("FINAL ",g.mode," ",f.state," ",f.reason," ",f.hp," ",g.home.parts," enemy ",g.flagship.parts)
 	var victory=g.mode=="clear" and f.state=="parked" and f.recoveries==1 and g.flagship.sinking and f.ammo.bomb==0 and g.war.sinks>=1
-	print("SORTIE ", "PASS" if victory else "FAIL","  /  ",snappedf(g.seconds,0.1)," s, wire ",f.cable+1)
-	g.queue_free()
-	await process_frame
-	quit(0 if victory else 1)
+	print(g.carrier_name()," SORTIE ", "PASS" if victory else "FAIL","  /  ",snappedf(g.seconds,0.1)," s, wire ",f.cable+1)
+	return victory

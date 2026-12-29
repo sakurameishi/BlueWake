@@ -10,6 +10,26 @@ const Effects=preload("res://effects.gd")
 const Sound=preload("res://sound.gd")
 const Cockpit=preload("res://cockpit.gd")
 const Dashboard=preload("res://panel.gd")
+const Ops=preload("res://operations.gd")
+const Squadron=preload("res://squadron.gd")
+const Chart=preload("res://chart.gd")
+const Controls=preload("res://controls.gd")
+const Pilot=preload("res://pilot_input.gd")
+const Aftermath=preload("res://aftermath.gd")
+const Wreckage=preload("res://wreckage.gd")
+var controls
+var pilot
+var previous_mode:="hangar"
+var japanese:=false
+var wreckage
+var crash
+var ops
+var wing
+var chart
+var allies:=[]
+var records:={}
+var loadout:=0
+var guns_safe:=false
 var sky
 var fx
 var sound
@@ -48,6 +68,13 @@ var cable_mat:StandardMaterial3D
 
 func _ready():
 	seed(194503)
+	controls=Controls.new(self)
+	pilot=Pilot.new(self)
+	if not headless:
+		var cfg:=ConfigFile.new()
+		if cfg.load("user://flight_records.cfg")==OK:
+			for code in ["strike","defend","escort","recon","training","jp_strike","jp_defend","jp_escort","jp_recon","jp_training"]:
+				records[code]=clampi(int(cfg.get_value("stars",code,0)),0,3)
 	sky=Sea.new()
 	add_child(sky)
 	sky.build()
@@ -71,12 +98,35 @@ func _ready():
 	look(0.0)
 	sky.tick(0.0,cam.position)
 
-func restart(drill:bool,menu:=false):
+func carrier_name()->String:
+	return "朝凪号" if japanese else "曙光号"
+
+func record_id(id:String)->String:
+	return "jp_"+id if japanese else id
+
+func flip_side():
+	if mode!="hangar": return
+	var last:int=pilot.cursor
+	japanese=not japanese
+	restart(false,true)
+	pilot.cursor=last
+
+func restart(drill:bool,menu:=false,sortie:="strike"):
 	if world!=null: world.free()
 	world = Node3D.new()
 	add_child(world)
 	ships.clear()
 	planes.clear()
+	allies.clear()
+	pilot.cursor=0
+	crash=Aftermath.new(self)
+	wreckage=Wreckage.new()
+	world.add_child(wreckage)
+	ops=Ops.new(self,"training" if drill else sortie)
+	wing=Squadron.new(self)
+	chart=Chart.new(self)
+	loadout=0
+	guns_safe=false
 	war = Battle.new(self)
 	fx=Effects.new()
 	world.add_child(fx)
@@ -93,19 +143,11 @@ func restart(drill:bool,menu:=false):
 	rear=false
 	home=add_ship("carrier",true,Vector3.ZERO,0)
 	flagship=null
-	if not drill:
-		flagship=add_ship("carrier",false,Vector3(235,0,-5160),-0.11)
-		add_ship("battleship",false,Vector3(1120,0,-4370),-0.14)
-		add_ship("cruiser",false,Vector3(-945,0,-4520),-0.07)
-		add_ship("destroyer",false,Vector3(-500,0,-3450),-0.16)
-		add_ship("destroyer",false,Vector3(680,0,-3610),-0.08)
-		new_enemy("fighter",Vector3(-820,415,-3540),PI,1)
-		new_enemy("fighter",Vector3(680,610,-4240),PI,-1)
-		new_enemy("bomber",Vector3(-85,280,-5690),PI,1)
-		new_enemy("bomber",Vector3(232,300,-6460),PI,-1)
-	selected=home if practice else flagship
 	f=Flight.new()
+	f.japanese=japanese
 	f.respot(home,drill)
+	ops.deploy()
+	selected=ops.recommended()
 	if drill:
 		f.p += Vector3(44,12,0)
 		f.hook=0
@@ -113,7 +155,7 @@ func restart(drill:bool,menu:=false):
 		f.notify("训练  /  先按 H 放尾钩，再向左修正，或按 L 接通进场辅助",8)
 	aircraft=Frame.new()
 	world.add_child(aircraft)
-	aircraft.build("player")
+	aircraft.build("player",japanese)
 	cable_mesh=MeshInstance3D.new()
 	cable_geo=ImmediateMesh.new()
 	cable_mesh.mesh=cable_geo
@@ -132,7 +174,7 @@ func add_ship(k:String,ally:bool,pos:Vector3,angle:float):
 	var m=Marine.new()
 	world.add_child(m)
 	var ship=Ship.new()
-	ship.setup(m,k,ally,pos,angle)
+	ship.setup(m,k,ally,pos,angle,japanese)
 	ships.append(ship)
 	return ship
 
@@ -140,7 +182,7 @@ func new_enemy(k:String,pos:Vector3,yaw:float,side:float):
 	var m=Frame.new()
 	world.add_child(m)
 	var enemy=Enemy.new()
-	enemy.setup(m,k,pos,yaw,side)
+	enemy.setup(m,k,pos,yaw,side,japanese)
 	planes.append(enemy)
 	return enemy
 
@@ -148,26 +190,60 @@ func ship_down(ship):
 	fx.explode(ship.pos+Vector3.UP*ship.height,21)
 	if not ship.friendly:
 		war.sinks+=1
-		f.notify("确认击沉  /  "+ship.label,4)
-		if ship==flagship:
-			navigate=true
-			selected=home
-			f.notify("敌航母沉没  /  返回曙光号完成着舰",7)
-		elif selected==ship: pick()
+		if ops.contact: f.notify("确认击沉  /  "+ship.label,4)
+		ops.on_sink(ship)
 	else:
-		f.die("母舰沉没，任务失败")
+		f.fail("母舰沉没，任务失败")
 
-func pick():
+func open_chart():
+	if mode!="flying" or practice: return
+	pilot.cursor=0
+	mode="chart"
+	chart.scroll=0
+	sound.motor(0,false)
+	capture()
+
+func close_chart():
+	if mode!="chart": return
+	guns_safe=true
+	resume_game()
+
+func order(kind:String)->bool:
+	if practice or mode!="chart": return false
+	return wing.dispatch(kind)
+
+func apply_loadout():
+	if loadout==0:
+		f.ammo=Flight.FULL.duplicate()
+	elif loadout==1:
+		f.ammo={"gun":720,"rocket":4,"bomb":0,"torpedo":0}
+	else:
+		f.ammo={"gun":480,"rocket":2,"bomb":0,"torpedo":1}
+	war.weapon="torpedo" if loadout==2 else "rocket"
+	war.heat=0.0
+	war.overheated=false
+
+func change_loadout():
+	if practice: return
+	if f.state!="deck" or not f.brakes or f.ground_v>0.1:
+		f.notify("只可在起飞位停稳并拉起轮刹后更换挂载。")
+		return
+	loadout=(loadout+1)%3
+	apply_loadout()
+	f.notify("挂载  /  "+["混合对舰","轻装截击","低空雷击"][loadout])
+	sync_model()
+
+func pick(delta:=1):
 	var choices := []
 	for enemy in planes:
 		if not enemy.dead and not enemy.gone: choices.append(enemy)
 	for ship in ships:
-		if not ship.friendly and not ship.sinking: choices.append(ship)
+		if not ship.friendly and ops.visible_target(ship): choices.append(ship)
 	if choices.is_empty():
 		selected=home
 		navigate=true
 		return
-	selected=choices[(choices.find(selected)+1)%choices.size()]
+	selected=choices[posmod(choices.find(selected)+delta,choices.size())]
 	navigate=false
 
 func _notification(what):
@@ -175,34 +251,73 @@ func _notification(what):
 		pause_game()
 
 func pause_game():
+	pilot.cursor=0
 	mode="pause"
 	sound.motor(0,false)
 	capture()
 
 func resume_game():
+	guns_safe=true
 	mode="flying"
 	capture()
 
+func open_controls():
+	if mode not in ["flying","hangar","pause"]: return
+	previous_mode=mode
+	mode="controls"
+	sound.motor(0,false)
+	capture()
+
+func close_controls():
+	mode=previous_mode
+	guns_safe=true
+	capture()
+
+func pad_button(button:int):
+	pilot.press(button)
+
+func steering(keys:Vector2,stick:Vector2)->Vector2:
+	if controls.invert_y: stick.y=-stick.y
+	return (keys*controls.key_gain+stick*controls.pad_gain).clampf(-1.6,1.6)
+
 func choose(i:int):
+	if i==6: open_controls()
+	elif i==7: flip_side()
 	if mode=="hangar":
 		if i==0: restart(false)
-		elif i==1: restart(true)
-		elif i==2: get_tree().quit()
+		elif i>=1 and i<4: restart(false,false,Ops.IDS[i])
+		elif i==4: restart(true)
+		elif i==5: get_tree().quit()
 	elif mode=="pause":
 		if i==0: resume_game()
-		elif i==1: restart(practice)
+		elif i==1: restart(practice,false,ops.id)
 		elif i==2: restart(false,true)
 	elif mode in ["lost","clear"]:
-		if i==0: restart(practice)
+		if i==0: restart(practice,false,ops.id)
 		elif i==1: restart(false,true)
 
 func _input(ev):
 	if headless and sim_only: return
+	if mode=="controls":
+		controls.handle(ev)
+		return
+	if ev is InputEventJoypadButton:
+		if ev.pressed and ev.device==controls.joy_id(): pad_button(ev.button_index)
+		return
+	if mode=="crash":
+		if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode in [KEY_ESCAPE,KEY_ENTER,KEY_KP_ENTER]: crash.skip()
+		return
+	if ev is InputEventMouseMotion or ev is InputEventMouseButton: pilot.menu_active=false
 	if ev is InputEventMouseMotion and mode=="flying":
 		if not guidance and not rear:
-			var sensitivity:=0.42 if zoom else 1.0
-			f.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity)
+			var sensitivity:float=controls.mouse_gain*(0.42 if zoom else 1.0)
+			f.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if controls.invert_y else 1))
 	if ev is InputEventMouseButton and ev.pressed:
+		if mode=="chart":
+			if ev.button_index==MOUSE_BUTTON_LEFT: chart.click(ev.position)
+			if ev.button_index==MOUSE_BUTTON_WHEEL_UP: chart.scroll=mini(chart.scroll+1,maxi(0,ops.messages.size()-3))
+			if ev.button_index==MOUSE_BUTTON_WHEEL_DOWN: chart.scroll=maxi(0,chart.scroll-1)
+			return
 		if mode!="flying" and ev.button_index==MOUSE_BUTTON_LEFT:
 			choose(ui.button_at(ev.position))
 		elif mode=="flying":
@@ -210,6 +325,12 @@ func _input(ev):
 			if ev.button_index==MOUSE_BUTTON_WHEEL_DOWN: f.power=maxf(f.power-0.05,0)
 	if not (ev is InputEventKey and ev.pressed and not ev.echo): return
 	var key=ev.keycode
+	if key==KEY_F2:
+		open_controls()
+		return
+	if key==KEY_P and mode=="hangar":
+		flip_side()
+		return
 	if key==KEY_F3:
 		low_spec=not low_spec
 		get_viewport().msaa_3d=Viewport.MSAA_DISABLED if low_spec else Viewport.MSAA_2X
@@ -220,22 +341,34 @@ func _input(ev):
 	if key==KEY_M:
 		sound.toggle()
 		return
+	if mode=="chart":
+		if key in [KEY_ESCAPE,KEY_O]: close_chart()
+		else: chart.key(key)
+		return
+	if mode=="hangar" and key>=KEY_1 and key<=KEY_4:
+		choose(key-KEY_1)
+		return
 	if mode!="flying":
 		match key:
 			KEY_ENTER,KEY_KP_ENTER: choose(0)
-			KEY_T: if mode=="hangar": choose(1)
+			KEY_T: if mode=="hangar": choose(4)
 			KEY_R: if mode=="pause": choose(1)
 			KEY_ESCAPE:
 				if mode=="pause": resume_game()
 				elif mode!="hangar": restart(false,true)
 			KEY_BACKSPACE: if mode=="pause": restart(false,true)
 		return
+	flight_key(key)
+
+func flight_key(key:int):
 	match key:
 		KEY_ESCAPE,KEY_F1: pause_game()
 		KEY_TAB: pick()
+		KEY_O: open_chart()
+		KEY_J: change_loadout()
 		KEY_N:
 			navigate=not navigate
-			selected=home if navigate or practice else flagship
+			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
 		KEY_C: zoom=not zoom
 		KEY_L: toggle_ils()
@@ -260,6 +393,7 @@ func toggle_ils():
 	if f.gear_cmd!=1 or f.flap_cmd!=1 or f.hook_cmd!=1:
 		f.notify("进场前请放下起落架 G、襟翼 F 和尾钩 H",4)
 		return
+	ops.assisted=true
 	guidance=true
 	navigate=true
 	selected=home
@@ -271,11 +405,15 @@ func assist(_d:float):
 	var relative_speed:float = maxf(1,-f.vel.z+home.vel.z)
 	var time:float = maxf(1.0,distance/relative_speed)
 	var aim:float = clampf(-q.x*1.75/maxf(120,distance),-0.24,0.24)
-	f.target_h=aim
+	# Trim for the residual rolling moment of unevenly damaged wings.
+	f.target_h=aim-atan((f.hp.right-f.hp.left)*0.17)/(maxf(35,f.speed)*0.111)
 	var sink:float = clampf((f.p.y-17.55)/time + (f.p.y-17.55-0.079*distance)*0.085,0.8,6.7)
-	f.target_p=-asin(sink/maxf(42.0,f.speed))
+	f.target_p=-asin(sink/maxf(42.0,f.speed))+clampf((1-f.hp.tail)*0.043/(2.15*maxf(f.hp.tail,0.1)),0,0.075)
 	var feed:float = 0.24 + (f.ammo.torpedo-1)*0.022 + (f.ammo.bomb-2)*0.008 + (f.ammo.rocket-8)*0.0012
-	f.power=clampf(feed+(51.0-f.speed)*0.085,0,1)
+	var speed_ref:float=f.approach_speed()
+	feed+=(2-f.hp.left-f.hp.right)*0.23+(speed_ref-51.0)*0.006
+	feed/=maxf(0.35,0.23+0.77*f.hp.engine)
+	f.power=clampf(feed+(speed_ref-f.speed)*0.085,0,1)
 	if q.z<270 and (absf(q.x)>9 or absf(f.bank)>0.28 or f.speed>62 or f.speed<44 or absf(f.p.y-17.55-0.079*distance)>10):
 		wave_off()
 
@@ -287,56 +425,81 @@ func wave_off():
 	f.notify("进场不稳  /  全油门复飞",4)
 
 func _physics_process(d:float):
-	if sim_only or mode!="flying": return
-	if guidance and Input.is_key_pressed(KEY_SHIFT): wave_off()
-	var boost := Input.is_key_pressed(KEY_SHIFT)
-	var throttle := float(Input.is_key_pressed(KEY_W))-float(Input.is_key_pressed(KEY_S))
-	var turn := float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A))
-	var rudder := float(Input.is_key_pressed(KEY_E))-float(Input.is_key_pressed(KEY_Q))
-	var dive := float(Input.is_key_pressed(KEY_UP))-float(Input.is_key_pressed(KEY_DOWN))
-	rear=Input.is_key_pressed(KEY_Z)
-	var braking := Input.is_key_pressed(KEY_B)
-	if guidance: turn=0; rudder=0; dive=0; throttle=0
-	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): war.shoot()
-	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_SPACE): war.drop()
-	simulate(d,throttle,turn,rudder,dive,boost,braking)
+	if sim_only: return
+	if mode=="crash":
+		# Fast forward still integrates every collision at the normal physics rate.
+		var times:=1
+		if crash.impact_time<0: times=8 if crash.accelerating else (4 if f.p.y>380 or crash.age>9.0 else 1)
+		for i in times:
+			if mode!="crash": break
+			simulate(d)
+			if crash.impact_time>=0: break
+	elif mode=="flying": pilot.tick(d)
+
+func airborne_units(d:float):
+	if not combat: return
+	wing.step(d)
+	for a in planes: a.update(d,self)
 
 func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false,braking:=false):
 	frames+=1
 	t+=d
 	seconds+=d
+	if mode=="crash":
+		for s in ships: s.update(d,self)
+		airborne_units(d)
+		war.step(d)
+		crash.step(d)
+		wreckage.step(d,fx)
+		fx.step(d,ships,cam.position)
+		return
 	if guidance: assist(d)
 	if f.launches>0 and not practice: combat=true
 	for s in ships: s.update(d,self)
+	if not combat and not practice:
+		# Keep deferred air formations relative to the flight deck before the first launch.
+		for a in planes+allies:
+			if a.gone or a.dead: continue
+			a.pos+=home.vel*d
+			a.model.position=a.pos
+
+	var old:Vector3=f.p
+	var contact:=[]
 	var before:String = f.state
 	f.step(d,home,throttle,turn,rudder,dive,boost,braking)
 	if before=="air" and f.state!="air": guidance=false
-	if before!="air" and f.state=="air" and not practice and not flagship.sinking:
+	if before=="service" and f.state=="deck": apply_loadout()
+	if before!="air" and f.state=="air" and not practice and not ops.done:
 		navigate=false
-		selected=flagship
+		if selected==home or not ops.visible_target(selected): selected=ops.recommended()
 	if f.state=="wire" and before!="wire": sound.play("wire")
 	if combat:
-		for a in planes: a.update(d,self)
-		if selected in planes and selected.dead: pick()
+		airborne_units(d)
+		if selected in planes and (selected.dead or selected.gone): selected=ops.recommended()
 		if f.state=="air":
-			for s in ships:
-				if s.friendly or s.sinking or f.p.y>58: continue
-				if s.segment(f.p-f.vel*d,f.p,1.45).size()>0: f.die("与敌舰相撞")
-		if not home.usable() and not home.sinking: f.die("母舰飞行甲板失去作业能力")
+			contact=crash.sweep(old,f.p,d,false)
+			if not contact.is_empty(): f.die("撞上敌舰")
+		if not home.usable() and not home.sinking: f.fail("母舰飞行甲板失去作业能力")
 	war.step(d)
+	ops.tick(d)
 	smoke_t-=d
 	if f.hp.engine<0.55 and smoke_t<=0:
 		fx.smoke(f.p-f.body.z*2.2,1.1,f.hp.engine<=0.15)
 		smoke_t=0.1
 	sync_model()
-	fx.step(d,ships,cam.position)
 	if f.state=="dead":
-		mode="lost"
-		sound.play("boom",0.8)
-		capture()
-	elif (practice and f.state=="deck" and f.recoveries>0) or (not practice and flagship.sinking and f.state=="parked"):
+		pilot.cursor=0
+		if f.mission_failed:
+			mode="lost"
+			capture()
+		else: crash.begin(old,d,contact)
+	elif f.recoveries>0 and ((practice and f.state=="deck") or (not practice and ops.done and (f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05)))):
+		pilot.cursor=0
+		ops.grade()
 		mode="clear"
 		capture()
+	wreckage.step(d,fx)
+	fx.step(d,ships,cam.position)
 
 func sync_model():
 	aircraft.transform=Transform3D(f.body,f.p)
@@ -357,13 +520,16 @@ func sync_model():
 func _process(d:float):
 	if sim_only: return
 	if mode=="hangar": menu_time+=d
-	if mode=="flying" or mode=="hangar":
+	if mode in ["flying","hangar","crash"]:
 		look(d)
 		sky.tick(t if mode!="hangar" else menu_time,cam.position)
 	sound.motor(f.rpm,mode=="flying" and f.state!="service" and f.hp.engine>0)
 	ui.queue_redraw()
 
 func look(d:float):
+	if mode=="crash":
+		crash.look(d)
+		return
 	cockpit.visible = (view==1 and not rear and mode!="hangar")
 	cam.near=0.12 if cockpit.visible else 0.32
 	if cockpit.visible: cockpit.update_gauges(f.speed,f.p.y,f.power,f.bank,f.heading,f.vel.y)

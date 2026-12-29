@@ -1,7 +1,9 @@
 extends RefCounted
 # Projectiles are integrated in world space. Each frame tests a swept segment.
+const Muzzle=preload("res://muzzle.gd")
 var g
 var shots := []
+var _flashes := []
 var cooldown := 0.0
 var heavy_cd := 0.0
 var heat := 0.0
@@ -11,6 +13,8 @@ var last_hit := ""
 var weapon := "rocket"
 var cannon_count := 0
 var sinks := 0
+var allied_hits := 0
+var allied_ship_hits := {}
 const AMMO = {"gun":"20 mm 机炮","rocket":"127 mm 火箭","bomb":"250 kg 航弹","torpedo":"航空鱼雷"}
 const DAMAGE = {"left":"左翼","right":"右翼","engine":"发动机","tail":"尾翼","gear":"起落架","hook":"尾钩","fuel":"油箱","guns":"机炮"}
 
@@ -18,13 +22,21 @@ func _init(game):
 	g = game
 
 func spawn(k:String, pos:Vector3, v:Vector3, team:int, life:float):
-	var shot := {"k":k,"pos":pos,"v":v,"team":team,"life":life,"wet":false,"travel":0.0,"trail":0.0}
+	var shot := {"k":k,"pos":pos,"v":v,"team":team,"life":life,"wet":false,"travel":0.0,"trail":0.0,"wingman":false}
 	shot.model = g.fx.tracer(k)
 	shot.model.position = pos
 	shots.append(shot)
 	return shot
 
 func gun_dir() -> Vector3: return -g.f.body.z
+
+func muzzle(aircraft:Node3D, player:=false)->Vector3:
+	var node=aircraft.get_node_or_null("MuzzleFlash")
+	if node==null:
+		node=Muzzle.new()
+		aircraft.add_child(node)
+	if not node.visible: _flashes.append(node)
+	return node.trigger(aircraft,player)
 
 func shoot():
 	var f = g.f
@@ -37,12 +49,10 @@ func shoot():
 		f.notify("机炮过热  /  等待冷却")
 	f.ammo.gun -= 1
 	cannon_count += 1
-	var side := 1 if cannon_count%2==0 else -1
-	var offset:Vector3 = f.body*Vector3(side*2.62,-0.21,-2.4)
+	var offset:Vector3 = f.body*muzzle(g.aircraft,true)
 	var point:Vector3 = f.p+offset
 	var dir := gun_dir() + Vector3(randf_range(-0.003,0.003),randf_range(-0.003,0.003),0) - offset/420.0
 	spawn("gun",point,dir.normalized()*810+f.vel,0,2.1)
-	g.fx.flash(point,0.47)
 	g.sound.play("gun",0.61)
 
 func fish_ok() -> bool:
@@ -90,7 +100,7 @@ func naval_fire(s,d:float):
 		var best
 		for a in g.planes:
 			var dist:float = a.pos.distance_to(s.pos)
-			if not a.dead and dist<nearest:
+			if not a.dead and not a.gone and dist<nearest:
 				best = a
 				nearest = dist
 		if best!=null:
@@ -100,6 +110,8 @@ func naval_fire(s,d:float):
 				var origin:Vector3 = s.pos+Vector3(-14,15,-28)
 				spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
 		return
+	# Suppress blind launches, ship position leaks and remote artillery until contact.
+	if not g.ops.contact: return
 	if s.kind=="carrier" and s.usable() and s.parts.bridge>0 and s.reserve>0:
 		s.launch_clock -= d
 		if s.launch_clock<=0:
@@ -109,22 +121,31 @@ func naval_fire(s,d:float):
 			a.launched = true
 			g.f.notify("敌航母放飞增援战斗机",2.7)
 	var f=g.f
-	s.target = f.p
-	var range_air:float = s.pos.distance_to(f.p)
+	var range_air:float = s.pos.distance_to(f.p) if f.state=="air" else INF
 	var range_ship:float = s.pos.distance_to(g.home.pos)
-	if s.aa_clock<=0 and s.parts.aa>0 and range_air<1920 and f.state=="air":
+	var aa_point:Vector3 = f.p
+	var aa_vel:Vector3 = f.vel
+	for ally in g.allies:
+		if ally.gone or ally.dead or ally.staged: continue
+		var dist:float = s.pos.distance_to(ally.pos)
+		if dist<range_air:
+			aa_point = ally.pos
+			aa_vel = ally.vel
+			range_air = dist
+	s.target = aa_point if range_air<1920 else g.home.pos
+	if s.aa_clock<=0 and s.parts.aa>0 and range_air<1920:
 		var mult := 1.0 if s.parts.bridge>0 else 2.4
 		s.aa_clock = s.SPEC[s.kind][4]*mult/maxf(0.5,s.parts.aa)*randf_range(0.75,1.2)
-		var side := 1 if s.local(f.p).x>0 else -1
+		var side := 1 if s.local(aa_point).x>0 else -1
 		var src:Vector3 = s.pos+s.course*Vector3(side*s.beam*0.42,s.height+1.4,randf_range(-s.length*0.31,s.length*0.31))
 		var flak:bool = range_air>530
-		var v := intercept(src,f.p,f.vel,460,(29.0 if flak else 19.0)*mult)
+		var v := intercept(src,aa_point,aa_vel,460,(29.0 if flak else 19.0)*mult)
 		spawn("flak" if flak else "aa",src,v,2,range_air/460.0 if flak else 2.0)
 		g.fx.flash(src,1.32)
 	if s.gun_clock<=0 and s.parts.guns>0 and range_ship<(6100 if s.kind=="battleship" else 3200):
 		s.gun_clock = (34 if s.kind=="battleship" else 43)*(1 if s.parts.bridge>0 else 2)
 		var source:Vector3 = s.pos+s.course*Vector3(15 if s.kind=="carrier" else 0,s.height+4,-s.length*0.27)
-		var t:float = range_ship/421.0
+		var t:float = maxf(range_ship/421.0,0.25)
 		var goal:Vector3 = g.home.pos+g.home.vel*t+Vector3(randf_range(-103,103),11,randf_range(-178,178))
 		var v:Vector3 = (goal-source)/t+Vector3.UP*4.905*t
 		spawn("shell",source,v,2,t+4)
@@ -136,6 +157,10 @@ func intercept(origin:Vector3, point:Vector3, v:Vector3, speed:float, spread:flo
 	return (lead-origin+Vector3(randf_range(-spread,spread),randf_range(-spread,spread),randf_range(-spread,spread))).normalized()*speed
 
 func step(d:float):
+	for i in range(_flashes.size()-1,-1,-1):
+		var flash=_flashes[i]
+		if is_instance_valid(flash): flash.advance(d)
+		if not is_instance_valid(flash) or not flash.visible: _flashes.remove_at(i)
 	hit_time -= d
 	heavy_cd -= d
 	cooldown -= d
@@ -166,36 +191,57 @@ func advance(s,d:float) -> bool:
 	elif k=="rocket" and s.trail<=0 and s.life>4.8:
 		s.trail = 0.034
 		g.fx.smoke(a,0.8,false,true)
-	if s.team!=2:
+	if s.team!=2 and k in ["gun","escort","rocket"]:
 		for plane in g.planes:
-			if plane.dead or halfway.distance_squared_to(plane.pos)>650: continue
+			if plane.dead or plane.gone or halfway.distance_squared_to(plane.pos)>650: continue
 			var closest := Geometry3D.get_closest_point_to_segment(plane.pos,a,b)
 			var pt:Vector3 = plane.model.basis.transposed()*(closest-plane.pos)
 			var scale := 1.53 if plane.bomber else 1.0
 			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<8.5):
 				plane.hit(closest,k,s.team==0,g)
+				if plane.dead and s.team==1 and s.wingman:
+					g.wing.kills+=1
+					g.ops.radio("友军  /  击落敌方"+plane.label)
 				if s.team==0:
 					hit_time = 0.24
 					last_hit = plane.label+"  命中"
 				g.fx.flash(closest,1.7)
 				return true
-	if k in ["enemy","flak","aa"]:
+	if s.team==2 and k in ["enemy","flak","aa"]:
 		var nearest := Geometry3D.get_closest_point_to_segment(g.f.p,a,b)
 		var dist:float = nearest.distance_to(g.f.p)
 		if k=="flak" and s.life<=0:
 			g.fx.explode(b,5.6,true)
 			if b.distance_to(g.f.p)<26: damage_pilot(b,0.095)
+			for ally in g.allies:
+				if ally.dead or ally.gone or ally.staged: continue
+				if b.distance_to(ally.pos)<26: ally.hit(b,k,g)
 			return true
-		if dist < (6.1 if k=="enemy" else 7.1):
-			damage_pilot(nearest,0.14 if k=="enemy" else 0.16)
+		var radius:=6.1 if k=="enemy" else 7.1
+		# Resolve a physical round against only the first aircraft it crosses.
+		var hit=null
+		var first:=INF
+		if g.f.state=="air" and dist<radius:
+			hit=g.f
+			first=nearest.distance_squared_to(a)
+		for ally in g.allies:
+			if ally.dead or ally.gone or ally.staged or halfway.distance_squared_to(ally.pos)>650: continue
+			var near:=Geometry3D.get_closest_point_to_segment(ally.pos,a,b)
+			if near.distance_to(ally.pos)<radius and near.distance_squared_to(a)<first:
+				hit=ally
+				first=near.distance_squared_to(a)
+				nearest=near
+		if hit!=null:
+			if hit==g.f: damage_pilot(nearest,0.14 if k=="enemy" else 0.16)
+			else: hit.hit(nearest,k,g)
 			return true
-	if minf(a.y,b.y)<54 and (s.team==0 or k in ["raid","shell"]):
+	if minf(a.y,b.y)<54 and (s.team==0 or k in ["raid","shell","bomb","torpedo"]):
 		for ship in g.ships:
 			if ship.friendly!=(s.team==2) or ship.sinking: continue
 			var hit:Array = ship.segment(a,b,0.05 if k=="gun" else 0.42)
 			if hit.is_empty(): continue
 			if k=="torpedo" and (not s.wet or s.travel<170):
-				g.f.notify("鱼雷未完成解保  /  入水后需航行 170 m")
+				if s.team==0: g.f.notify("鱼雷未完成解保  /  入水后需航行 170 m")
 				g.fx.splash(b,3)
 				return true
 			var where:Vector3 = hit[1]
@@ -207,7 +253,12 @@ func advance(s,d:float) -> bool:
 			else: g.fx.flash(contact,1.1)
 			if ship.friendly:
 				g.f.notify("母舰中弹  /  "+ship.CNAME[hit[0]],2.4)
-			else:
+				if k=="torpedo": g.ops.radio("曙光号  /  遭鱼雷命中，损管组堵漏中")
+			elif s.team==1:
+				allied_hits+=1
+				allied_ship_hits[ship]=int(allied_ship_hits.get(ship,0))+1
+				if g.ops.contact: g.ops.radio("攻击队  /  命中"+ship.label+"的"+ship.CNAME[hit[0]])
+			elif g.ops.contact:
 				hit_time = 0.48 if k=="gun" else 2.4
 				last_hit = ship.label+" · "+ship.CNAME[hit[0]]+" 中弹"
 				if lost.size()>0:
@@ -222,7 +273,7 @@ func advance(s,d:float) -> bool:
 			s.pos.y = -0.57
 			s.v.y = 0
 			s.v = s.v.normalized()*26
-			s.life = 99.0
+			s.life = 55.0 if s.team==2 else 99.0
 			g.fx.splash(b,2.5)
 			return false
 		g.fx.splash(b,0.62 if k in ["gun","aa","enemy","escort"] else 4.5)

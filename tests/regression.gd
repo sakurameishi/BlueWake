@@ -60,6 +60,8 @@ func run():
 	test_attack()
 	await draw_state()
 	await test_controls()
+	test_navigation()
+	await test_command()
 	game.sound.toggle()
 	check(game.sound.sounds.size()==7,"Offline engine and SFX synthesis")
 	game.sound.toggle()
@@ -278,3 +280,127 @@ func test_controls():
 	press(KEY_ESCAPE)
 	press(KEY_ENTER)
 	check(not game.practice and game.f.state=="deck" and game.f.brakes and game.mode=="flying","New mission reset")
+
+func test_navigation():
+	var f=game.f
+	f.state="air"
+	f.p=Vector3(0,700,0)
+	f.speed=130
+	f.flaps=0
+	f.flap_cmd=0
+	f.gear=0
+	f.gear_cmd=0
+	var turns_forward:=true
+	for i in 900:
+		var last:float=f.heading
+		f.step(STEP,game.home,0,1.0,0,0,true,false)
+		if wrapf(f.heading-last,-PI,PI)<-0.0001: turns_forward=false
+	check(turns_forward and f.state=="air","Holding D never reverses an extended bank")
+	game.restart(false)
+	game.flagship.sinking=true
+	game.ship_down(game.flagship)
+	press(KEY_N)
+	check(game.selected!=game.flagship,"Navigation cannot reselect a sunken carrier")
+	var target=game.planes[0]
+	target.gone=true
+	target.pos=game.home.pos+Vector3.UP*250
+	game.home.aa_clock=0
+	game.war.naval_fire(game.home,STEP)
+	check(game.war.shots.is_empty(),"No AA fire at despawned aircraft")
+
+func mouse(code,p):
+	var ev:=InputEventMouseButton.new()
+	ev.button_index=code
+	ev.pressed=true
+	ev.position=p
+	game.sim_only=false
+	game._input(ev)
+	game.sim_only=true
+
+func test_command():
+	for k in 4:
+		game.restart(false,true)
+		press(KEY_1+k)
+		check(game.mode=="flying" and game.ops.id==game.Ops.IDS[k],"Hangar shortcut "+str(k+1))
+		press(KEY_O)
+		await draw_state()
+		check(game.mode=="chart" and game.t==0 and game.f.brakes,"Frozen planning map "+str(k+1))
+		press(KEY_ESCAPE)
+		press(KEY_ESCAPE)
+		game.choose(1)
+		check(game.ops.id==game.Ops.IDS[k] and game.mode=="flying","Retry preserves mission "+str(k+1))
+	press(KEY_J)
+	check(game.loadout==1 and game.f.ammo.gun==720 and game.f.ammo.torpedo==0,"Deck interceptor loadout")
+	press(KEY_J)
+	check(game.loadout==2 and game.f.ammo.bomb==0 and game.war.weapon=="torpedo","Deck torpedo loadout")
+	press(KEY_B)
+	press(KEY_J)
+	check(game.loadout==2,"No loadout changes with brakes off")
+	press(KEY_B)
+	press(KEY_O)
+	var hidden=game.chart.map_point(game.flagship.pos)
+	check(not game.ops.contact and game.chart.target_at(hidden)!=game.flagship and not game.ops.visible_target(game.flagship),"Search sector conceals unknown ship")
+	check(not game.order("strike") and game.wing.bombs==8,"Blind strike refused")
+	mouse(MOUSE_BUTTON_LEFT,game.chart.button_rect(2).get_center())
+	check(game.wing.fighters==5 and game.allies.size()==1 and game.allies[0].staged,"Scout order and stock")
+	check(not game.order("cap") and game.wing.fighters==5,"Busy deck prevents double dispatch")
+	press(KEY_5)
+	check(game.wing.fighters==6 and game.wing.deck_cd==0 and game.allies[0].gone,"Cancelling a preflight order frees deck")
+	press(KEY_1)
+	check(game.wing.fighters==4,"Air patrol costs two ready fighters")
+	press(KEY_5)
+	mouse(MOUSE_BUTTON_WHEEL_UP,Vector2(150,713))
+	check(game.chart.scroll==1,"Radio log scroll")
+	await draw_state()
+	mouse(MOUSE_BUTTON_LEFT,game.chart.CLOSE.get_center())
+	check(game.mode=="flying" and game.guns_safe,"Chart closes without accidental gunfire")
+	for i in 7:
+		press(KEY_TAB)
+		check(game.selected not in game.ships or game.selected==game.home,"No map leak on Tab "+str(i))
+	game.combat=true
+	game.f.state="air"
+	game.f.p=game.flagship.pos+Vector3(0,340,1350)
+	game.ops.tick(STEP)
+	check(game.ops.contact and game.ops.spotted_self and game.selected==game.flagship,"Personal visual identification")
+	press(KEY_O)
+	var choice=game.ships[2]
+	mouse(MOUSE_BUTTON_LEFT,game.chart.map_point(choice.pos))
+	check(game.selected==choice,"Pick a specific contact on chart")
+	press(KEY_4)
+	check(game.wing.bombs==4 and game.wing.bombers==2 and game.allies[-1].target==choice,"Fly against designated ship with finite ammunition")
+	press(KEY_5)
+	check(game.wing.bombs==8 and game.wing.bombers==4,"Unspent stores recovered")
+	game.restart(false,false,"escort")
+	for a in game.allies: a.dead=true
+	game.f.state="air"
+	game.f.launches=1
+	game.f.p=Vector3(0,400,750)
+	game.simulate(STEP)
+	check(game.mode=="lost" and "远征队" in game.f.reason,"Escort fails on protected squadron loss")
+	game.restart(false,false,"escort")
+	for a in game.allies:
+		a.gone=true
+		a.landed=true
+	game.combat=true
+	game.ops.tick(STEP)
+	check(game.f.state=="dead","Escort cannot stall after both aircraft abort")
+	game.restart(false,false,"defend")
+	game.combat=true
+	game.ops.wave=3
+	game.ops.attackers=[{"dead":true},{"dead":true}]
+	var torpedo=game.war.spawn("torpedo",Vector3(0,4,-260),Vector3.BACK*26,2,20)
+	game.ops.tick(STEP)
+	check(not game.ops.done,"Live ordnance holds defense open")
+	torpedo.life=0
+	game.war.step(STEP)
+	game.ops.tick(STEP)
+	check(game.ops.done and game.mode!="clear","Threat cleared requires actual recovery")
+	game.restart(false,false,"recon")
+	game.flagship.sinking=true
+	game.ship_down(game.flagship)
+	check(not game.ops.done and not game.ops.contact,"Unconfirmed sinking does not bypass reconnaissance")
+	game.combat=true
+	game.f.state="air"
+	game.f.p=game.flagship.pos+Vector3(0,340,1200)
+	game.ops.tick(STEP)
+	check(game.ops.done and game.ops.contact,"Recon can verify a wreck and return")

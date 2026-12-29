@@ -10,6 +10,11 @@ var body := Basis.IDENTITY
 var heading := 0.0
 var pitch := 0.0
 var bank := 0.0
+var roll_rate := 0.0
+var pitch_rate := 0.0
+var yaw_rate := 0.0
+var japanese := false
+var mission_failed := false
 var target_h := 0.0
 var target_p := 0.0
 var speed := 0.0
@@ -46,6 +51,10 @@ func respot(home, practice := false):
 	p = home.pos + Vector3(0, HEIGHT, 107)
 	pitch = 0
 	bank = 0
+	roll_rate = 0
+	pitch_rate = 0
+	yaw_rate = 0
+	mission_failed = false
 	heading = 0
 	target_h = 0
 	target_p = 0
@@ -98,6 +107,11 @@ func hurt(section: String, amount: float):
 	elif hp[section] <= 0.0 and section == "engine":
 		notify("发动机停车  /  仅能滑翔")
 
+func fail(why:String):
+	if state == "dead": return
+	mission_failed = true
+	die(why)
+
 func die(why:String):
 	if state == "dead": return
 	state = "dead"
@@ -133,10 +147,10 @@ func operate(key, home):
 
 func point(dx:float, dy:float):
 	if state != "air" and state != "deck": return
-	target_h = wrapf(target_h + dx * 0.0021, -PI, PI)
-	target_p = clampf(target_p - dy * 0.00165, -1.16, 1.16)
-	target_h = heading + clampf(wrapf(target_h - heading, -PI, PI), -1.30, 1.30)
-	target_p = clampf(target_p, pitch - 0.59, pitch + 0.59)
+	target_h = wrapf(target_h + dx * 0.00168, -PI, PI)
+	target_p = clampf(target_p - dy * 0.00133, -1.16, 1.16)
+	target_h = heading + clampf(wrapf(target_h - heading, -PI, PI), -0.89, 0.89)
+	target_p = clampf(target_p, pitch - 0.47, pitch + 0.47)
 
 func attitude():
 	var incidence := (0.018 + 0.068 * flaps) * clampf(58.0 / maxf(speed, 35), 0.25, 1.0)
@@ -145,6 +159,12 @@ func attitude():
 
 func forward() -> Vector3:
 	return Vector3(sin(heading) * cos(pitch),sin(pitch),-cos(heading) * cos(pitch))
+
+func approach_speed() -> float:
+	# Wings-level reference in the landing configuration plus a lift margin.
+	var weight:float=38.4+1.5*ammo.torpedo+0.6*ammo.bomb+0.11*ammo.rocket
+	var wing_lift:float=0.54+0.23*(hp.left+hp.right)
+	return clampf(1.18*weight/sqrt(wing_lift),51.0,61.0)
 
 func stall_speed() -> float:
 	return (45.8 - 7.4*flaps + 1.5*ammo.torpedo + 0.6*ammo.bomb + 0.11*ammo.rocket) / sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
@@ -169,7 +189,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	var drag:float = 0.0002*speed*speed + 0.40 + (0.47*gear + 0.77*flaps + 0.21*ammo.torpedo + 0.082*ammo.bomb + 0.012*ammo.rocket)*(speed/60.0) + (2-hp.left-hp.right)*1.7
 	if state != "air":
 		if home.sinking:
-			die("母舰沉没")
+			fail("母舰沉没")
 			return
 		p += home.vel*d
 		var z0:float = p.z - home.pos.z
@@ -223,22 +243,39 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		attitude()
 		return
 	since_launch += d
-	target_h = wrapf(target_h + turn * 0.73*d + rudder*0.24*d,-PI,PI)
-	target_p = clampf(target_p+dive*0.46*d,-1.16,1.16)
+	# Point commands are a desired flight path. No device directly rotates the airframe.
+	if turn!=0 or rudder!=0:
+		var lead:=wrapf(target_h-heading,-PI,PI)
+		target_h=heading+clampf(lead+(turn*0.52+rudder*0.13)*d,-0.42,0.42)
+	if dive!=0:
+		target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
+	var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
+	var wing:float=0.40+0.30*(hp.left+hp.right)
+	var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
+	var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
 	var error := wrapf(target_h-heading,-PI,PI)
-	var lim := lerpf(0.48,1.31,clampf((speed-42)/41,0,1))
-	roll_cmd = clampf(error * 3.0, -1, 1)
-	# Unload the turn as airspeed falls. The pilot can still stall by climbing or cutting power.
+	var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
+	# Reserve some lift for the wing loading at this bank angle.
 	var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
 	lim = minf(lim,acos(clampf(pow(1.07*vs_level/maxf(speed,20.0),2),0.0,0.97)))
-	var want_bank:float = clampf(atan(error * speed * 0.17)+(hp.right-hp.left)*0.17,-lim,lim)
-	bank = move_toward(bank, want_bank, d * minf(1.94, absf(want_bank-bank)*4.8 + 0.015) * (0.48 + 0.26*(hp.left+hp.right)))
-	heading = wrapf(heading + (9.81*tan(bank)/maxf(speed,32.0) + rudder*0.092)*d,-PI,PI)
+	var turn_rate:=9.81*tan(bank)/maxf(speed,32.0)
+	var want_bank:float=clampf(atan((error-0.32*turn_rate)*speed*0.111)+(hp.right-hp.left)*0.17,-lim,lim)
+	var target_roll:=clampf((want_bank-bank)*3.15,-1.15*response,1.15*response)
+	roll_rate=move_toward(roll_rate,target_roll,2.5*response*d)
+	bank=clampf(bank+roll_rate*d,-1.27,1.27)
+	roll_cmd=clampf(target_roll*1.4,-1,1)
+	yaw_rate=move_toward(yaw_rate,clampf(rudder,-1,1)*0.055*control*hp.tail,d*0.15)
+	heading=wrapf(heading+(turn_rate+yaw_rate)*d,-PI,PI)
 	stall = clampf((stall_speed()-speed)/11.0,0,1)
 	pitch_cmd = clampf((target_p-pitch)*4,-1,1)
-	var command:float = clampf((target_p-pitch)*2.9, -0.54,0.53)*hp.tail
-	pitch = clampf(pitch + (command*(1.0-0.85*stall) - stall*0.51 - (1-hp.tail)*0.043)*d,-1.28,1.25)
-	speed = clampf(speed + d * (thrust - drag - 9.81*sin(pitch) - (0.7+2.4*stall)*absf(tan(bank))*0.43 - (5.6 if airbrake else 0.0)),12,203)
+	# Elevator authority and acceleration remain bounded, even with high input gain.
+	var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
+	var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
+	pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))
+	pitch=clampf(pitch+pitch_rate*d,-1.28,1.25)
+	# Induced drag rises with the square of the load factor (n² - 1 = tan² bank).
+	var induced:=pow(tan(bank),2)*(0.32+0.13*load_fraction+stall*0.72)*clampf(pow(90/maxf(speed,32.0),2),0.5,1.6)
+	speed=clampf(speed+d*(thrust-drag-9.81*sin(pitch)-induced-(5.6 if airbrake else 0.0)),12,203)
 	vel = forward()*speed
 	vel.y -= stall * 8
 	p += vel*d
@@ -259,6 +296,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				state = "rollout"
 				p.y = HEIGHT
 				bank = 0
+				roll_rate = 0
+				pitch_rate = 0
+				yaw_rate = 0
 				heading = 0
 				pitch = 0
 				target_h = 0

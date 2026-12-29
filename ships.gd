@@ -88,7 +88,12 @@ func build(kind: String, friendly: bool) -> void:
 		var node := MeshInstance3D.new()
 		node.mesh = data[0]
 		node.position = data[1]
-		if data[2] == "wires":
+		if data[2] == "flight_surface":
+			# Receive aircraft and island shadows, but never sample shadows
+			# from this same horizontal plane at grazing angles.
+			node.name = "FlightDeck"
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif data[2] == "wires":
 			node.name = "ArrestingWires"
 			node.visible = _wires.is_empty()
 			_wires.append(node)
@@ -334,14 +339,21 @@ func _flight_deck() -> void:
 	var ochre := Color("d6ad58") if _ally else white
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2484
-	image.fill(wood.darkened(0.20))
-	for row in range(0,4064,4):
+	# Vary the board widths and stagger end joints. A continuous dark
+	# seam at a fixed texel interval aliases badly along the runway.
+	image.fill(wood)
+	var row := 0
+	while row < image.get_height():
+		var board := mini(image.get_height()-row,rng.randi_range(4,6))
 		var edge := 0
-		while edge < 544:
-			var next := mini(544, edge + rng.randi_range(82,226))
-			var grain := wood.lightened(rng.randf_range(0.0,0.07)).darkened(rng.randf_range(0.0,0.11))
-			image.fill_rect(Rect2i(edge, row, maxi(0,next-edge-1), 3), grain)
+		while edge < image.get_width():
+			var next := mini(image.get_width(),edge + rng.randi_range(82,226))
+			var grain := wood.lightened(rng.randf_range(0.0,0.022)).darkened(rng.randf_range(0.0,0.025))
+			image.fill_rect(Rect2i(edge,row,next-edge,board),grain)
+			image.fill_rect(Rect2i(edge,row,next-edge,1),grain.darkened(rng.randf_range(0.009,0.031)))
+			image.fill_rect(Rect2i(edge,row,1,board),grain.darkened(0.069))
 			edge = next
+		row += board
 	for side: float in SIDES:
 		_paint(image, side*16.28, 0, 1.42, 254, RIM)
 		_paint(image, side*15.55, 0, 0.25, 254, white)
@@ -383,9 +395,9 @@ func _flight_deck() -> void:
 			_paint(image, 5.64, z-2.38, 1.4, 4.76, white)
 			_paint(image, 1.36, z+2.38, 1.4, 4.76, white)
 	else:
-		for row in range(-166,167):
-			var radius := sqrt(166.0*166.0 - row*row)/16.0
-			_paint(image, 0, -106+row/16.0, radius*2, 0.063, RED)
+		for offset in range(-166,167):
+			var radius := sqrt(166.0*166.0 - offset*offset)/16.0
+			_paint(image, 0, -106+offset/16.0, radius*2, 0.063, RED)
 		for i in range(-7,8):
 			_paint(image, i*2.03, 116, 0.98, 12.0, white)
 			_paint(image, i*2.03+1.0, 116, 1.03, 12.0, RED)
@@ -400,7 +412,8 @@ func _flight_deck() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = ImageTexture.create_from_image(image)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	mat.roughness = 0.84
+	mat.texture_repeat = false
+	mat.roughness = 0.93
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-17,16,127),Vector3(17,16,127),Vector3(17,16,-127),Vector3(-17,16,-127)])
@@ -410,7 +423,17 @@ func _flight_deck() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	mesh.surface_set_material(0,mat)
-	_buffers.append([mesh, Vector3.ZERO, "", 0.0])
+	_buffers.append([mesh, Vector3.ZERO, "flight_surface", 0.0])
+	# Close the sides and underside of this slab, sharing its exact upper
+	# outline. No second top face directly underneath the painted surface.
+	var corners: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var down := Vector3.DOWN * 1.60
+	var fascia := _tint.darkened(0.2)
+	for i in 4:
+		var a := corners[i]
+		var b := corners[(i+1)%4]
+		_face(a+down,b+down,b,a,fascia)
+	_face(corners[3]+down,corners[2]+down,corners[1]+down,corners[0]+down,fascia.darkened(0.19))
 
 func _carrier() -> void:
 	_flight_deck()
@@ -419,7 +442,6 @@ func _carrier() -> void:
 	for side: float in SIDES:
 		_zone("magazine",Vector3(0,11.2,side*79.75), Vector3(27,6.4,54.5))
 		_zone("bow" if side < 0 else "stern",Vector3(0,11.2,side*113),Vector3(17.5,6.4,12))
-	_box(Vector3(0,15.18,0), Vector3(34,1.57,254), _tint.darkened(0.2))
 	_box(Vector3(0,11.2,0), Vector3(27,6.46,212), _tint)
 	_box(Vector3(0,11,0), Vector3(17,7.1,238), _tint.darkened(0.19))
 	for side: float in SIDES:
@@ -464,7 +486,8 @@ func _carrier() -> void:
 	var c := Vector3(15.6,16,-8.0)
 	_begin("bridge", c)
 	_zone("bridge", c+Vector3(0,7.7,0), Vector3(7.2,15.4,31.0))
-	_box(c+Vector3(0,3.0,0),Vector3(6.9,6,31),_tint)
+	# Recess the bridge footing into the slab instead of sharing deck depth.
+	_box(c+Vector3(0,2.84,0),Vector3(6.9,6.32,31),_tint)
 	for level in 3:
 		_windows(c+Vector3(0,7.0+level*2.3,-8.1+level*1.1), 7.1-level*0.43,2.21,14.1-level*1.76)
 	_box(c+Vector3(0,8.18,12),Vector3(6.3,4.35,6.3),STEEL)
