@@ -1,8 +1,11 @@
 extends RefCounted
 # Player objectives and intelligence are kept separate from flight / damage.
 const IDS := ["strike","defend","escort","recon","fleet"]
-const NAMES := {"strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
+const LAND := ["iwo","okinawa"]
+const NAMES := {"iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
+	"iwo":"黑沙滩登陆，争夺元山机场与北部高地",
+	"okinawa":"穿过沿海村落，争夺谷地与首里防线",
 	"strike":"击沉敌方航母，挂索归舰",
 	"defend":"抵御三波空袭，击落至少两架攻击机",
 	"escort":"护送轰炸机完成攻击，掩护撤离",
@@ -11,6 +14,8 @@ const BRIEF := {
 	"training":"修正航迹，完成挂索与甲板整备"
 }
 const HINT := {
+	"iwo":"O 打开陆战图，指挥装甲推进，呼叫舰炮开辟通道。",
+	"okinawa":"房屋和石墙会阻挡射击。炸开缺口，改变地面交火。",
 	"strike":"沿舰身方向投弹，或从侧面投雷攻击轮机。",
 	"defend":"打开战术图派出巡逻机，优先截击低空雷击机。",
 	"escort":"保护蓝色双菱形标记的两架轰炸机，至少护回一架。",
@@ -18,7 +23,7 @@ const HINT := {
 	"fleet":"可绕过护航圈直袭旗舰。按 O 查看炮战和鱼雷航迹。",
 	"training":"按 H 放尾钩，可用 L 修正下滑线。停稳后按 R 整备。"
 }
-const BONUS := {"strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"双机均完成撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
+const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"双机均完成撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
 var g
 var id:String
 var title:String
@@ -66,6 +71,9 @@ func radio(text:String):
 
 func deploy():
 	if id=="training": return
+	if id in LAND:
+		g.land.deploy(g,id)
+		return
 	if id=="fleet":
 		g.fleet.deploy()
 		radio("旗舰决战  /  可绕过护航圈直袭敌航母，击沉后返舰。")
@@ -117,11 +125,13 @@ func deploy():
 
 func visible_target(unit)->bool:
 	if unit==null: return false
+	if unit==g.land: return not done
 	if unit in g.ships: return not unit.sinking and (unit.friendly or contact)
 	return unit in g.planes and not unit.dead and not unit.gone
 
 func recommended():
 	if done and g.home!=null: return g.home
+	if id in LAND: return g.land
 	if id in ["strike","fleet"] or (id=="recon" and contact):
 		if visible_target(g.flagship): return g.flagship
 	var nearest
@@ -141,6 +151,7 @@ func recommended():
 func objective()->String:
 	if id=="training": return "完成阻拦着舰并整备"
 	if done: return "返回" + g.carrier_name() + "，完成阻拦着舰"
+	if id in LAND: return g.land.objective()
 	match id:
 		"fleet": return "击沉敌航母  ·  己方 %d  /  敌方 %d 艘" % [g.fleet.afloat(true),g.fleet.afloat(false)]
 		"defend":
@@ -283,6 +294,7 @@ func tick(d:float):
 			radio("空战管制  /  我方机群累计击落 %d 架。" % down)
 
 func bonus()->bool:
+	if id in LAND: return g.land.hits>0
 	match id:
 		"training": return not assisted
 		"strike": return g.f.aces>0

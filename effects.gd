@@ -313,7 +313,7 @@ func foundering(ship, drift:float) -> void:
 		if _rng.randf()<0.25:
 			_emit(RING,p,Vector3.ZERO,Vector2.ONE*9*scale_,7.0,c,4.2)
 
-func explode(pos: Vector3, size: float, flak: bool=false) -> void:
+func explode(pos: Vector3, size: float, flak: bool=false, on_land: bool=false) -> void:
 	flash(pos,size*0.95)
 	var power := 0.53 if flak else 1.0
 	for i in range(8 if flak else 13):
@@ -326,8 +326,30 @@ func explode(pos: Vector3, size: float, flak: bool=false) -> void:
 		_emit(GLOW,p,vel,Vector2.ONE*size*1.84*power,0.41*power,HOT,0.21)
 		var spark := dir*(size*_rng.randf_range(1.56,3.81))
 		_emit(GLOW,p,spark,Vector2(0.18,0.87)*size,0.93,HOT,-0.51,9.81,_rng.randf()*TAU,1.31)
-	if pos.y < size*0.47 and not flak:
+	if pos.y < size*0.47 and not flak and not on_land:
 		splash(pos,size*0.77)
+
+# Grit and soil have a low, expanding skirt and ballistic spokes. Keep the
+# hot core short so a pilot can see the breach on the next pass.
+func earth_hit(point:Vector3, scale_m:float, volcanic:bool, hot:=true) -> void:
+	var ash:=Color("60574f") if volcanic else Color("ad8656")
+	if hot:
+		if scale_m>2.0: explode(point+Vector3.UP*0.55,scale_m*0.73,false,true)
+		else: flash(point,scale_m*0.86)
+	var n:=3 if scale_m<1.6 else (9 if scale_m<6.0 else 16)
+	var strength:=sqrt(scale_m)
+	for i in n:
+		var theta:float=TAU*(i+_rng.randf_range(-0.26,0.26))/n
+		var axis:=Vector3(cos(theta),0,sin(theta))
+		var v:=axis*_rng.randf_range(1.7,3.8)*strength
+		var col:=ash.lightened(_rng.randf_range(0.0,0.23))
+		var dim:=scale_m*_rng.randf_range(0.39,0.88)
+		_emit(SMOKE,point+axis*scale_m*0.21+Vector3.UP*dim*0.21,v+Vector3.UP*strength*0.5,
+			Vector2(dim*1.6,dim),strength*_rng.randf_range(0.66,1.32),col,1.8,0.0,theta,0.36)
+		if scale_m<1.6: continue
+		var eject:=v*0.86+Vector3.UP*strength*_rng.randf_range(3.9,7.4)
+		_emit(SMOKE,point+eject*0.12,eject,Vector2(dim*0.39,dim*1.1),strength*0.58,
+			ash.darkened(0.16),1.2,9.81,theta*0.095,0.41)
 
 func splash(pos: Vector3, size: float) -> void:
 	var surf := Vector3(pos.x,0.47,pos.z)

@@ -2,6 +2,7 @@ extends RefCounted
 # Friendly naval air group, entirely separate from the hostile air contacts.
 const Frame=preload("res://airframes.gd")
 var model
+var land
 var pos:=Vector3.ZERO
 var vel:=Vector3.ZERO
 var order:String
@@ -37,6 +38,7 @@ var run_away:=0.0
 var pattern_time:=0.0
 
 func setup(g, task:String, objective, index:int, mission:bool):
+	land=g.land
 	order=task
 	target=objective
 	bomber=order=="strike"
@@ -99,7 +101,8 @@ func _fly(d:float, goal:Vector3, cruise:float, omega:float):
 	bank=move_toward(bank,target_bank,d*1.65)
 	heading=wrapf(heading+turn*d,-PI,PI)
 	var vertical:=atan2(delta.y,maxf(90,Vector2(delta.x,delta.z).length()))
-	pitch=move_toward(pitch,clampf(vertical,-0.40,0.39),0.49*d)
+	if land!=null: vertical=maxf(vertical,land.avoid(pos,heading,speed))
+	pitch=move_toward(pitch,clampf(vertical,-0.40,0.45 if land!=null else 0.39),0.49*d)
 	speed=move_toward(speed,cruise*(0.83+0.17*hp.engine),5.4*d)
 	vel=Vector3(sin(heading)*cos(pitch),sin(pitch),-cos(heading)*cos(pitch))*speed
 	pos+=vel*d

@@ -22,12 +22,20 @@ func press(code:int):
 	var confirm:=code==JOY_BUTTON_A
 	menu_active=true
 	if g.mode=="chart":
+		if g.land!=null:
+			if code==JOY_BUTTON_RIGHT_STICK:
+				g.chart.key(KEY_V)
+				return
+			if g.chart.inspect_site:
+				g.chart.reset_view()
+				return
 		if code in [JOY_BUTTON_BACK,JOY_BUTTON_START,JOY_BUTTON_B]:
 			g.close_chart()
 		elif up or down: cursor=posmod(cursor+(-1 if up else 1),5)
 		elif confirm: g.chart.key(KEY_1+cursor)
 		elif code in [JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
-			g.pick(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
+			if g.land!=null: g.chart.cycle(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
+			else: g.pick(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
 		elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
 			g.chart.scroll=clampi(g.chart.scroll+(1 if code==JOY_BUTTON_LEFT_SHOULDER else -1),0,maxi(0,g.ops.messages.size()-3))
 		return
@@ -35,8 +43,8 @@ func press(code:int):
 		if confirm or code==JOY_BUTTON_START: g.crash.skip()
 		return
 	if g.mode!="flying":
-		var count:=7 if g.mode=="hangar" else (3 if g.mode=="pause" else 2)
-		if up or down: cursor=posmod(cursor+(-1 if up else 1),count)
+		var slots:Array=[0,1,2,3,4,9,10,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
+		if up or down: cursor=slots[posmod(slots.find(cursor)+(-1 if up else 1),slots.size())]
 		elif code==JOY_BUTTON_Y: g.open_controls()
 		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()
 		elif confirm: g.choose(cursor)

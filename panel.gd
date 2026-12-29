@@ -64,13 +64,18 @@ func button_rect(i:int) -> Rect2:
 	if i==8: return Rect2(1160,49,210,52)
 	if i==6 and g.mode=="pause": return Rect2(753,101,231,56)
 	if i==7: return Rect2(783,49,364,52)
-	if g.mode=="hangar": return Rect2(82,430+i*47,425,42)
+	if g.mode=="hangar":
+		if i in [9,10]: return Rect2(525,430+(i-9)*63,325,55)
+		return Rect2(82,430+i*47,425,42)
 	if g.mode=="pause": return Rect2(152,513+i*61,342,48)
 	return Rect2(497,510+i*64,446,52)
 func button_at(p:Vector2) -> int:
 	if g.mode=="pause" and button_rect(6).has_point(p): return 6
 	if g.mode=="hangar" and button_rect(8).has_point(p): return 8
 	if g.mode=="hangar" and button_rect(7).has_point(p): return 7
+	if g.mode=="hangar":
+		for i in [9,10]:
+			if button_rect(i).has_point(p): return i
 	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost"] else 3)):
 		if button_rect(i).has_point(p): return i
 	return -1
@@ -153,9 +158,11 @@ func hangar():
 	line(85,267,505,267,GRID)
 	var codes:=Ops.IDS+["training"]
 	var idx:=hovered if hovered>=0 and hovered<codes.size() else 0
-	var code:String=codes[idx]
+	var code:String=Ops.LAND[hovered-9] if hovered in [9,10] else codes[idx]
 	txt(85,303,"1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
-	txt(85,344,Ops.BRIEF[code],21,IVORY,bold)
+	var brief:String=Ops.BRIEF[code]
+	if g.japanese and code in Ops.LAND: brief="保卫"+Ops.NAMES[code]+"，截击三波登陆装甲"
+	txt(85,344,brief,21,IVORY,bold)
 	txt(85,382,"完成任务后，返回"+g.carrier_name()+"阻拦着舰。" if code!="training" else "练习修正下滑线，漏索后全油门复飞。",16,DIM)
 	for i in codes.size():
 		var title:String=Ops.NAMES[codes[i]]
@@ -165,6 +172,13 @@ func hangar():
 		if n>0:
 			var color:=INK if (i==0 and not g.pilot.menu_active) or hovered==i else GOLD
 			for k in n: gem(Vector2(337+k*16,button_rect(i).get_center().y),4.2,color,2.4)
+	plaque(521,392,333,166,Color("071d29e8"))
+	txt(541,419,"岛屿战役    /    "+("阵地防御" if g.japanese else "登陆支援"),16,GOLD,bold)
+	for j in 2:
+		var campaign:String=Ops.LAND[j]
+		button(9+j,Ops.NAMES[campaign]+"   ·   "+("二月" if j==0 else "四月"),str(j+6))
+		for k in g.records.get(g.record_id(campaign),0):
+			gem(Vector2(729+k*14,button_rect(9+j).get_center().y),4,INK if hovered==9+j else GOLD,2)
 	button(6,"结束游戏","")
 	txt(84,785,"M  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     F2 操纵设置     /     F3 画质",15,DIM)
 	plaque(708,631,662,116,Color("081c2be3"))
@@ -172,7 +186,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.3.0   /   TEST 02",14,DIM,digits,2)
+	txt(1347,664,"0.4.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -208,7 +222,7 @@ func manual():
 			txt(x,y,keys[i][j*2],16,GOLD,bold)
 			txt(x+126,y,keys[i][j*2+1],16,IVORY)
 		line(610,y+14,1283,y+14,GRID)
-	txt(611,630,"鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
+	txt(611,630,"压制据点并掩护推进，或坚守阵地击退敌军。完成后挂索返舰。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
 	txt(611,665,"打开战术图后时间暂停。点选目标，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
 
 func result():
@@ -281,6 +295,10 @@ func radar():
 		var dest:Vector3=g.home.pos-f.p+Vector3(0,137,1600)
 		var dp:=mid+(Vector2(dest.x,dest.z).rotated(-f.heading)*90/op_range).limit_length(90)
 		gem(dp,6,GOOD)
+	if g.land!=null and not g.ops.done:
+		var goal:Vector3=g.land.locked-f.p
+		var land_mark:=Vector2(goal.x,goal.z).rotated(-f.heading)*90/op_range
+		gem(mid+land_mark.limit_length(89),7,GOLD,2.4)
 	var nose=PackedVector2Array([mid+Vector2(0,-8),mid+Vector2(-6,6),mid+Vector2(0,3),mid+Vector2(6,6)])
 	draw_colored_polygon(nose,IVORY)
 	txt(1302,788,"%.1f km" % (op_range/1000.0),15,IVORY,digits,1,true)
@@ -333,6 +351,11 @@ func stores():
 	for i in 4:
 		var k=["gun","rocket","bomb","torpedo"][i]
 		var x:=452+i*139
+		if i==3 and g.land!=null:
+			line(x-12,706,x-12,760,GRID)
+			txt(x,722,"O   陆战指挥",15,GOLD,bold)
+			txt(x,753,"请求舰炮",16,IVORY,bold)
+			continue
 		var sel:bool=w.weapon==k
 		var c:=GOLD if sel else IVORY
 		if f.ammo[k]<=0: c=ALERT
@@ -355,10 +378,16 @@ func status_panel():
 	txt(53,56,g.ops.title,17,GOLD,bold)
 	txt(350,56,"%02d:%02d" % [int(g.seconds/60),int(g.seconds)%60],17,DIM,digits,2)
 	txt(53,85,g.ops.objective(),17,IVORY,bold)
-	txt(53,110,"击落 %02d   合计击沉 %02d   /   %s" % [f.aces,w.sinks,"F1 操纵指南" if g.practice else "O 战术图"],14,DIM)
+	if g.land!=null:
+		txt(53,110,"击破 %02d    构件 %03d    /    O 陆战指挥"%[g.land.knocked_out,g.land.broken],14,DIM)
+	else: txt(53,110,"击落 %02d   合计击沉 %02d   /   %s" % [f.aces,w.sinks,"F1 操纵指南" if g.practice else "O 战术图"],14,DIM)
 	if not g.practice:
 		plaque(32,128,337,36)
-		txt(53,152,"待命战斗机 %d    攻击机 %d    航弹 %d" % [g.wing.fighters,g.wing.bombers,g.wing.bombs],15,BLUE,bold)
+		if g.land!=null:
+			var cd:int=ceili(g.land.fire_cd)
+			var alt:float=f.p.y-maxf(0,g.land.terrain.height_at(f.p))
+			txt(53,152,("舰炮  就绪" if cd==0 else "舰炮  %d s"%cd)+"     /     离地  %d m"%roundi(alt),15,BLUE,bold)
+		else: txt(53,152,"待命战斗机 %d    攻击机 %d    航弹 %d" % [g.wing.fighters,g.wing.bombers,g.wing.bombs],15,BLUE,bold)
 		if g.ops.radio_left>0 and not g.ops.messages.is_empty():
 			var msg:String=g.ops.messages[-1]
 			var sz:=15
@@ -368,6 +397,17 @@ func status_panel():
 			box(32,172,3,42,ALERT if "警报" in msg or "鱼雷" in msg else BLUE)
 			txt(47,199,msg,sz,IVORY)
 	if not g.ops.visible_target(o): return
+	if g.land!=null and o==g.land:
+		plaque(1100,28,305,108)
+		var a:Vector3=g.land.locked
+		txt(1117,56,"地面目标  /  "+g.land.sector(),17,GOLD,bold)
+		txt(1387,56,distance_text(a.distance_to(f.p)),16,IVORY,digits,2)
+		line(1117,68,1386,68,GRID)
+		var line1:String="拦截装甲，阻止突破" if g.japanese else "摧毁标记工事，掩护部队跟进"
+		if g.japanese and g.land.capture_time>0: line1="阵地正遭突破  剩余 %d 秒"%ceili(65-g.land.capture_time)
+		txt(1117,95,line1,16,IVORY,bold)
+		txt(1117,120,"O  地面调度    /    Tab  切换",14,DIM)
+		return
 	var ship:bool=o in g.ships
 	var clr:=BLUE if ship and o.friendly else ALERT
 	plaque(1110,28,298,185 if ship else 125)
@@ -434,6 +474,15 @@ func track(point:Vector3,color:Color,title:String,range_m:float,mode:int):
 
 func markers():
 	var f=g.f
+	if g.land!=null and not g.ops.done and not g.navigate:
+		var at:Vector3=g.land.locked
+		track(at,GOLD,g.land.sector() if not g.land.pending else "标定点",f.p.distance_to(at),2)
+		for ground in g.land.units:
+			if ground.dead or ground.kind=="rifle" or ground.pos.distance_to(f.p)>1050: continue
+			var screen:=projection(ground.aim_point())
+			if not inside(screen): continue
+			gem(screen,6,BLUE if ground.friendly else ALERT,1.9)
+			if ground.kind=="aa" and not ground.friendly: txt(screen.x,screen.y-12,"高炮",13,ALERT,bold,1,true)
 	for o in g.ships+g.planes:
 		var ship:bool=o in g.ships
 		if not g.ops.visible_target(o): continue
@@ -577,7 +626,7 @@ func instruments():
 				var y:=524 if g.view==1 else 624
 				var bind:="按下左摇杆" if g.pilot.menu_active else "J"
 				var order:="Back" if g.pilot.menu_active else "O"
-				txt(720,y,bind+"  挂载 · "+["混合对舰","轻装截击","低空雷击"][g.loadout]+"    /    "+order+"  战术图与友机派遣",16,IVORY,bold,1,true)
+				txt(720,y,bind+"  挂载 · "+g.loadout_name()+"    /    "+order+"  战术图与友机派遣",16,IVORY,bold,1,true)
 		"rollout": tip="等待挂索   /   若漏索，按住 Shift 立即复飞"
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
 		"parked": tip="已停稳   /   按 "+("A" if g.pilot.menu_active else "R")+" 关车、维修并重新挂载"

@@ -229,9 +229,13 @@ func update(d:float,g):
 		heading += clampf(yaw,-omega*d,omega*d)
 		var climb := clampf(atan2(delta.y,maxf(75,Vector2(delta.x,delta.z).length())),-0.41,0.48)
 		if pos.y<48 and not launched and not (torpedo_run and not returning): climb = maxf(0.22,climb)
+		if g.land!=null:
+			climb=maxf(climb,g.land.avoid(pos,heading,speed))
 		pitch = move_toward(pitch,climb,d*0.39)
 		vel = Vector3(sin(heading)*cos(pitch),sin(pitch),-cos(heading)*cos(pitch))*speed
 		pos += vel*d
+		if g.land!=null and pos.y<g.land.terrain.height_at(pos)+1.5:
+			if g.crash.falling_ai(self,pos-vel*d,d): return
 		if pos.distance_to(g.f.p)<7.4 and g.f.state=="air":
 			g.f.die("空中相撞")
 			dead = true

@@ -1,0 +1,237 @@
+extends Node3D
+# All rays and positions in this file are in simulation coordinates. A hit is
+# [point] on soil, [point, unit] on a vehicle or [point, site, piece] on cover.
+const Unit=preload("res://ground_unit.gd")
+const POWER:={
+	"gun":Vector2(1.4,0.17), "rocket":Vector2(10,1.0), "bomb":Vector2(24,2.8),
+	"raid":Vector2(24,2.8), "impact":Vector2(19,2.35), "shell":Vector2(18,1.8),
+	"fuel":Vector2(17,1.3), "tank":Vector2(7.6,0.78), "rifle":Vector2(0.52,0.11)
+}
+var g
+var terrain
+var forts
+var models
+var units: Array=[]
+var center:=Vector3(2100,0,-4100)
+var code:String
+var rng:=RandomNumberGenerator.new()
+var clock:=0.0
+var broken:=0
+var hits:=0
+var knocked_out:=0
+var scars:=0
+var marks:=[]
+
+func _exit_tree():
+	for u in units: u.release()
+
+func point(x:float,z:float)->Vector3:
+	var p:=center+Vector3(x,0,z)
+	p.y=maxf(0,terrain.height_at(p))
+	return p
+
+func spawn(kind:String,us:bool,p:Vector3,angle:float):
+	var u:=Unit.new()
+	u.setup(self,models,kind,us,us!=g.japanese,p,angle,units.size())
+	u.pose(terrain,0.0)
+	u.reload=rng.randf_range(0.3,1.55)
+	u.lane=p.x-center.x
+	units.append(u)
+	return u
+
+func _outside(a:Vector3,b:Vector3)->bool:
+	return minf(a.y,b.y)>330.0 or minf(a.x,b.x)>center.x+1700 or maxf(a.x,b.x)<center.x-1700 or minf(a.z,b.z)>center.z+1850 or maxf(a.z,b.z)<center.z-1850
+
+func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true)->Array:
+	if _outside(a,b): return []
+	var result:Array=terrain.trace(a,b,pad)
+	var end:Vector3=b if result.is_empty() else result[0]
+	var cover:Array=forts.trace(a,end,pad)
+	if not cover.is_empty():
+		result=cover
+		end=cover[0]
+	if not with_units: return result
+	var bounds:=AABB(a,Vector3.ZERO).expand(end).grow(pad+6.6)
+	var best:=a.distance_squared_to(end)+0.01
+	for u in units:
+		if u.dead or not bounds.has_point(u.pos): continue
+		var p=u.contact(a,end,pad)
+		if p!=null and p.distance_squared_to(a)<best:
+			result=[p,u]
+			best=p.distance_squared_to(a)
+	return result
+
+func avoid(p:Vector3,heading:float,speed:float)->float:
+	var path:=Vector3(sin(heading),0,-cos(heading))*speed
+	var climb:=-1.0
+	if _outside(p,p+path*5.0): return climb
+	for t:float in [0.0,1.0,2.3,3.8,5.0]:
+		var altitude:float=terrain.height_at(p+path*t)
+		if altitude>0:
+			climb=maxf(climb,atan2(altitude+52-p.y,maxf(42.0,(t-0.7)*speed)))
+	return minf(climb,0.48)
+
+func hit(contact:Array,kind:String,team:int)->String:
+	var p:Vector3=contact[0]
+	var volcanic:=code=="iwo"
+	if not POWER.has(kind):
+		if kind=="torpedo":
+			g.fx.earth_hit(p,2.8,volcanic,false)
+			return "鱼雷触岸 · 失效"
+		g.fx.earth_hit(p,0.55,volcanic,false)
+		return ""
+	var spec:Vector2=POWER[kind]
+	var r:=spec.x
+	var note:=""
+	var direct=contact[1] if contact.size()==2 else null
+	var primary:Dictionary=contact[1] if contact.size()==3 else {}
+	# Sample cover before the blast opens holes. Later shots can pass
+	# through a breach, but a first hit cannot pass through an intact wall.
+	for u in units:
+		if u.dead: continue
+		var target:Vector3=u.aim_point()
+		var distance:float=p.distance_to(target)
+		if direct!=u and distance>r+2.0: continue
+		var damage:=spec.y
+		if u!=direct:
+			if kind in ["rifle","gun"]: continue
+			damage*=1.0-smoothstep(0.0,r+2.0,distance)
+			if not forts.trace(p.lerp(target,0.03),target).is_empty(): damage*=0.19
+		if u.kind=="rifle": damage*=9.8
+		elif u.kind=="tank":
+			if kind=="rifle": damage=0.0
+			elif kind=="gun": damage*=0.39
+			elif kind=="tank": damage*=0.74
+		if damage<=0.0: continue
+		var killed:bool=u.hurt(damage,p,models)
+		if killed and u.kind!="rifle":
+			g.fx.earth_hit(u.pos+Vector3.UP,4.2,volcanic)
+			g.sound.at("boom",u.pos,0.7)
+		if not u.friendly and team!=2:
+			if killed: knocked_out+=1
+			if team==0: hits+=1
+			if killed or note.is_empty(): note=u.label+(" · 击毁" if killed else " · 命中")
+	if kind!="rifle":
+		var destroyed:int=forts.blast(p,r,spec.y,contact if contact.size()==3 else [])
+		broken+=destroyed
+		if not primary.is_empty():
+			note=primary.label+(" · 坍塌" if primary.dead else (" · 破口" if destroyed>0 else " · 命中"))
+		elif destroyed>0 and note.is_empty():
+			note="摧毁 %d 处构件"%destroyed
+		if destroyed>0 and team==0: hits+=1
+	var small:=kind in ["rifle","gun"]
+	if not small and terrain.height_at(p)>0.0 and p.y-terrain.height_at(p)<r*0.68:
+		var crater:Vector2={"fuel":Vector2(8,1.1),"rocket":Vector2(5,1.5),"tank":Vector2(3,0.8),"shell":Vector2(11,3.2)}.get(kind,Vector2(15,4))
+		terrain.crater(p,crater.x,crater.y)
+		scars+=1
+		marks.append([p,crater.x])
+		if marks.size()>200: marks.pop_front()
+	if p.y<0.24 and terrain.height_at(p)<0.0: g.fx.splash(p,r*0.39)
+	else: g.fx.earth_hit(p,clampf(r*0.58,0.39,12.8),volcanic,kind!="rifle")
+	if not small: g.sound.at("boom",p,clampf(r/19.0,0.44,1.1))
+	return note
+
+
+# Scan on a staggered schedule. A target hidden by a ridge or intact facade
+# may be acquired again after a wall is breached.
+func _scan(u):
+	var closest:=510.0 if u.kind=="tank" else 164.0
+	var candidate=null
+	var a:Vector3=u.aim_point()
+	for other in units:
+		if other.us==u.us or other.dead: continue
+		var b:Vector3=other.aim_point()
+		var range_m:=a.distance_to(b)
+		if range_m>closest: continue
+		if u.kind=="rifle" and other.kind!="rifle": continue
+		if not terrain.trace(a,b).is_empty(): continue
+		if not forts.trace(a,b).is_empty(): continue
+		closest=range_m
+		candidate=other
+	u.target=candidate
+
+func _fire(u,d:float)->bool:
+	var v=u.target
+	if v==null or v.dead: return false
+	var p:Vector3=v.aim_point()
+	if not u.train(p,d) or u.reload>0: return true
+	var a:Vector3=u.barrel()
+	var r:=p.distance_to(a)
+	if r<0.7: return false
+	var tank:bool=u.kind=="tank"
+	var speed:=310.0 if tank else 530.0
+	var error:float=(0.0038 if tank else 0.012)*r
+	var dir:Vector3=p+v.vel*(r/speed)-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
+	g.war.spawn(u.kind,a,dir.normalized()*speed,1 if u.friendly else 2,(r+38.0)/speed)
+	u.reload=rng.randf_range(4.1,6.1) if tank else rng.randf_range(1.7,3.8)
+	g.fx.flash(a,2.4 if tank else 0.43)
+	if tank: g.fx.smoke(a,1.3,false,true)
+	g.sound.at("light" if tank else "aa",a,0.64 if tank else 0.29)
+	return true
+
+func _anti_air(u,d:float):
+	var closest:=970.0
+	var track=null
+	var pool:Array=g.planes if u.friendly else g.allies+[g.f]
+	for plane in pool:
+		if plane==g.f:
+			if plane.state!="air": continue
+		elif plane.gone or plane.dead or (not u.friendly and plane.staged): continue
+		var at:Vector3=g.f.p if plane==g.f else plane.pos
+		var distance:float=u.pos.distance_to(at)
+		if distance<closest and at.y>u.pos.y+2:
+			closest=distance
+			track=plane
+	if track==null: return
+	var t:=closest/465.0
+	var p:Vector3=(g.f.p if track==g.f else track.pos)+track.vel*t
+	if not u.train(p,d) or u.reload>0: return
+	var a:Vector3=u.barrel()
+	if not terrain.trace(a,p).is_empty() or not forts.trace(a,p).is_empty(): return
+	var err:=rng.randf_range(9,34)
+	var dir:=p-a+Vector3(rng.randf_range(-err,err),rng.randf_range(-err,err),rng.randf_range(-err,err))
+	var flak:bool=not u.friendly and rng.randf()<0.31
+	g.war.spawn(("escort" if u.friendly else ("flak" if flak else "aa")),a,dir.normalized()*465,1 if u.friendly else 2,dir.length()/465 if flak else 2.5)
+	g.fx.flash(a,1.36)
+	g.sound.at("aa",a,0.82)
+	u.reload=rng.randf_range(0.61,1.33)
+
+func _traversable(u,p:Vector3)->bool:
+	if p.y<0.26 or absf(p.y-u.pos.y)>1.35: return false
+	var clearance:=1.15 if u.kind=="tank" else 0.33
+	var above:=Vector3.UP*(clearance+0.33)
+	return forts.trace(u.pos+above,p+above,clearance).is_empty()
+
+func _move_unit(u,d:float,goal:Vector3,speed:float):
+	u.vel=Vector3.ZERO
+	var delta:Vector3=goal-u.pos
+	delta.y=0.0
+	if delta.length_squared()<1.0 or u.tracks<=0.0: return
+	var facing:=atan2(delta.x,-delta.z)
+	var turn:float=1.05 if u.kind=="tank" else 3.9
+	u.heading=rotate_toward(u.heading,facing,turn*d)
+	u.blocked=maxf(u.blocked-d,0.0)
+	var amount:=speed*d
+	if u.blocked>0.0: u.heading=rotate_toward(u.heading,facing,-turn*d*0.72)
+	if u.suppressed>0 and u.kind=="rifle": amount*=0.36
+	for diff:float in [0.0,0.86,-0.86,1.52,-1.52]:
+		var course:float=u.heading+u.route_side*diff
+		var dir:=Vector3(sin(course),0,-cos(course))
+		var p:Vector3=u.pos+dir*amount
+		p.y=terrain.height_at(p)
+		if not _traversable(u,p): continue
+		u.vel=(p-u.pos)/d
+		u.pos=p
+		if diff!=0.0:
+			u.heading=course
+			u.blocked=1.5
+			if diff<0: u.route_side=-u.route_side
+		return
+
+func _remains(u,d:float):
+	if u.burn_time<=0: return
+	u.burn_time-=d
+	u.smoke_time-=d
+	if u.smoke_time<=0:
+		u.smoke_time=0.26
+		g.fx.smoke(u.pos+Vector3.UP*1.5,2.3,u.burn_time>9.0)

@@ -7,6 +7,8 @@ const Frame=preload("res://airframes.gd")
 const Battle=preload("res://combat.gd")
 const Surface=preload("res://surface.gd")
 var fleet
+var land
+const IslandOps=preload("res://island_ops.gd")
 const Sea=preload("res://seascape.gd")
 const Effects=preload("res://effects.gd")
 const FlightAudio=preload("res://flight_audio.gd")
@@ -78,7 +80,7 @@ func _ready():
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
-			for code in ["strike","defend","escort","recon","training","fleet","jp_fleet","jp_strike","jp_defend","jp_escort","jp_recon","jp_training"]:
+			for code in ["strike","defend","escort","recon","training","fleet","jp_fleet","jp_strike","jp_defend","jp_escort","jp_recon","jp_training","iwo","jp_iwo","okinawa","jp_okinawa"]:
 				records[code]=clampi(int(cfg.get_value("stars",code,0)),0,3)
 	sky=Sea.new()
 	add_child(sky)
@@ -120,6 +122,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	sound.reset_scene()
 	ambience.reset()
 	if world!=null: world.free()
+	land=null
 	world = Node3D.new()
 	add_child(world)
 	ships.clear()
@@ -154,6 +157,11 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	f=Flight.new()
 	f.japanese=japanese
 	f.respot(home,drill)
+	if ops.id in Ops.LAND:
+		land=IslandOps.new()
+		world.add_child(land)
+		chart=preload("res://ground_chart.gd").new(self)
+		apply_loadout()
 	ops.deploy()
 	selected=ops.recommended()
 	if drill:
@@ -218,6 +226,7 @@ func open_chart():
 	capture()
 
 func close_chart():
+	if land!=null: chart.reset_view()
 	if mode!="chart": return
 	guns_safe=true
 	resume_game()
@@ -229,6 +238,16 @@ func order(kind:String)->bool:
 	return accepted
 
 func apply_loadout():
+	if land!=null:
+		f.ammo=Flight.FULL.duplicate()
+		f.ammo.torpedo=0
+		f.ammo.gun=[480,720,600][loadout]
+		f.ammo.bomb=[2,0,2][loadout]
+		f.ammo.rocket=[8,8,2][loadout]
+		war.weapon="bomb" if loadout==2 else "rocket"
+		war.heat=0
+		war.overheated=false
+		return
 	if loadout==0:
 		f.ammo=Flight.FULL.duplicate()
 	elif loadout==1:
@@ -239,6 +258,10 @@ func apply_loadout():
 	war.heat=0.0
 	war.overheated=false
 
+func loadout_name()->String:
+	if land!=null: return ["对地支援","低空扫射","俯冲轰炸"][loadout]
+	return ["混合对舰","轻装截击","低空雷击"][loadout]
+
 func change_loadout():
 	if practice: return
 	if f.state!="deck" or not f.brakes or f.ground_v>0.1:
@@ -246,11 +269,12 @@ func change_loadout():
 		return
 	loadout=(loadout+1)%3
 	apply_loadout()
-	f.notify("挂载  /  "+["混合对舰","轻装截击","低空雷击"][loadout])
+	f.notify("挂载  /  "+loadout_name())
 	sync_model()
 
 func pick(delta:=1):
 	var choices := []
+	if land!=null and not ops.done: choices.append(land)
 	for enemy in planes:
 		if not enemy.dead and not enemy.gone: choices.append(enemy)
 	for ship in ships:
@@ -304,7 +328,8 @@ func choose(i:int):
 		flip_side()
 		return
 	if mode=="hangar":
-		if i==0: restart(false)
+		if i in [9,10]: restart(false,false,Ops.LAND[i-9])
+		elif i==0: restart(false)
 		elif i>=1 and i<Ops.IDS.size(): restart(false,false,Ops.IDS[i])
 		elif i==5: restart(true)
 		elif i==6: get_tree().quit()
@@ -321,6 +346,7 @@ func _input(ev):
 	if mode=="controls":
 		controls.handle(ev)
 		return
+	if mode=="chart" and land!=null and chart.orbit_event(ev): return
 	if ev is InputEventJoypadButton:
 		if ev.pressed and ev.device==controls.joy_id(): pad_button(ev.button_index)
 		return
@@ -363,8 +389,12 @@ func _input(ev):
 		ambience.reset()
 		return
 	if mode=="chart":
-		if key in [KEY_ESCAPE,KEY_O]: close_chart()
+		if land!=null and key==KEY_ESCAPE and chart.inspect_site: chart.reset_view()
+		elif key in [KEY_ESCAPE,KEY_O]: close_chart()
 		else: chart.key(key)
+		return
+	if mode=="hangar" and key in [KEY_6,KEY_7]:
+		choose(9+key-KEY_6)
 		return
 	if mode=="hangar" and key>=KEY_1 and key<=KEY_5:
 		choose(key-KEY_1)
@@ -395,7 +425,9 @@ func flight_key(key:int):
 		KEY_L: toggle_ils()
 		KEY_1: war.weapon="rocket"
 		KEY_2: war.weapon="bomb"
-		KEY_3: war.weapon="torpedo"
+		KEY_3:
+			if land==null: war.weapon="torpedo"
+			else: f.notify("陆战仅携带对地武器")
 		KEY_I: show_info=not show_info
 		KEY_X:
 			guidance=false
@@ -471,6 +503,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	seconds+=d
 	if mode=="crash":
 		if fleet!=null and combat: fleet.step(d)
+		if land!=null and combat: land.step(d)
 		for s in ships: s.update(d,self)
 		airborne_units(d)
 		war.step(d)
@@ -506,9 +539,12 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		if selected in planes and (selected.dead or selected.gone): selected=ops.recommended()
 		if f.state=="air":
 			contact=crash.sweep(old,f.p,d,false)
-			if not contact.is_empty(): f.die("撞上友舰" if contact[0]!=null and contact[0].friendly else "撞上敌舰")
+			if not contact.is_empty():
+				if contact[1]=="ground": f.die("撞击陆地")
+				else: f.die("撞上友舰" if contact[0]!=null and contact[0].friendly else "撞上敌舰")
 		if not home.usable() and not home.sinking: f.fail("母舰飞行甲板失去作业能力")
 	war.step(d)
+	if land!=null and combat: land.step(d)
 	ops.tick(d)
 	smoke_t-=d
 	if f.hp.engine<=0.15 and f.state=="air":
@@ -637,4 +673,6 @@ func look(d:float):
 	cam.position=place
 	cam.position.y=maxf(cam.position.y,1.1)
 	if absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
+	if land!=null:
+		cam.position.y=maxf(cam.position.y,land.terrain.height_at(cam.position)+1.2)
 	cam.look_at(to_global(dest),up)

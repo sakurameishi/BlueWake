@@ -95,6 +95,16 @@ func impact(y:float=0.0) -> Vector3:
 	var f = g.f
 	var vel:Vector3 = f.vel + (gun_dir()*380 if weapon=="rocket" else Vector3.ZERO)
 	var time:float = (vel.y+sqrt(maxf(0,vel.y*vel.y+19.62*(f.p.y-y))))/9.81
+	if g.land!=null and weapon in ["rocket","bomb"]:
+		# Follow the prediction arc across ridges instead of solving for sea level.
+		var a:Vector3=f.p
+		var steps:=clampi(ceili(time*vel.length()/56.0),4,140)
+		for i in range(1,steps+1):
+			var t:=time*float(i)/steps
+			var b:Vector3=f.p+vel*t+Vector3.DOWN*4.905*t*t
+			var hit:Array=g.land.trace(a,b,0.0,false)
+			if not hit.is_empty(): return hit[0]
+			a=b
 	return Vector3(f.p.x+vel.x*time,y,f.p.z+vel.z*time)
 
 func naval_fire(s,d:float):
@@ -190,6 +200,13 @@ func advance(s,d:float) -> bool:
 	if k in ["bomb","rocket","shell","raid","gun","torpedo"] and not s.wet: s.v.y -= 9.81*d
 	s.pos += s.v*d
 	var b:Vector3 = s.pos
+	var dirt: Array=[]
+	if g.land!=null:
+		# Clip the segment before testing aircraft. A ridge stops rounds,
+		# and a vehicle can only be hit through an actual breach in a wall.
+		dirt=g.land.trace(a,b,0.02 if k in ["gun","enemy","escort","aa"] else 0.13,
+			k not in ["flak","aa","enemy","escort"])
+		if not dirt.is_empty(): b=dirt[0]
 	var halfway := (a+b)*0.5
 	s.model.position = b
 	if absf(s.v.normalized().y)<0.999: s.model.basis = Basis.looking_at(s.v.normalized(),Vector3.UP)
@@ -225,7 +242,7 @@ func advance(s,d:float) -> bool:
 	if s.team==2 and k in ["enemy","flak","aa"]:
 		var nearest := Geometry3D.get_closest_point_to_segment(g.f.p,a,b)
 		var dist:float = nearest.distance_to(g.f.p)
-		if k=="flak" and s.life<=0:
+		if k=="flak" and s.life<=0 and dirt.is_empty():
 			g.fx.explode(b,5.6,true)
 			g.sound.at("flak",b)
 			if b.distance_to(g.f.p)<26: damage_pilot(b,0.095)
@@ -299,6 +316,12 @@ func advance(s,d:float) -> bool:
 					last_hit = ship.label+" · "+" / ".join(sections)+" 损毁"
 					hit_time = 3.1
 			return true
+	if not dirt.is_empty():
+		var note:String=g.land.hit(dirt,k,s.team)
+		if s.team==0 and not note.is_empty():
+			last_hit=note
+			hit_time=0.46 if k=="gun" else 2.4
+		return true
 	if b.y<=0.1 and not s.wet:
 		if k=="torpedo":
 			s.wet = true

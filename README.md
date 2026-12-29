@@ -1,10 +1,10 @@
 # 碧海归航 · Blue Wake
 
-以 1945 年西太平洋为背景的单人 3D 舰载机游戏。驾驶舰载机从移动中的曙光号或朝凪号起飞，拦截来袭机群、攻击敌方舰队，再返回母舰挂索着舰。战场和机型为虚构设定，飞行和损伤采用简化模拟。
+以 1945 年西太平洋为背景的单人 3D 舰载机游戏。驾驶舰载机从移动中的曙光号或朝凪号起飞，拦截来袭机群、攻击敌方舰队、支援地面部队，再返回母舰挂索着舰。战场和机型为虚构设定，飞行和损伤采用简化模拟。
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.3.0-test.2) 下载 `BlueWake-0.3.0-test.2-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.1) 下载 `BlueWake-0.4.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -16,6 +16,13 @@
 | 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## v0.4.0-test.1 岛屿战役
+
+- 按 **P** 选美军登陆或日军防守，**6** 飞往硫磺岛，**7** 飞往冲绳岛。美军摧毁工事、护送地面部队逐段占领，日军拦截三批装甲纵队。完成三阶段后返舰挂索。
+- **O** 暂停查看战场，点地面指定位置。**1 / 2 / 3** 调步兵、调坦克、呼叫三发舰炮，**4 / 5** 护航、召回。**R** 回到当前目标。**V** 近看选点，左键拖动环视，滚轮缩放。飞行中 **1 / 2** 选择火箭、航弹。
+- 机库、碉堡、木屋与沙袋可局部破坏。承重段失效会牵连屋顶，油罐殉爆可扩大弹坑。爆坑改变地面高度，残墙继续遮挡射线，坦克和步兵会在起伏地面上行动。
+- 地形与战线按飞行节奏压缩。玩家驾驶舰载机，地面单位由 AI 执行命令。碎片数量受限，落地瓦砾只作视觉表现。
 
 ## v0.3.0-test.2 舰艇与甲板作业
 
@@ -31,7 +38,7 @@
 
 慢车、中转、全油门与桨叶风切分层播放。发动机受损会断续失火，停车后螺旋桨随来流空转。滑跑、接地、刹车、起落架和襟翼作动、尾钩锁止、整备、海浪、舰船轮机与近处火场都有对应声音。机身抖振、无线电静噪和空弹仓等短音效由游戏生成。
 
-## 五项作战任务
+## 五项海空任务
 
 主界面用 1–5 选择对舰突击、航母防空、轰炸机护航、侦察打击或舰队决战。原来的着舰训练仍在 T 键。所有实战都保留舰上滑跑、挂索和整备流程。
 
@@ -39,11 +46,11 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.3.0-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.3.0-test.1) 仍可用于对比测试。
+[上一版 v0.3.0-test.2](https://github.com/sakurameishi/BlueWake/releases/tag/v0.3.0-test.2) 仍可用于对比测试。
 
 ## 飞行与战损
 
-美日两方使用不同的飞机轮廓、机徽和航母甲板涂装，五项任务和训练都可选。飞行加入滚转、俯仰惯性和转弯诱导阻力，受损后进场空速随翼面状态与挂载调整。炮口火光随翼面移动，炮弹离膛后独立飞行。甲板材质减弱了规则横纹。
+美日两方使用不同的飞机轮廓、机徽和航母甲板涂装，七项任务和训练都可选。飞行加入滚转、俯仰惯性和转弯诱导阻力，受损后进场空速随翼面状态与挂载调整。炮口火光随翼面移动，炮弹离膛后独立飞行。甲板材质减弱了规则横纹。
 
 被击落后镜头跟随飞机坠海或撞舰。撞击会影响命中部件，产生火焰、碎片和进水。失控时可按 Enter 或手柄 A 快进，撞击后可跳到战报。
 
@@ -104,6 +111,9 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/fleet.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/wires.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/ship_detail.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/fortifications.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/land.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/island_sortie.gd
 ```
 
 回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从起飞、投弹、击沉敌航母到挂索停稳的完整出击。新增任务测试从甲板出发，实际派遣、拦截、侦察和投弹，再飞回移动母舰挂索。两组连续飞行测试覆盖美日双方。操纵和坠毁测试还覆盖模拟手柄事件、飞机惯性、炮口跟随、坠海、撞舰与战报。舰艇测试覆盖鱼雷解保、左右舷对称命中、舱室进水、倾斜甲板命中、火势熄灭及击沉计数。模型测试核对两方各舰的几何、炮口位置和单舰损伤隔离。阻拦索测试检查起飞收索、钩眼对位、漏索复飞和整备回收。舰队测试追踪双方选敌、齐射、鱼雷实弹命中与规避，并分别飞完两方的旗舰突击任务。声音测试校验十八段采样、不同转速和损伤下的引擎分层、甲板机械动作与立体声总线。无头测试不覆盖实体手柄、实际 GPU 光影、帧率或音箱回放。
@@ -113,9 +123,9 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.3.0-test.2
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.1
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十三套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十六套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

@@ -6,6 +6,7 @@ var impact_time:=-1.0
 var age:=0.0
 var vent:=Vector3.ZERO
 var struck
+var grounded:=false
 var point:=Vector3.ZERO
 var anchor:=Vector3.ZERO
 var report:=""
@@ -17,6 +18,9 @@ func _init(game):
 	g=game
 
 func sweep(a:Vector3,b:Vector3,dt:float,include_home:bool) -> Array:
+	if g.land!=null:
+		var soil:Array=g.land.trace(a,b,1.35)
+		if not soil.is_empty(): return [null,"ground",soil[0],soil]
 	if minf(a.y,b.y)>64: return []
 	var nearest:=INF
 	var result:=[]
@@ -41,6 +45,12 @@ func sweep(a:Vector3,b:Vector3,dt:float,include_home:bool) -> Array:
 func _apply(hit:Array,velocity:Vector3,player:bool,stores:float)->Vector3:
 	var ship=hit[0]
 	var p:Vector3=hit[2]
+	if hit[1]=="ground":
+		if player:
+			grounded=true
+			report="撞击陆地 · 残骸起火"
+		g.land.hit(hit[3],"impact",0 if player else 2)
+		return p
 	if ship!=null:
 		var relative:Vector3=velocity-ship.vel
 		var factor:=clampf(0.12+relative.length_squared()/14900.0+stores,0.14,1.85)
@@ -143,7 +153,7 @@ func look(d:float):
 	var arm:=trail.rotated(Vector3.UP,side*(0.46+pan*0.36))
 	var offset:=arm*(32+pan*20 if after else 22.0)+Vector3.UP*(17+pan*8 if after else 7.8)
 	# Leave room above the waterline for the crest, then settle on the debris.
-	if after and struck==null:
+	if after and struck==null and not grounded:
 		var crest:=smoothstep(0.0,0.66,impact_time)*(1.0-smoothstep(1.65,3.25,impact_time))
 		focus.y+=crest*4.1
 		offset+=arm*crest*6.0
@@ -157,4 +167,6 @@ func look(d:float):
 	g.cam.fov=52.0
 	g.cam.position=g.cam.position.lerp(target,1.0-exp(-7.0*d)) if d>0 else target
 	g.cam.position.y=maxf(3.7,g.cam.position.y)
+	if g.land!=null:
+		g.cam.position.y=maxf(g.cam.position.y,g.land.terrain.height_at(g.cam.position)+4.0)
 	g.cam.look_at(g.to_global(focus),Vector3.UP)

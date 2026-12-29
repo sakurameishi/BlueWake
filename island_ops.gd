@@ -1,0 +1,351 @@
+extends "res://ground_battle.gd"
+# Compressed historical scenarios. The fleet travels north on an open sea
+# lane to the west, even during long sorties or repeated rearming cycles.
+const Terrain=preload("res://island.gd")
+const Forts=preload("res://fortifications.gd")
+const Models=preload("res://ground_models.gd")
+const SECTORS={"iwo":["黑沙滩","元山机场","北部高地"],"okinawa":["西岸村庄","谷地公路","首里山脊"]}
+const STAFF={"infantry":"步兵","armor":"战车","fire":"舰炮"}
+var phase:=0
+var zones:Array=[]
+var objectives:Array=[]
+var transports:Array=[]
+var column:Array=[]
+var destinations:={}
+var support
+var fire_cd:=0.0
+var barrages:=[]
+var tick:=0
+var accumulator:=0.0
+var capture_time:=0.0
+var wave_ready:=false
+var reinforcements:=0.0
+var entered:=false
+var designations:=0
+var ordered:={}
+var locked:=Vector3.ZERO
+var pending:=false
+var sector_time:=0.0
+
+func deploy(game,scenario:String):
+	g=game
+	code=scenario
+	rng.seed=19450219 if code=="iwo" else 19450401
+	terrain=Terrain.new()
+	add_child(terrain)
+	terrain.build(code,center)
+	models=Models.new()
+	forts=Forts.new()
+	add_child(forts)
+	forts.setup(g,terrain)
+	if code=="iwo":
+		zones=[point(-64,675),point(39,-45),point(-46,-530)]
+	else:
+		zones=[point(-90,600),point(120,50),point(-30,-510)]
+	_layout()
+	# The cruiser remains in its bombardment station, clear of the approach.
+	support=g.add_ship("cruiser",true,center+Vector3(1350,0,1130),0.0)
+	support.speed_order=0.0
+	support.vel=Vector3.ZERO
+	for i in 3:
+		var x:float=[-143,12,126][i]
+		var boat=spawn("landing",true,point(x,1090+26*i),0)
+		transports.append(boat)
+		for j in 6:
+			var passenger:Node3D=models.build("rifle",true)
+			boat.model.add_child(passenger)
+			passenger.position=Vector3(-0.57 if j%2==0 else 0.57,0.31,-3.69+floori(j/2.0)*1.78)
+			boat.cargo.append(passenger)
+		var z:float=zones[i].z-center.z
+		var sx:float=zones[i].x-center.x
+		for j in 6:
+			spawn("rifle",false,point(sx-39+j*15,z-8-4*(j%2)),PI)
+		spawn("tank",false,point(sx+48,z-63),PI)
+		spawn("aa",false,point(sx-49,z-18),PI)
+	# Defenders have forward armour, but their aircraft also face AA on
+	# the beach. The landing force brings its own mobile batteries.
+	g.new_enemy("fighter",center+Vector3(530,395,-830),PI,-1)
+	locked=goal()
+	g.ops.radio(("守备队  /  截击登陆装甲，守住三道阵地" if g.japanese else "登陆队  /  破坏三处据点，掩护部队跟进")+"。O 打开战术图。")
+
+func _place(kind:String,x:float,z:float,yaw:=0.0):
+	var p:=point(x,z)
+	if p.y<1.1: return null
+	return forts.place(kind,p,yaw)
+
+func _layout():
+	for i in 3:
+		var at:Vector3=zones[i]-center
+		var primary:="bunker"
+		if i==1: primary="hangar" if code=="iwo" else "fuel"
+		var target=forts.place(primary,zones[i],PI)
+		objectives.append(target)
+		for s:float in [-1,1]:
+			for j in 3:
+				_place("wall",at.x+s*(18+j*12),at.z+14+s*j,s*0.082)
+			var flank:=176 if code=="iwo" and i==1 and s>0 else 112
+			_place("bunker",at.x+s*flank,at.z+rng.randf_range(-43,6),PI+s*0.29)
+		if code=="iwo" and i==1:
+			for z in [-266,-182,54]:
+				_place("hangar",34,z,PI/2)
+				_place("house",-31,z+18,PI/2)
+			for z in [-173,-145,33]: _place("fuel",-18,z)
+		else:
+			var n:=4 if code=="iwo" else 10
+			for j in n:
+				var s:=1 if j%2==0 else -1
+				var x:=at.x+s*(69+rng.randf_range(-9,9))
+				_place("house",x,at.z-j*13-42,rng.randf_range(-0.25,0.25))
+			_place("fuel",at.x+100,at.z-67)
+	if code=="iwo":
+		for q in [Vector2(-343,642),Vector2(-412,557),Vector2(-337,477),Vector2(385,542)]:
+			_place("bunker",q.x,q.y,PI)
+	# Mixed groves leave firing lanes and the actual airstrip clear.
+	for cluster in (7 if code=="iwo" else 19):
+		var seed_x:=rng.randf_range(245,725)*(-1 if cluster%2==0 else 1)
+		var seed_z:=rng.randf_range(-920,695)
+		if code=="iwo" and seed_z>290: continue
+		for i in (4 if code=="iwo" else 9):
+			_place("tree",seed_x+rng.randf_range(-76,76),seed_z+rng.randf_range(-85,85),rng.randf_range(-PI,PI))
+
+	_dress()
+
+func _dress():
+	# Protect the runway and the three centreline approaches. Peripheral
+	# revetments, stores and orchard walls are real, destructible cover.
+	var random:=RandomNumberGenerator.new()
+	random.seed=30466
+	for zone in zones:
+		var p:Vector3=zone-center
+		for side:float in [-1,1]:
+			for j in 3:
+				_place("sandbags",p.x+side*(64+j*7.7),p.z+23.0+j*2.7,side*0.31)
+			for j in 4:
+				var x:=p.x+side*(81+13*(j%2))
+				var z:=p.z-21-19*floori(j/2.0)
+				if code=="iwo" and absf(x-140)<34.0 and absf(z)<350: continue
+				_place("stores",x,z,random.randf_range(-0.6,0.6))
+			if code=="okinawa":
+				for j in 14:
+					var z:=p.z-random.randf_range(24,178)
+					var x:=p.x+side*random.randf_range(89,146)
+					_place("tree",x,z,random.randf_range(0,TAU))
+				for j in 7:
+					_place("wall",p.x+side*55,p.z-46-j*12,PI*0.5)
+				for j in 5:
+					var x:=p.x+side*(146+j*18)
+					var z:=p.z-65+random.randf_range(-5,5)
+					_place("house",x,z,random.randf_range(-0.1,0.1))
+					_place("tree",x+7,z+6)
+			elif p.z<0.0 and p.z> -300:
+				for j in 9:
+					_place("stores",6+side*8,-285+j*42,random.randf_range(-0.15,0.15))
+				for j in 4:
+					_place("sandbags",side*70-80,-110+j*18,PI*0.5)
+	# Obstacles are set in staggered rows so squads can use gaps between them.
+	for i in range(-18,19):
+		var x:=i*18.0+random.randf_range(-5,5)
+		if minf(absf(x+143),minf(absf(x-12),absf(x-126)))<15: continue
+		_place("obstacle",x,894+random.randf_range(-16,8),random.randf_range(-1,1))
+		if i%2==0: _place("obstacle",x+6,874+random.randf_range(-4,8),random.randf_range(-1,1))
+
+func sector()->String:
+	return SECTORS[code][mini(phase,2)]
+
+func goal()->Vector3:
+	if phase>=3: return g.home.pos
+	if g.japanese:
+		for u in column:
+			if not u.dead: return u.aim_point()
+		for craft in transports:
+			if not craft.dead and craft.pos.z>center.z+976: return craft.aim_point()
+	return zones[phase]+Vector3.UP*1.3
+
+func objective()->String:
+	if phase>=3: return "返回母舰挂索"
+	var action:String="压制"+objectives[phase].label
+	if g.japanese: action="拦截登陆" if not wave_ready else "击退装甲"
+	elif objectives[phase].dead: action="掩护推进"
+	return "%d/3  %s · %s"%[phase+1,sector(),action]
+
+func command(kind:String,at:Vector3)->bool:
+	if phase>=3 or not kind in STAFF: return false
+	var y:float=terrain.height_at(at)
+	if y<0.24 and kind!="fire":
+		g.ops.radio("陆战队  /  请选择陆地集结点")
+		return false
+	if absf(at.x-center.x)>1310 or absf(at.z-center.z)>1700: return false
+	at.y=maxf(0,y)
+	if kind=="fire":
+		if support.sinking or support.parts.guns<=0 or fire_cd>0:
+			g.ops.radio("炮术长  /  主炮未就绪")
+			return false
+		fire_cd=18
+		support.target=at
+		var anchor:=at
+		if g.japanese:
+			for vehicle in column:
+				if not vehicle.dead and at.distance_to(vehicle.pos)<7.0:
+					anchor+=vehicle.vel*clampf(support.pos.distance_to(at)/248.0,7.8,12.0)
+					anchor.y=maxf(0.0,terrain.height_at(anchor))
+					break
+		for i in 3:
+			barrages.append({"time":0.16+i*0.37,"p":anchor+Vector3((i-1)*6.8,0,abs(i-1)*5.7),"i":i})
+		g.ops.radio("炮术长  /  收到坐标，三发齐射，注意避开落区")
+	else:
+		var group:="tank" if kind=="armor" else "rifle"
+		destinations[group]=at
+		g.ops.radio(STAFF[kind]+"  /  收到，向指定位置机动")
+	ordered[kind]=true
+	designations+=1
+	g.ambience.command_pending=true
+	return true
+
+func _salvos(d:float):
+	fire_cd=maxf(0,fire_cd-d)
+	for order in barrages.duplicate():
+		order.time-=d
+		if order.time>0: continue
+		barrages.erase(order)
+		if support.sinking or support.parts.guns<=0: continue
+		var goal_pos:Vector3=order.p
+		var ports:Array=support.model.salvo_origins(support.local(goal_pos))
+		if ports.is_empty(): continue
+		var a:Vector3=support.model.transform*ports[order.i%ports.size()]
+		# Lofted naval fire has travel time and can be stopped by a nearer ridge.
+		var t:=clampf(a.distance_to(goal_pos)/248.0,7.8,12.0)
+		var v:Vector3=(goal_pos-a)/t+Vector3.UP*(4.905*(t+1.0/60.0))
+		g.war.spawn("shell",a,v,1,t+3.0)
+		g.fx.broadside(a,v.normalized(),"cruiser")
+		g.sound.at("medium",a)
+
+func _landings(d:float):
+	for u in transports:
+		if u.dead: continue
+		var ahead:Vector3=u.pos+Vector3.FORWARD*7.0
+		if u.pos.z>center.z+951.0 and terrain.height_at(ahead)<0.12:
+			u.pos.z-=d*6.92
+			u.pose(terrain,d)
+		else:
+			var ramp:Node3D=u.model.get_node("Ramp")
+			ramp.rotation.x=move_toward(ramp.rotation.x,-1.54,d*0.88)
+			if ramp.rotation.x> -1.32 or u.cargo.is_empty(): continue
+			u.unload+=d
+			for troop in u.cargo:
+				troop.position.z=maxf(-5.4,troop.position.z-3.6*d)
+			if u.unload<0.55: continue
+			u.unload=0.0
+			for j in 2:
+				var passenger:Node3D=u.cargo.pop_front()
+				passenger.queue_free()
+				var x:float=u.lane+passenger.position.x
+				var z:float=u.pos.z-center.z-6.75
+				while z>891 and point(x,z).y<0.52: z-=0.5
+				spawn("rifle",true,point(x,z),0)
+			if u.cargo.is_empty():
+				spawn("aa",true,point(u.lane-21,886),0)
+	if not wave_ready and clock>24.0:
+		_wave()
+
+func _wave():
+	wave_ready=true
+	column.clear()
+	var at:Vector3=zones[phase]-center
+	var advance:=minf(880,at.z+297)
+	for i in 3:
+		var q:=point(at.x+float(i-1)*35.0,advance+15*i)
+		column.append(spawn("tank",true,q,0))
+		if phase>0:
+			for j in 3: spawn("rifle",true,q+Vector3(6+j*2,0,j*6),0)
+	if phase>0: spawn("aa",true,point(at.x-89,advance+37),0)
+	if not pending: locked=goal()
+	g.ops.radio(("前哨  /  敌装甲部队接近" if g.japanese else "先遣队  /  向前推进，目标")+sector())
+
+func _progress(d:float):
+	sector_time+=d
+	if not wave_ready: return
+	var alive:=0
+	var near:=0
+	for u in units:
+		if u.dead or not u.us or u.kind not in ["tank","rifle"]: continue
+		if u.kind=="tank" and u in column: alive+=1
+		if u.pos.distance_to(zones[phase])<87: near+=1
+	if g.japanese:
+		capture_time=clampf(capture_time+d*(1.0 if near>0 and alive>0 else -0.5),0,65)
+		if capture_time>=65:
+			g.f.fail(sector()+"失守")
+			return
+		if alive>0 or sector_time<30: return
+	else:
+		reinforcements-=d
+		if alive==0 and near==0 and reinforcements<=0.0:
+			reinforcements=37
+			if units.size()<145: _wave()
+			else: g.f.fail("登陆部队耗尽")
+			return
+		if not objectives[phase].dead: return
+		capture_time=clampf(capture_time+d*(1 if near>0 else -0.3),0.0,4.0)
+		if capture_time<4: return
+	# The pilot must reach the battle. Staging a flight at the deck alone
+	# cannot settle an island, even when the friendly force wins locally.
+	if not entered or (phase==2 and hits==0 and designations==0): return
+	g.ops.radio(sector()+("防线稳固" if g.japanese else "已控制")+"  /  部队重新集结")
+	phase+=1
+	capture_time=0
+	sector_time=0
+	destinations.clear()
+	pending=false
+	if phase>=3:
+		g.ops.complete()
+		return
+	_wave()
+
+func _drive(u,d:float):
+	var defend:bool=not u.us
+	var group:String=u.kind
+	var custom:bool=u.friendly and destinations.has(group)
+	var dest:Vector3=destinations[group] if custom else zones[phase]
+	if not custom and defend:
+		if u.pos.distance_to(dest)>275:
+			u.vel=Vector3.ZERO
+			return
+		dest+=Vector3(0,0,-38)
+	var spread:float=(float(u.serial%9)-4)*4.2
+	if group=="tank": spread=(float(u.serial%3)-1)*24.0
+	dest.x+=spread
+	dest.z+=float(u.serial%5)*3.8
+	if u.pos.distance_to(dest)<12.0 or u.tracks<=0:
+		u.vel=Vector3.ZERO
+	else:
+		_move_unit(u,d,dest,8.8 if group=="tank" else 3.66)
+
+func step(d:float):
+	clock+=d
+	forts.step(d)
+	while not forts.secondary.is_empty():
+		hit([forts.secondary.pop_back()],"fuel",1)
+	_salvos(d)
+	if phase>=3 or g.mode=="crash": return
+	entered=entered or (g.f.state=="air" and g.f.p.distance_to(center)<1950)
+	accumulator+=d
+	if accumulator<0.095: return
+	var delta:=accumulator
+	accumulator=0.0
+	tick+=1
+	_landings(delta)
+	for u in units:
+		if u.dead:
+			_remains(u,delta)
+			continue
+		if u.kind=="landing": continue
+		u.reload-=delta
+		u.suppressed-=delta
+		if u.kind=="aa":
+			_anti_air(u,delta)
+		else:
+			if (tick+u.serial)%9==0: _scan(u)
+			_drive(u,delta)
+			_fire(u,delta)
+		u.pose(terrain,delta)
+	_progress(delta)
+	if not pending: locked=goal()
