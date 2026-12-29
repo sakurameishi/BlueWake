@@ -167,7 +167,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.2.0   /   TEST 02",14,DIM,digits,2)
+	txt(1347,664,"0.2.0   /   TEST 03",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -392,8 +392,9 @@ func status_panel():
 
 
 func projection(point:Vector3) -> Vector2:
-	if g.cam.is_position_behind(point): return Vector2(-2000,-2000)
-	return g.cam.unproject_position(point)
+	var rendered:Vector3=g.to_global(point)
+	if g.cam.is_position_behind(rendered): return Vector2(-2000,-2000)
+	return g.cam.unproject_position(rendered)
 func inside(point:Vector2) -> bool:
 	return Rect2(40,76,1360,579).has_point(point)
 

@@ -528,6 +528,11 @@ func _process(d:float):
 	ui.queue_redraw()
 
 func look(d:float):
+	# Keep the local aircraft stationary in the sun's shadow-texel grid.
+	# The plane, camera and ship share one translation. Their local coordinates
+	# still describe the simulation, including the ship's motion over the sea.
+	var origin:=Vector3(-f.p.x,0,-f.p.z)
+	if position!=origin: position=origin
 	if mode=="crash":
 		crash.look(d)
 		return
@@ -538,7 +543,7 @@ func look(d:float):
 		var phase:=sin(menu_time*0.22)
 		cam.fov=37
 		cam.position=f.p+Vector3(12.4+phase*0.55,4.15+0.32*phase,-13.85+phase*0.45)
-		cam.look_at(f.p+Vector3(4.95,0.53,0))
+		cam.look_at(to_global(f.p+Vector3(4.95,0.53,0)))
 		return
 	aircraft.visible=view!=1 or rear
 	var orient:=Basis(Vector3.UP,-f.heading)*Basis(Vector3.RIGHT,f.pitch)
@@ -569,4 +574,4 @@ func look(d:float):
 	cam.position=place
 	cam.position.y=maxf(cam.position.y,1.1)
 	if absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
-	cam.look_at(dest,up)
+	cam.look_at(to_global(dest),up)

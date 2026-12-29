@@ -78,6 +78,7 @@ func tick(t: float, camera_pos: Vector3) -> void:
 	# the high-resolution centre of the mesh follows the camera.
 	ocean.position = Vector3(camera_pos.x, 0.0, camera_pos.z)
 	sea_material.set_shader_parameter("elapsed", t)
+	sea_material.set_shader_parameter("simulation_eye", camera_pos)
 
 func _radial_grid() -> ArrayMesh:
 	const STEPS := 150

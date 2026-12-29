@@ -1,6 +1,6 @@
 extends Node3D
 ## Render-only aircraft impact effects. Time and random state are independent
-## of the engine clock and gameplay RNG. All instances use world coordinates.
+## of the engine clock and gameplay RNG. All pieces use the same simulation space as vessels.
 
 enum { PANEL, CHIP, SPARK, SPRAY, FIRE, RING }
 const BUDGET := [28, 124, 192, 224, 124, 12]
@@ -47,8 +47,6 @@ class Piece:
 	var bounced := false
 
 func _ready() -> void:
-	top_level = true
-	global_transform = Transform3D.IDENTITY
 	_rng.seed = 272714
 	if _meshes.is_empty():
 		_meshes.assign([_skin(true),_skin(false),_streak(true),_streak(false),_flame(),_ring()])
@@ -218,7 +216,7 @@ func impact(point:Vector3,velocity:Vector3,ship,large:bool,fx) -> void:
 	s.size=(1.0 if large else 0.64)*clampf(0.7+velocity.length()*0.0035,0.82,1.28)
 	var scale_:float=s.size
 	if ship!=null:
-		s.anchor=ship.model.global_transform.affine_inverse()*point
+		s.anchor=ship.model.transform.affine_inverse()*point
 		fx.explode(point+Vector3.UP*0.8,6.9*scale_)
 		for i in (21 if large else 12):
 			var ray:=_radial()
@@ -264,7 +262,7 @@ func _spark(s:Site,point:Vector3,inherited:Vector3,power:float):
 
 func _burn(s:Site,d:float,fx):
 	if s.vessel.gone or not is_instance_valid(s.vessel.model): return
-	var point:Vector3=s.vessel.model.global_transform*s.anchor
+	var point:Vector3=s.vessel.model.transform*s.anchor
 	s.point=point
 	if point.y<0.15: return
 	var heat:=1.0-smoothstep(2.0,8.8 if s.player else 5.4,s.age)
@@ -284,7 +282,7 @@ func _burn(s:Site,d:float,fx):
 	var intensity:=s.size*heat*(2.3+sin(s.age*20)*0.41+4.3*exp(-3*s.age))
 	if intensity>_lamp.light_energy:
 		_lamp.visible=true
-		_lamp.global_position=point+Vector3.UP*2.5
+		_lamp.position=point+Vector3.UP*2.5
 		_lamp.omni_range=s.size*(13.0+heat*8.0)
 		_lamp.light_energy=intensity
 
@@ -301,7 +299,7 @@ func _put(k:int,at:Vector3,frame:Basis,dims:Vector3,c:Color):
 func _metal(s:Site,p:Piece,d:float,fx):
 	var ship=s.vessel
 	var ship_ok:bool=ship!=null and not ship.gone and is_instance_valid(ship.model)
-	var world:Transform3D=ship.model.global_transform if ship_ok else Transform3D.IDENTITY
+	var world:Transform3D=ship.model.transform if ship_ok else Transform3D.IDENTITY
 	var at:=p.pos
 	var frame:=p.orientation
 	if p.parked:

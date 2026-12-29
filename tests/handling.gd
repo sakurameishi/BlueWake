@@ -254,14 +254,14 @@ func follow(model:Node3D,kind:String,particles:int):
 	var shot=g.war.shots[-1]
 	var local:Vector3=flash.position
 	var origin:Vector3=flash.global_position
-	check(shot.k==kind and shot.pos.distance_to(origin)<0.002,kind+" tracer starts at barrel")
+	check(shot.k==kind and g.to_global(shot.pos).distance_to(origin)<0.002,kind+" tracer starts at barrel")
 	check(flash.has_node("Flame") and flash.has_node("Glow"),kind+" flame and halo")
 	for i in 3:
 		model.position+=Vector3.FORWARD*180*DT
 		model.basis=Basis(Vector3.UP,0.035)*model.basis*Basis(Vector3.BACK,0.03)
 		g.war.step(DT)
 		check(flash.visible and flash.global_position.distance_to(model.to_global(local))<0.002,kind+" flash follows bank and yaw")
-	check(origin.distance_to(flash.global_position)>8 and shot.pos.distance_to(flash.global_position)>15,kind+" independent projectile")
+	check(origin.distance_to(flash.global_position)>8 and g.to_global(shot.pos).distance_to(flash.global_position)>15,kind+" independent projectile")
 	check(g.fx._particles.size()==particles,kind+" no stationary flash")
 	g.war.step(DT)
 	check(not flash.visible,kind+" flash expires")

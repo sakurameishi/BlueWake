@@ -76,6 +76,10 @@ func run():
 		var p:Vector3=g.crash.point
 		await draw()
 		for i in 120: g.simulate(DT)
+		g.look(DT)
+		var fire=g.wreckage._sites[0]
+		verify(fire.point.distance_to(g.crash.point)<0.02 and g.wreckage.to_global(fire.point).distance_to(ship.model.to_global(fire.anchor))<0.02,"fire remains attached across render-origin shifts")
+		verify(g.cam.is_position_in_frustum(g.to_global(g.crash.point)),"impact remains in camera view")
 		verify(g.crash.point.distance_to(p)>0.5 and g.wreckage.active_count()==1,"debris site follows moving vessel")
 		g.crash.skip()
 		verify(g.mode=="lost" and g.ops.stars==0,"impact never awards a safe return")

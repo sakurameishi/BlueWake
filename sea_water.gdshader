@@ -7,10 +7,13 @@ uniform sampler2D cloud_map : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D swell : filter_linear_mipmap, repeat_enable;
 uniform vec3 toward_sun;
 uniform float elapsed;
+// The radial grid follows the eye. Use simulation coordinates for the wave
+// phase so that the water keeps moving under the ship as the origin shifts.
+uniform vec3 simulation_eye;
 varying vec3 point_at_sea;
 
 void vertex() {
-	vec2 p = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	vec2 p = VERTEX.xz + simulation_eye.xz;
 	float range_xz = length(VERTEX.xz);
 	float a = sin(dot(vec2(0.043, -0.112), p) + elapsed * 0.944);
 	float b = sin(dot(vec2(-0.112, -0.184), p) + elapsed * 1.344);
@@ -23,7 +26,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 to_eye = CAMERA_POSITION_WORLD - point_at_sea;
+	vec3 to_eye = simulation_eye - point_at_sea;
 	float dist = max(length(to_eye), 0.01);
 	vec3 eye = to_eye / dist;
 	vec2 p = point_at_sea.xz;

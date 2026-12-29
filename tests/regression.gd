@@ -63,6 +63,7 @@ func run():
 	test_navigation()
 	await test_command()
 	test_aircraft_shading()
+	test_render_origin()
 	game.sound.toggle()
 	check(game.sound.sounds.size()==7,"Offline engine and SFX synthesis")
 	game.sound.toggle()
@@ -435,3 +436,39 @@ func test_aircraft_shading():
 		check(not sun.shadow_enabled and game.low_spec,"Light mode still disables projection "+str(jp))
 		press(KEY_F3)
 		check(sun.shadow_enabled and airframe.get_active_material(0).disable_receive_shadows,"Restoring standard preserves player overrides "+str(jp))
+
+func test_render_origin():
+	game.japanese=false
+	game.restart(false)
+	var f=game.f
+	var deck=game.home
+	var offset:Vector3=f.p-deck.pos
+	var camera:Vector3=game.cam.global_position
+	var old_projection:Vector2=game.ui.projection(f.p+Vector3(1,0,-55))
+	var locked:=true
+	for tick in 120:
+		game.simulate(STEP)
+		game.look(STEP)
+		locked=locked and game.aircraft.global_position.distance_to(Vector3.UP*f.p.y)<0.001
+		locked=locked and game.cam.global_position.distance_to(camera)<0.001
+		locked=locked and (game.aircraft.global_position-deck.model.global_position).distance_to(offset)<0.002
+	check(locked and deck.pos.z< -21,"Braked aircraft and deck stable in render space while carrier advances")
+	var delta:=Vector3(4096,0,-8192)
+	f.p+=delta
+	deck.pos+=delta
+	deck.model.position=deck.pos
+	game.sync_model()
+	game.look(0)
+	game.sky.tick(game.t,game.cam.position)
+	check(game.ui.projection(f.p+Vector3(1,0,-55)).distance_to(old_projection)<0.1,"Reticle stays on target across translated scene")
+	check(game.ui.projection(game.cam.position+game.cam.basis.z*20)==Vector2(-2000,-2000),"Behind-camera markers remain offscreen")
+	var eye:Vector3=game.sky.sea_material.get_shader_parameter("simulation_eye")
+	check(eye==game.cam.position and eye.distance_to(game.cam.global_position)>8000,"Waves sample the original sea coordinates")
+	game.view=2
+	game.look(0)
+	check(game.cam.global_position.distance_to(Vector3(0,f.p.y+8.7,28))<0.002,"Wide camera stays relative to the aircraft")
+	game.view=1
+	game.look(0)
+	check((-game.cam.basis.z).dot(-f.body.z)>0.9999,"Cockpit view keeps the gun axis")
+	game.restart(false,true)
+	check(game.cam.is_position_in_frustum(game.aircraft.global_position),"Hangar correctly framed after reset")

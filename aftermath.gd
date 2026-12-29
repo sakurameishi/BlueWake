@@ -145,4 +145,4 @@ func look(d:float):
 	g.cam.fov=52.0
 	g.cam.position=g.cam.position.lerp(target,1.0-exp(-7.0*d)) if d>0 else target
 	g.cam.position.y=maxf(3.7,g.cam.position.y)
-	g.cam.look_at(focus,Vector3.UP)
+	g.cam.look_at(g.to_global(focus),Vector3.UP)
