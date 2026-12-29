@@ -1,0 +1,706 @@
+extends Node3D
+## Original carrier aircraft. SI dimensions, -Z forward. The airfoil tables
+## control both the external skin and the position of markings on the wings.
+## All fixed parts share a single draw call. Repeated aircraft reuse meshes.
+
+const NAVY := Color("294966")
+const BLUE := Color("547999")
+const BELLY := Color("c2ced0")
+const DARK := Color("162635")
+const METAL := Color("a8b1ac")
+const STEEL := Color("596872")
+const BLACK := Color("161d24")
+const WHITE := Color("ede9d7")
+const AMBER := Color("efb943")
+const ROUND := Color("b72822")
+const MARK := Color("142e4c")
+const GREEN := Color("3f574e")
+const GREY := Color("bac2ae")
+const GLASS := Color("285067")
+const CROSS := [0.0, 0.045, 0.14, 0.31, 0.55, 0.78, 1.0]
+const THICK := [0.0, 0.041, 0.059, 0.066, 0.053, 0.032, 0.004]
+
+static var _cache: Dictionary = {}
+static var _paints: Dictionary = {}
+var _v := PackedVector3Array()
+var _n := PackedVector3Array()
+var _c := PackedColorArray()
+var _i := PackedInt32Array()
+var _type: String
+var _player: bool
+var _twin: bool
+var _skin: Color
+var _bottom: Color
+var _seam: Color
+var _wing: Array
+var _tail: Array
+var _props: Array[Node3D] = []
+var _discs: Array[Node3D] = []
+var _gear: Array[Node3D] = []
+var _ailerons: Array[Node3D] = []
+var _flaps: Array[Node3D] = []
+var _elevators: Array[Node3D] = []
+var _hook: Node3D
+var _cargo := {"rocket": [], "bomb": [], "torpedo": []}
+var _damage := {}
+var _prop_phase := 0.0
+var _last_t := -1.0
+
+func build(kind: String) -> void:
+	_type = kind
+	_player = kind == "player"
+	_twin = kind == "bomber"
+	_skin = NAVY if _player else (GREEN if _twin else GREY)
+	_bottom = BELLY if _player else Color("d0d0bf")
+	_seam = _skin.darkened(0.29)
+	_configure()
+	if not _cached("airframe"):
+		if _twin:
+			_bomber_body()
+		else:
+			_fighter_body()
+		for sign_x in [-1.0, 1.0]:
+			_wing_skin(_wing, sign_x, false)
+			_wing_skin(_tail, sign_x, true)
+			_markings(sign_x)
+	_part("airframe")
+	if _twin:
+		_prop(Vector3(-3.14, 0.1, -3.38), 1.88)
+		_prop(Vector3(3.14, 0.1, -3.38), 1.88)
+	else:
+		_prop(Vector3(0, 0, -4.21), 1.49)
+	if _player:
+		_surfaces()
+		_landing_gear()
+		_stores()
+		_scars()
+
+func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_input: float, pitch_input: float, stores: Dictionary, damaged: Dictionary) -> void:
+	var dt := clampf(t - _last_t, 0.0, 0.12) if _last_t >= 0 else 0.0
+	_last_t = t
+	_prop_phase = fposmod(_prop_phase + dt * rpm * 68.0, TAU)
+	for k in _props.size():
+		_props[k].rotation.z = _prop_phase + k * 0.52
+		_props[k].visible = rpm < 0.43
+		_discs[k].visible = rpm >= 0.43
+		_discs[k].rotation.z = _prop_phase * 0.29 + k * 0.52
+	if not _player:
+		return
+	var gear_pos := gear if damaged.get("gear", 1.0) > 0.0 else 0.0
+	for leg in _gear:
+		leg.visible = gear_pos > 0.02
+		leg.rotation.x = -(1.0 - gear_pos) * 1.53
+	_hook.rotation.x = lerpf(-0.175,0.466,hook) if damaged.get("hook", 1.0) > 0 else -0.175
+	for side in 2:
+		var health: float = damaged.get("left" if side == 0 else "right", 1.0)
+		var deflect := 0.36 * roll_input * (1.0 if side == 0 else -1.0)
+		_hinge(_ailerons[side],deflect if health > 0.0 else 1.04)
+		_hinge(_flaps[side],flaps * 0.74 if health > 0.0 else 0.49)
+		_hinge(_elevators[side],-pitch_input * 0.43 if damaged.get("tail", 1.0) > 0.0 else 0.78)
+	for key in _cargo:
+		for k in _cargo[key].size():
+			_cargo[key][k].visible = k >= _cargo[key].size() - int(stores.get(key, 0))
+	for zone in _damage:
+		_damage[zone].visible = damaged.get(zone, 1.0) < 0.80
+
+func _hinge(part: Node3D, angle: float) -> void:
+	part.basis = Basis(part.get_meta("hinge_axis"),angle)
+
+func _cached(id: String) -> bool:
+	return _cache.has(_type + id)
+
+func _part(id: String, at := Vector3.ZERO, transparent := false) -> MeshInstance3D:
+	var key := _type + id
+	if not _cache.has(key):
+		if not _paints.has(transparent):
+			var mat := StandardMaterial3D.new()
+			mat.vertex_color_use_as_albedo = true
+			mat.vertex_color_is_srgb = true
+			mat.roughness = 0.44
+			mat.metallic = 0.13
+			if transparent:
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_paints[transparent] = mat
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = _v
+		arrays[Mesh.ARRAY_NORMAL] = _n
+		arrays[Mesh.ARRAY_COLOR] = _c
+		arrays[Mesh.ARRAY_INDEX] = _i
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(0, _paints[transparent])
+		_cache[key] = mesh
+		_v = PackedVector3Array()
+		_n = PackedVector3Array()
+		_c = PackedColorArray()
+		_i = PackedInt32Array()
+	var part := MeshInstance3D.new()
+	part.mesh = _cache[key]
+	part.name = id
+	part.position = at
+	if transparent:
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(part, true)
+	return part
+
+# Godot uses clockwise front faces. Give each patch its exterior direction
+# explicitly so mirrored port and starboard geometry culls consistently.
+func _face(a: Vector3, b: Vector3, c: Vector3, color: Color, hint: Vector3) -> void:
+	var n := (c - a).cross(b - a)
+	if n.length_squared() < 0.00000000000001:
+		return
+	if n.dot(hint) < 0:
+		var swap := c
+		c = b
+		b = swap
+		n = -n
+	n = n.normalized()
+	var j := _v.size()
+	for p in [a, b, c]:
+		_v.append(p)
+		_n.append(n)
+		_c.append(color)
+	_i.append_array(PackedInt32Array([j,j+1,j+2]))
+
+func _patch(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color, na: Vector3, nb: Vector3, nc: Vector3, nd: Vector3) -> void:
+	var j := _v.size()
+	for p in [a,b,c,d]:
+		_v.append(p)
+		_c.append(color)
+	for n in [na,nb,nc,nd]:
+		_n.append(n)
+	if (c-a).cross(b-a).dot(na+nb+nc+nd) >= 0:
+		_i.append_array(PackedInt32Array([j,j+1,j+2,j,j+2,j+3]))
+	else:
+		_i.append_array(PackedInt32Array([j,j+2,j+1,j,j+3,j+2]))
+
+func _quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3,color:Color,hint:Vector3) -> void:
+	var n := (c-a).cross(b-a).normalized()
+	if n.is_zero_approx():
+		_face(a,c,d,color,hint)
+		return
+	if n.dot(hint) < 0:
+		n = -n
+	_patch(a,b,c,d,color,n,n,n,n)
+
+func _box(center: Vector3, size: Vector3, color: Color) -> void:
+	for axis in [Vector3.RIGHT,Vector3.UP,Vector3.BACK]:
+		var u := Vector3(axis.y,axis.z,axis.x) * size * 0.5
+		var v := Vector3(axis.z,axis.x,axis.y) * size * 0.5
+		for s in [-1.0,1.0]:
+			var p: Vector3 = center + axis * size * 0.5 * s
+			_quad(p-u-v,p+u-v,p+u+v,p-u+v,color,axis*s)
+
+func _tube(a: Vector3,b: Vector3,r1: float,r2: float,color: Color,steps := 8,cap := true) -> void:
+	var axis := (b-a).normalized()
+	var u := axis.cross(Vector3.UP if absf(axis.y)<0.9 else Vector3.BACK).normalized()
+	var v := axis.cross(u)
+	var slope := axis * ((r1-r2) / maxf((b-a).length(),0.0001))
+	for j in steps:
+		var th := TAU * j / steps
+		var th2 := TAU * (j+1) / steps
+		var e := u * cos(th) + v * sin(th)
+		var f := u * cos(th2) + v * sin(th2)
+		var n1 := (e+slope).normalized()
+		var n2 := (f+slope).normalized()
+		_patch(a+e*r1,a+f*r1,b+f*r2,b+e*r2,color,n1,n2,n2,n1)
+		if cap:
+			_face(a,a+e*r1,a+f*r1,color,-axis)
+			_face(b,b+e*r2,b+f*r2,color,axis)
+
+func _rod(a:Vector3,b:Vector3,r:float,color:Color,n:=6) -> void:
+	_tube(a,b,r,r,color,n,false)
+
+# Cross section = (Z, centre Y, X radius, Y radius).
+func _loft(table: Array, x: float, color: Color, steps: int, camouflage := false) -> void:
+	for j in table.size()-1:
+		var a: Vector4 = table[j]
+		var b: Vector4 = table[j+1]
+		var da: Vector4 = b - table[maxi(0,j-1)]
+		var db: Vector4 = table[mini(table.size()-1,j+2)] - a
+		for k in steps:
+			var u := Vector2.from_angle(TAU*k/steps)
+			var v := Vector2.from_angle(TAU*(k+1)/steps)
+			var tint := color
+			if camouflage:
+				if (u.y+v.y) * 0.5 < -0.51:
+					tint = _bottom
+				elif _player and (u.y+v.y) * 0.5 < 0.27:
+					tint = BLUE
+			_patch(_ring(a,x,u),_ring(a,x,v),_ring(b,x,v),_ring(b,x,u),tint,
+				_rnormal(a,u,da),_rnormal(a,v,da),_rnormal(b,v,db),_rnormal(b,u,db))
+
+func _ring(q: Vector4,x: float,p: Vector2) -> Vector3:
+	return Vector3(x + p.x*q.z,q.y + p.y*q.w,q.x)
+
+func _rnormal(q: Vector4,p: Vector2,d: Vector4) -> Vector3:
+	var n := Vector3(p.x*q.w,p.y*q.z,0.0)
+	n.z = -(n.x*d.z*p.x + n.y*(d.y + d.w*p.y))/maxf(0.0001,d.x)
+	return n.normalized()
+
+func _band(q: Vector4, thickness: float, color: Color) -> void:
+	var a := q+Vector4(-thickness*0.5,0.0,0.008,0.008)
+	_loft([a,a + Vector4(thickness,0,0,0)],0,color,20)
+
+# Wing stations = (half span X, leading Z, trailing Z, datum Y).
+func _configure() -> void:
+	if _twin:
+		_wing = [Vector4(0,-2.8,2.43,0),Vector4(3.12,-2.53,2.23,0.1),Vector4(8.8,-1.34,1.85,0.53),Vector4(11.2,-0.64,1.5,0.79),Vector4(11.63,-0.13,1.23,0.86),Vector4(11.78,0.42,0.65,0.90)]
+		_tail = [Vector4(0,5.7,8.5,0.52),Vector4(3.9,6.65,8.24,0.73),Vector4(4.37,7.28,8.06,0.78),Vector4(4.45,7.55,7.7,0.79)]
+	elif _player:
+		_wing = [Vector4(0,-2.27,1.54,-0.36),Vector4(0.88,-2.18,1.41,-0.37),Vector4(2.1,-1.96,1.21,-0.30),Vector4(3.37,-1.73,1.01,-0.18),Vector4(5.82,-1.26,0.61,0.09),Vector4(6.22,-1.15,0.49,0.135),Vector4(6.43,-0.92,0.28,0.153),Vector4(6.54,-0.62,0.02,0.168),Vector4(6.57,-0.35,-0.22,0.171)]
+		_tail = [Vector4(0,3.41,5.56,0.30),Vector4(0.45,3.54,5.49,0.32),Vector4(2.31,4.08,5.25,0.43),Vector4(2.52,4.20,5.15,0.45),Vector4(2.68,4.46,4.95,0.465),Vector4(2.72,4.69,4.73,0.47)]
+	else:
+		_wing = [Vector4(0,-2.29,1.33,-0.38),Vector4(2.59,-1.71,1.14,-0.19),Vector4(5.42,-1.0,0.7,0.11),Vector4(5.82,-0.71,0.49,0.16),Vector4(6.0,-0.33,0.09,0.19),Vector4(6.02,-0.18,-0.1,0.20)]
+		_tail = [Vector4(0,3.53,5.53,0.23),Vector4(1.99,4.0,5.35,0.38),Vector4(2.37,4.30,5.16,0.43),Vector4(2.49,4.64,4.82,0.45)]
+
+func _station(table: Array, x: float) -> Vector4:
+	for k in table.size()-1:
+		var a: Vector4 = table[k]
+		var b: Vector4 = table[k+1]
+		if x <= b.x:
+			return a.lerp(b,clampf((x-a.x)/(b.x-a.x),0,1))
+	return table.back()
+
+func _pt(q: Vector4, side: float, layer: float, k: int) -> Vector3:
+	var ht: float = THICK[k] * (1.18 if layer > 0 else 0.82)
+	return Vector3(q.x*side,q.w+(q.z-q.y)*ht*layer,lerpf(q.y,q.z,CROSS[k]))
+
+func _on(table:Array, side:float, x:float, z:float, rise := 0.009) -> Vector3:
+	var q := _station(table,absf(x))
+	var f := clampf((z-q.y)/(q.z-q.y),0.0,1.0)
+	var k := 0
+	while k < CROSS.size()-2 and f > CROSS[k+1]:
+		k += 1
+	var frac := inverse_lerp(CROSS[k],CROSS[k+1],f)
+	var p := _pt(q,side,1,k).lerp(_pt(q,side,1,k+1),frac)
+	p.y += rise
+	return p
+
+func _wing_skin(table: Array, side: float, tail: bool) -> void:
+	for j in table.size()-1:
+		var a: Vector4 = table[j]
+		var b: Vector4 = table[j+1]
+		var movable := _player and j > 0 and j <= (1 if tail else 3)
+		for k in (5 if movable else 6):
+			for layer in [1.0,-1.0]:
+				var tint := _skin if layer > 0 else _bottom
+				if not tail and not _player and k == 0 and j < table.size()-3:
+					tint = AMBER
+				elif k == 5 or (_player and j == 2 and k == 3):
+					tint = tint.darkened(0.055)
+				_patch(_pt(a,side,layer,k),_pt(a,side,layer,k+1),_pt(b,side,layer,k+1),_pt(b,side,layer,k),tint,
+					_foil_normal(table,j,side,layer,k),_foil_normal(table,j,side,layer,k+1),
+					_foil_normal(table,j+1,side,layer,k+1),_foil_normal(table,j+1,side,layer,k))
+		if movable:
+			_quad(_pt(a,side,-1,5),_pt(a,side,1,5),_pt(b,side,1,5),_pt(b,side,-1,5),DARK,Vector3.BACK)
+		if _player:
+			for k in 5:
+				_rod(_pt(b,side,1,k),_pt(b,side,1,k+1),0.012 if j == 2 else 0.007,_seam,4)
+			_rod(_pt(a,side,1,2),_pt(b,side,1,2),0.007,_seam,4)
+			_rod(_pt(a,side,1,5),_pt(b,side,1,5),0.011,DARK,4)
+
+func _foil_normal(table:Array, j:int, side:float, layer:float, k:int) -> Vector3:
+	var across := _pt(table[mini(j+1,table.size()-1)],side,layer,k)-_pt(table[maxi(0,j-1)],side,layer,k)
+	var back := _pt(table[j],side,layer,mini(6,k+1))-_pt(table[j],side,layer,maxi(k-1,0))
+	if k == 0:
+		back = Vector3.UP*layer
+	return back.cross(across).normalized()*side*layer
+
+func _surfaces() -> void:
+	for s in [-1.0,1.0]:
+		_flaps.append(_surface("Flap",_wing,s,1,3))
+		_ailerons.append(_surface("Aileron",_wing,s,3,4))
+		_elevators.append(_surface("Elevator",_tail,s,1,2))
+
+func _surface(id:String,table:Array,side:float,start:int,end:int) -> Node3D:
+	var origin := _pt(table[start],side,0,5).lerp(_pt(table[end],side,0,5),0.5)
+	id += "Left" if side<0 else "Right"
+	if not _cached(id):
+		for j in range(start,end):
+			var a: Vector4 = table[j]
+			var b: Vector4 = table[j+1]
+			for layer in [1.0,-1.0]:
+				var color := _skin.darkened(0.09) if layer > 0 else _bottom
+				var p := _pt(a,side,layer,5) - origin
+				var q := _pt(b,side,layer,5) - origin
+				var r := _pt(b,side,layer,6) - origin
+				var t := _pt(a,side,layer,6) - origin
+				_quad(p,q,r,t,color,Vector3.UP*layer)
+				if layer > 0:
+					for k in 5:
+						_rod(p.lerp(q,k*0.2),t.lerp(r,k*0.2),0.006,_seam,4)
+			for u in [a,b]:
+				_face(_pt(u,side,1,5)-origin,_pt(u,side,-1,5)-origin,_pt(u,side,0,6)-origin,_seam,Vector3.RIGHT*side*(1 if u==b else -1))
+			_quad(_pt(a,side,1,5)-origin,_pt(a,side,-1,5)-origin,_pt(b,side,-1,5)-origin,_pt(b,side,1,5)-origin,_seam,Vector3.FORWARD)
+	var part := _part(id,origin)
+	var hinge := _pt(table[end],side,0,5) - _pt(table[start],side,0,5)
+	part.set_meta("hinge_axis",hinge.normalized()*side)
+	return part
+
+func _fighter_body() -> void:
+	var n := 20 if _player else 12
+	var cowl := _skin if _player else BLACK
+	_loft([Vector4(-4.06,0,0.63,0.64),Vector4(-3.98,0,0.79,0.80),
+		Vector4(-3.74,0,0.87,0.86),Vector4(-2.55,0,0.90,0.90)],0,cowl,n,_player)
+	_loft([Vector4(-2.56,0,0.85,0.86),Vector4(-2.23,0,0.86,0.85),
+		Vector4(-1.51,-0.02,0.84,0.88),Vector4(-0.45,0,0.81,0.91),
+		Vector4(0.86,0.07,0.74,0.84),Vector4(2.05,0.11,0.579,0.698),
+		Vector4(3.41,0.17,0.386,0.493),Vector4(4.52,0.24,0.247,0.298),
+		Vector4(5.26,0.31,0.148,0.17),Vector4(5.58,0.33,0.022,0.042)],0,_skin,n,true)
+	_tube(Vector3(0,0,-4.04),Vector3(0,0,-3.86),0.665,0.66,BLACK,n)
+	if _player:
+		for j in 14:
+			var radial := Vector3(cos(TAU*j/14), sin(TAU*j/14),0)
+			var p := Vector3(0,0,-4.055)
+			_tube(p+radial*0.2,p+radial*0.56,0.084,0.105,STEEL,6)
+			_rod(p+radial*0.28+Vector3.FORWARD*0.09,p+radial*0.5+Vector3.FORWARD*0.116,0.019,METAL)
+		_loft([Vector4(-4.073,0,0.623,0.635),Vector4(-4.0,0,0.797,0.806),Vector4(-3.85,0,0.847,0.846)],0,AMBER,n)
+		for z in [-3.54,-3.18,-2.82]:
+			_band(Vector4(z,0,0.887+(z+3.54)*0.019,0.879+(z+3.54)*0.028),0.014,_seam)
+		_band(Vector4(-2.55,0,0.902,0.904),0.055,DARK)
+		_band(Vector4(2.05,0.11,0.579,0.698),0.017,_seam)
+		_band(Vector4(3.41,0.17,0.386,0.493),0.02,_seam)
+		for s in [-1.0,1.0]:
+			for j in 5:
+				var p := Vector3(s*0.802+0.081*s*sin(PI*j*0.25),-0.37+j*0.165,-2.56)
+				_tube(p,p+Vector3(s*0.08,-0.048,0.26),0.068,0.048,BLACK,6)
+			_rod(Vector3(s*0.58,0.715,-3.08),Vector3(s*0.55,0.705,-1.55),0.027,_seam,4)
+			_rod(Vector3(s*0.57,0.51,-1.4),Vector3(s*0.57,0.58,0.95),0.052,NAVY)
+			_rod(Vector3(s*0.75,0.13,-2.06),Vector3(s*0.75,0.13,0.76),0.024,DARK,4)
+		_tube(Vector3(0,0.87,0.9),Vector3(0,1.73,1.19),0.04,0.022,STEEL,5)
+		_rod(Vector3(0,1.7,1.16),Vector3(0,2.14,4.86),0.009,BLACK,4)
+		_rod(Vector3(0,0.75,2.15),Vector3(0,1.76,1.76),0.006,BLACK,4)
+	else:
+		_loft([Vector4(2.42,0.125,0.543,0.655),Vector4(2.72,0.144,0.499,0.61)],0,WHITE,12)
+	_canopy([Vector4(-1.75,0.65,0.39,0.145),Vector4(-1.16,0.64,0.53,0.711),
+		Vector4(-0.7,0.67,0.56,0.755),Vector4(0.14,0.68,0.54,0.738),
+		Vector4(0.63,0.69,0.50,0.613),Vector4(1.18,0.695,0.39,0.375),
+		Vector4(1.66,0.69,0.267,0.129)],0,_player)
+	var profile := [Vector2(2.72,0.55),Vector2(3.55,0.88),Vector2(4.12,1.74),
+		Vector2(4.47,2.1),Vector2(4.82,2.22),Vector2(5.17,2.2),
+		Vector2(5.35,2.02),Vector2(5.64,0.58),Vector2(5.52,0.17),Vector2(4.94,0.06)]
+	_fin(profile,Vector2(4.71,0.86),0.149)
+	if _player:
+		for s in [-1.0,1.0]:
+			_side_stripe(s,Vector2(4.74,0.48),Vector2(4.97,2.17),0.022,_seam)
+			_side_stripe(s,Vector2(4.28,1.90),Vector2(5.32,1.90),0.13,WHITE)
+			_side_stripe(s,Vector2(4.50,2.07),Vector2(5.24,2.07),0.051,WHITE)
+			_tail_code(s)
+
+func _bomber_body() -> void:
+	_loft([Vector4(-7.32,0.045,0.36,0.5),Vector4(-6.66,0.05,0.783,0.88),
+		Vector4(-4.99,0.1,1.13,1.17),Vector4(-2.7,0.11,1.23,1.3),
+		Vector4(0,0.1,1.22,1.31),Vector4(2.6,0.14,1.02,1.09),
+		Vector4(5.9,0.45,0.545,0.63),Vector4(8.28,0.66,0.31,0.298)],0,GREEN,14,true)
+	_loft([Vector4(-7.91,0.1,0.12,0.145),Vector4(-7.63,0.05,0.475,0.51),Vector4(-6.9,0.09,0.677,0.775)],0,GLASS,12)
+	_rod(Vector3(0,0.1,-7.8),Vector3(0,0.03,-8.85),0.044,BLACK)
+	_canopy([Vector4(-6.28,0.62,0.52,0.25),Vector4(-5.24,0.78,0.884,1.09),
+		Vector4(-4.37,0.84,0.935,1.155),Vector4(-3.48,0.84,0.91,1.12),
+		Vector4(-2.28,0.87,0.78,0.662)],0,false)
+	_canopy([Vector4(0.48,1.05,0.312,0.29),Vector4(1.18,1.06,0.63,0.84),Vector4(1.85,1.06,0.41,0.52)],0,false)
+	_rod(Vector3(0,1.64,1.42),Vector3(0,2.03,3.02),0.041,BLACK)
+	_loft([Vector4(8.26,0.65,0.33,0.326),Vector4(8.71,0.69,0.117,0.12)],0,GLASS,10)
+	_rod(Vector3(0,0.71,8.62),Vector3(0,0.74,9.65),0.047,BLACK)
+	_fin([Vector2(4.11,1.18),Vector2(5.68,1.92),Vector2(6.31,3.23),Vector2(6.98,3.92),
+		Vector2(7.8,3.99),Vector2(8.1,3.71),Vector2(8.42,0.83),Vector2(7.81,0.28)],Vector2(7.1,1.78),0.195)
+	for s in [-1.0,1.0]:
+		var x: float = 3.14*s
+		_loft([Vector4(-3.23,0.1,0.71,0.72),Vector4(-3.02,0.105,0.86,0.86),
+			Vector4(-1.61,0.11,0.86,0.86)],x,BLACK,12)
+		_loft([Vector4(-1.62,0.11,0.83,0.85),Vector4(-0.44,0.075,0.78,0.86),
+			Vector4(1.42,0.05,0.52,0.61),Vector4(2.8,0.08,0.097,0.14)],x,GREEN,10,true)
+		_tube(Vector3(x,0.1,-3.24),Vector3(x,0.1,-3.03),0.73,0.72,STEEL,12)
+		for k in 4:
+			_box(Vector3(s*(1.174-k*0.045),0.48,0.5+k*0.51),Vector3(0.076,0.381,0.25),GLASS)
+
+func _canopy(rings: Array, x: float, detail: bool) -> void:
+	var n := 10 if detail else 6
+	for j in rings.size()-1:
+		for k in n:
+			var u := Vector2.from_angle(PI*k/n)
+			var v := Vector2.from_angle(PI*(k+1)/n)
+			var a := _ring(rings[j],x,u)
+			var b := _ring(rings[j],x,v)
+			var c := _ring(rings[j+1],x,v)
+			var d := _ring(rings[j+1],x,u)
+			var color := GLASS.lerp(Color("7fafba"),(u.y+v.y)*0.25)
+			if j == 0 or k==2:
+				color = color.lightened(0.15)
+			_quad(a,b,c,d,color,Vector3(u.x,u.y,0))
+			if detail or j % 2 == 1:
+				_rod(a,b,0.029,_skin,5)
+			if k==1 or k==n-1 or k==int(n/2):
+				_rod(a,d,0.023,_skin,5)
+			if detail and k==n-3:
+				_rod(a.lerp(b,0.68),d.lerp(c,0.68),0.009,Color("caedf2"),4)
+
+func _fin(pts: Array, center: Vector2, half_width: float) -> void:
+	for j in pts.size():
+		var u: Vector2 = pts[j]
+		var v: Vector2 = pts[(j+1)%pts.size()]
+		for s in [-1.0,1.0]:
+			var p := Vector3(s*half_width,center.y,center.x)
+			var a := Vector3(s*0.063,u.y,u.x)
+			var b := Vector3(s*0.063,v.y,v.x)
+			_face(p,a,b,_skin if j != pts.size()-4 else _skin.darkened(0.12),Vector3.RIGHT*s)
+		_quad(Vector3(0.063,u.y,u.x),Vector3(-0.063,u.y,u.x),Vector3(-0.063,v.y,v.x),Vector3(0.063,v.y,v.x),_skin,Vector3(0,u.y-center.y,u.x-center.x))
+
+func _side_stripe(s:float, a: Vector2,b: Vector2,w: float,color:Color) -> void:
+	var u := (b-a).normalized().orthogonal()*w*0.5
+	var p := Vector3(0.151*s,a.y,a.x)
+	var q := Vector3(0.151*s,b.y,b.x)
+	var d := Vector3(0,u.y,u.x)
+	_quad(p+d,q+d,q-d,p-d,color,Vector3.RIGHT*s)
+
+func _tail_code(s:float) -> void:
+	# The same 27 stencil on either face of the rudder.
+	var start := 4.533 if s<0 else 5.141
+	var step := -s*0.096
+	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[4,0,6,0],[6,0,4.5,4]]:
+		var a := Vector2(start+step*seg[0],1.57-0.121*seg[1])
+		var b := Vector2(start+step*seg[2],1.57-0.121*seg[3])
+		_side_stripe(s,a,b,0.059,WHITE)
+
+func _markings(side: float) -> void:
+	if _player:
+		if side < 0:
+			_star(side,Vector2(4.72,-0.465),0.635,false)
+		else:
+			_wing_code(side)
+		_star(side,Vector2(2.27,0.147),0.414,true)
+		var wingtip := _on(_wing,side,6.48,-0.55,0.0)
+		var lens := Color("d14728") if side < 0 else Color("3ae5aa")
+		_tube(wingtip+Vector3.FORWARD*0.13,wingtip+Vector3.BACK*0.12,0.055,0.051,lens,8)
+		# Anti-slip strip at the root and a yellow stencil along the hinge.
+		for i in 4:
+			var a := _station(_wing,0.79)
+			var b := _station(_wing,1.15)
+			var pad := Vector3.UP*0.01
+			_quad(_pt(a,side,1,i+1)+pad,_pt(b,side,1,i+1)+pad,_pt(b,side,1,i+2)+pad,
+				_pt(a,side,1,i+2)+pad,BLACK.lightened(0.05),Vector3.UP)
+		for i in 5:
+			var x := 1.24+i*0.21
+			_rod(_pt(_station(_wing,x),side,1,5)+Vector3.UP*0.008,
+				_pt(_station(_wing,x+0.114),side,1,5)+Vector3.UP*0.008,0.013,AMBER,4)
+		for j in 3:
+			var x := 2.44 + 0.28*j
+			var q := _station(_wing,x)
+			var socket := Vector3(side*x,q.w+0.01,q.y+0.07)
+			var muzzle := socket + Vector3.FORWARD*(0.641-j*0.11)
+			_tube(socket,muzzle,0.084,0.046,BLACK,8)
+			_tube(muzzle,muzzle+Vector3.BACK*0.075,0.063,0.059,STEEL,8)
+			_tube(muzzle+Vector3.FORWARD*0.005,muzzle,0.04,0.04,BLACK,8)
+			var left := _station(_wing,x-0.10)
+			var right := _station(_wing,x+0.10)
+			for i in [2,3]:
+				var pad := Vector3.UP*0.009
+				_quad(_pt(left,side,1,i)+pad,_pt(right,side,1,i)+pad,_pt(right,side,1,i+1)+pad,
+					_pt(left,side,1,i+1)+pad,_skin.lightened(0.041),Vector3.UP)
+		for j in 4:
+			var x := 3.6+0.44*j
+			var rack := _station(_wing,x)
+			_box(Vector3(side*x,rack.w-0.18,-0.65),Vector3(0.096,0.152,0.88),STEEL)
+		_box(Vector3(side*2.6,-0.55,-0.55),Vector3(0.185,0.28,0.93),STEEL)
+	else:
+		var center := Vector2(8.08,0.031) if _twin else Vector2(4.12,-0.419)
+		var radius := 1.07 if _twin else 0.624
+		_circle(side,center,radius*1.069,WHITE,false,0.013)
+		_circle(side,center,radius,ROUND,false,0.029)
+		if _twin:
+			_circle(side,Vector2(3.63,0.32),0.64,WHITE,true,0.018)
+			_circle(side,Vector2(3.63,0.32),0.6,ROUND,true,0.033)
+		else:
+			_circle(side,Vector2(1.82,0.132),0.39,ROUND,true,0.015)
+
+func _projection(s: float, p: Vector2, body: bool, rise: float) -> Vector3:
+	if not body:
+		return _on(_wing,s,p.x,p.y,rise)
+	var z := p.x
+	var rx := 0.579 - (z-2.05)*0.14
+	var ry := 0.698 - (z-2.05)*0.15
+	var y0 := 0.11 + (z-2.05)*0.043
+	if _twin:
+		rx = 1.02-(z-2.6)*0.144
+		ry = 1.09-(z-2.6)*0.139
+		y0 = 0.14+(z-2.6)*0.094
+	return Vector3(s*(rx*sqrt(maxf(0,1.0-pow((p.y-y0)/ry,2)))+rise),p.y,z)
+
+func _circle(s:float,c:Vector2,r:float,color:Color,body:bool,rise:float) -> void:
+	var n := 32 if _player else 16
+	var hint := Vector3.RIGHT*s if body else Vector3.UP
+	for j in n:
+		var a := c+Vector2.from_angle(TAU*j/n)*r
+		var b := c+Vector2.from_angle(TAU*(j+1)/n)*r
+		var p := _projection(s,c,body,rise)
+		var q := _projection(s,a,body,rise)
+		var t := _projection(s,b,body,rise)
+		if body or _player or _twin:
+			var u := _projection(s,c.lerp(a,0.55),body,rise)
+			var v := _projection(s,c.lerp(b,0.55),body,rise)
+			_face(p,u,v,color,hint)
+			_quad(u,q,t,v,color,hint)
+		else:
+			_face(p,q,t,color,hint)
+
+func _star(s:float,center:Vector2,r:float,body:bool) -> void:
+	var hint := Vector3.RIGHT*s if body else Vector3.UP
+	for layer in 2:
+		var width := r*(2.05 if layer==0 else 1.944)
+		var ht := r*(0.366 if layer==0 else 0.259)
+		var lift := 0.014+layer*0.008
+		for j in 2:
+			var a := center + Vector2(-width,(j-1)*ht)
+			var b := center + Vector2(width,(j-1)*ht)
+			_quad(_projection(s,a,body,lift),_projection(s,b,body,lift),
+				_projection(s,b+Vector2.DOWN*ht,body,lift),_projection(s,a+Vector2.DOWN*ht,body,lift),
+				MARK if layer==0 else WHITE,hint)
+	_circle(s,center,r,MARK,body,0.033)
+	for i in 10:
+		var a := center+Vector2.from_angle(i*PI/5+PI/2)*r*(0.87 if i%2==0 else 0.337)
+		var b := center+Vector2.from_angle((i+1)*PI/5+PI/2)*r*(0.337 if i%2==0 else 0.87)
+		if not body:
+			a.y = 2*center.y-a.y
+			b.y = 2*center.y-b.y
+		_face(_projection(s,center,body,0.054),_projection(s,a,body,0.054),_projection(s,b,body,0.054),WHITE,hint)
+
+func _wing_code(s:float) -> void:
+	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[3.3,0,5.3,0],[5.3,0,3.75,4]]:
+		var a := Vector2(4.48+0.216*seg[0],-0.886+0.204*seg[1])
+		var b := Vector2(4.48+0.216*seg[2],-0.886+0.204*seg[3])
+		var u := (b-a).normalized().orthogonal()*0.067
+		var d := (b-a).normalized()*0.044
+		a -= d
+		b += d
+		_quad(_projection(s,a+u,false,0.018),_projection(s,b+u,false,0.018),_projection(s,b-u,false,0.018),_projection(s,a-u,false,0.018),WHITE,Vector3.UP)
+
+func _prop(p: Vector3,r: float) -> void:
+	if not _cached("spinner"):
+		_tube(Vector3(0,0,0.22),Vector3(0,0,-0.15),0.21,0.195,STEEL,12)
+		_tube(Vector3(0,0,-0.145),Vector3(0,0,-0.395),0.199,0.083,AMBER if _player else METAL,12)
+	_part("spinner",p)
+	if not _cached("blades"):
+		for j in 3:
+			var axis := Vector3(cos(TAU*j/3),sin(TAU*j/3),0.0)
+			var edge := Vector3(axis.y,-axis.x,-0.272).normalized()
+			var spans := [0.11,0.41,0.80,0.91,0.996,1.0]
+			var widths := [0.034,0.086,0.063,0.052,0.036,0.013]
+			for k in 5:
+				var c := BLACK if k < 3 else AMBER
+				var a: Vector3 = axis*spans[k]*r
+				var b: Vector3 = axis*spans[k+1]*r
+				var u: Vector3 = edge*widths[k]*r
+				var v: Vector3 = edge*widths[k+1]*r
+				_quad(a+u,b+v,b-v,a-u,c,Vector3.BACK)
+				_quad(a+u,b+v,b-v,a-u,c,Vector3.FORWARD)
+	_props.append(_part("blades",p))
+	if not _cached("blur"):
+		var sectors := 60 if _player else 24
+		for k in sectors:
+			var a := TAU*k/sectors
+			var b := TAU*(k+1)/sectors
+			var u := Vector3(cos(a),sin(a),0)*r
+			var v := Vector3(cos(b),sin(b),0)*r
+			var strength := 0.047+0.131*pow(maxf(0.0,cos(3*a)),4)
+			_quad(u*0.12,v*0.12,v*0.917,u*0.917,Color(BLACK,strength),Vector3.FORWARD)
+			_quad(u*0.917,v*0.917,v,u,Color(AMBER,strength),Vector3.FORWARD)
+	var disc := _part("blur",p,true)
+	disc.visible = false
+	_discs.append(disc)
+
+func _landing_gear() -> void:
+	for s in [-1.0,1.0]:
+		var id := "wheel_left" if s < 0 else "wheel_right"
+		if not _cached(id):
+			# Includes the 0.044 rad nose-up attitude on deck.
+			var p := Vector3(s*0.16,-0.845,0)
+			var axle := p + Vector3(s*0.183,0,0)
+			_tube(Vector3.ZERO,p*0.59,0.105,0.084,STEEL)
+			_tube(p*0.55,p,0.059,0.072,METAL)
+			_rod(Vector3(-0.33*s,0,0.3),p*0.68,0.038,STEEL)
+			_rod(p,axle,0.087,METAL)
+			_box(Vector3(0.051*s,-0.303,-0.073),Vector3(0.31,0.55,0.071),BELLY)
+			_tube(axle-Vector3.RIGHT*0.075,axle+Vector3.RIGHT*0.075,0.351,0.351,BLACK,20,false)
+			for direction in [-1.0,1.0]:
+				var u: Vector3 = Vector3.RIGHT * direction
+				_tube(axle+u*0.075,axle+u*0.123,0.351,0.294,BLACK,20)
+				_tube(axle+u*0.123,axle+u*0.134,0.16,0.157,METAL,14)
+				_tube(axle+u*0.133,axle+u*0.153,0.077,0.088,STEEL)
+		_gear.append(_part(id,Vector3(1.317*s,-0.41,-1.22)))
+	if not _cached("tail_wheel"):
+		_tube(Vector3.ZERO,Vector3(0,-0.593,0.079),0.099,0.077,STEEL)
+		_rod(Vector3(0,-0.535,0.074),Vector3(0,-0.895,0.124),0.053,METAL)
+		for s in [-1.0,1.0]:
+			_rod(Vector3(s*0.102,-0.763,0.107),Vector3(s*0.102,-1.066,0.175),0.033,STEEL)
+			_rod(Vector3(s*0.102,-0.763,0.107),Vector3(s*0.126,0.054,-0.49),0.029,STEEL)
+		_rod(Vector3(-0.139,-0.763,0.107),Vector3(0.139,-0.763,0.107),0.062,STEEL)
+		_tube(Vector3(-0.079,-1.066,0.175),Vector3(0.079,-1.066,0.175),0.201,0.201,BLACK,12)
+		_tube(Vector3(-0.12,-1.066,0.175),Vector3(0.12,-1.066,0.175),0.092,0.092,METAL,8)
+	_gear.append(_part("tail_wheel",Vector3(0,-0.107,3.88)))
+	if not _cached("hook"):
+		for j in 8:
+			_rod(Vector3(0,0,0.258*j),Vector3(0,0,0.258*(j+1)),0.044,WHITE if j%2==0 else BLACK)
+		_rod(Vector3(0,0,2.06),Vector3(0,-0.104,2.154),0.052,BLACK)
+		_rod(Vector3(0,-0.104,2.154),Vector3(0,-0.185,2.014),0.057,STEEL)
+		_rod(Vector3(0,-0.185,2.014),Vector3(0,-0.14,1.978),0.044,STEEL)
+	_hook = _part("hook",Vector3(0,-0.174,4.104))
+
+func _stores() -> void:
+	for i in 4:
+		var x := 3.60 + i*0.44
+		var y := _station(_wing,x).w - 0.308
+		for s in [-1.0,1.0]:
+			if not _cached("rocket"):
+				_tube(Vector3(0,0,-0.79),Vector3(0,0,0.871),0.074,0.064,METAL)
+				_tube(Vector3(0,0,-0.828),Vector3(0,0,-0.552),0.079,0.079,GREEN)
+				_tube(Vector3(0,0,-0.983),Vector3(0,0,-0.827),0.011,0.079,STEEL)
+				_fins(0.87,0.163,0.14)
+			_cargo.rocket.append(_part("rocket",Vector3(s*x,y,-0.931)))
+	for s in [-1.0,1.0]:
+		if not _cached("bomb"):
+			_loft([Vector4(-1.062,0,0.024,0.024),Vector4(-0.97,0,0.145,0.145),
+				Vector4(-0.829,0,0.198,0.198),Vector4(0.183,0,0.198,0.198),Vector4(0.88,0,0.044,0.044)],0,Color("565741"),10)
+			_rod(Vector3(0,0,-0.782),Vector3(0,0,-0.712),0.201,AMBER,10)
+			_fins(0.89,0.41,0.213)
+		_cargo.bomb.append(_part("bomb",Vector3(2.6*s,-0.87,-0.674)))
+	if not _cached("torpedo"):
+		_loft([Vector4(-2.078,0,0.029,0.029),Vector4(-1.964,0,0.208,0.208),
+			Vector4(-1.82,0,0.267,0.267),Vector4(-1.158,0,0.267,0.267)],0,BLACK,12)
+		_loft([Vector4(-1.16,0,0.267,0.267),Vector4(1.143,0,0.267,0.267),
+			Vector4(1.777,0,0.158,0.158),Vector4(2.037,0,0.043,0.043)],0,STEEL,12)
+		for z in [-1.16,-0.81,0.72]:
+			_rod(Vector3(0,0,z),Vector3(0,0,z+0.045),0.271,METAL,12)
+		_fins(1.99,0.55,0.335)
+		_tube(Vector3(0,0,2.029),Vector3(0,0,2.13),0.085,0.117,AMBER)
+	_cargo.torpedo.append(_part("torpedo",Vector3(0,-1.026,-1.249)))
+
+func _fins(z:float, length:float, r:float) -> void:
+	for j in 4:
+		var a := TAU*(j+0.5)/4
+		var u := Vector3(cos(a),sin(a),0)*r
+		var p := Vector3(0,0,z)
+		var v := Vector3.FORWARD*length
+		for n in [-1.0,1.0]:
+			_quad(p,p+u,p+u+v*0.58,p+v,STEEL,u.cross(v)*n)
+
+func _scars() -> void:
+	for side in [-1.0,1.0]:
+		var id := "left" if side < 0 else "right"
+		if not _cached("scar_"+id):
+			for j in 7:
+				var x := 2.19+0.51*j
+				var z := -0.91 + sin(j*2.5)*0.39
+				var r := 0.101+0.06*sin(1.4*j)
+				_circle(side,Vector2(x,z),r*1.43,STEEL,false,0.065)
+				_circle(side,Vector2(x,z),r,BLACK,false,0.074)
+		_damage[id] = _part("scar_"+id)
+		_damage[id].visible = false
+	if not _cached("scorched"):
+		for k in 7:
+			var a := k*0.324+0.48
+			var p := Vector3(cos(a)*0.89,sin(a)*0.89,-2.54)
+			_tube(p,p+Vector3.BACK*(0.48+sin(k*1.23)*0.3),0.141,0.038,BLACK,5)
+	_damage.engine = _part("scorched")
+	_damage.engine.visible = false

@@ -1,0 +1,280 @@
+extends SceneTree
+# godot --headless --path <project> --script res://tests/regression.gd
+const Game = preload("res://game.gd")
+const STEP = 1.0/60.0
+var game
+var errors := 0
+var count := 0
+
+func _initialize():
+	if DisplayServer.get_name()!="headless":
+		quit(2)
+		return
+	call_deferred("run")
+
+func check(ok:bool, title:String):
+	count+=1
+	if not ok: errors+=1
+	print("PASS " if ok else "FAIL ",title)
+
+func draw_state():
+	game.ui.queue_redraw()
+	await process_frame
+	await process_frame
+
+func run():
+	game=Game.new()
+	game.sim_only=true
+	root.add_child(game)
+	seed(27)
+	await draw_state()
+	check(game.mode=="hangar" and game.sound.muted and game.ui.draws>0,"Startup / silent / draw")
+	check(game.ships.size()==6 and game.planes.size()==4,"Friendly carrier and battle group loaded")
+	check(game.ui.button_at(Vector2(140,470))==0 and game.ui.button_at(Vector2(1110,472))==-1,"Menu picks")
+	game.choose(0)
+	game.pause_game()
+	await draw_state()
+	game.resume_game()
+	await draw_state()
+	test_deck()
+	await draw_state()
+	for v in 3:
+		game.view=v
+		game.look(0)
+		for w in ["bomb","rocket","torpedo"]:
+			game.war.weapon=w
+			game.pick()
+			await draw_state()
+	game.mode="lost"
+	await draw_state()
+	game.mode="clear"
+	await draw_state()
+	game.restart(true)
+	await draw_state()
+	test_approaches()
+	game.restart(false)
+	test_weapons()
+	await draw_state()
+	game.restart(false)
+	test_ships()
+	test_attack()
+	await draw_state()
+	await test_controls()
+	game.sound.toggle()
+	check(game.sound.sounds.size()==7,"Offline engine and SFX synthesis")
+	game.sound.toggle()
+	print("RESULT ",count-errors," / ",count,"   UI draws ",game.ui.draws)
+	game.queue_free()
+	await process_frame
+	await process_frame
+	quit(0 if errors==0 else 1)
+
+func test_deck():
+	var f=game.f
+	for i in 120: game.simulate(STEP,0,0,0,0,true)
+	check(f.brakes and f.ground_v==0 and is_equal_approx((f.p-game.home.pos).z,107.0),"Held on moving deck")
+	f.operate(KEY_B,game.home)
+	for i in 600: game.simulate(STEP,0,0,0,0,true)
+	check(f.state=="air" and f.speed>53 and f.p.y>20,"Deck launch")
+	f.operate(KEY_G,game.home)
+	f.operate(KEY_F,game.home)
+	for i in 140: game.simulate(STEP)
+	check(f.gear==0 and f.flaps==0,"Gear and flaps actuated")
+	f.point(400,-140)
+	for i in 120: game.simulate(STEP)
+	check(f.heading>0.12 and f.bank>0.05 and f.pitch>0.12,"Mouse steering / coordinated turn")
+
+func test_approaches():
+	var f=game.f
+	var home=game.home
+	for case in ["trap","miss","pass","hard","gear","offset","stall"]:
+		f.respot(home,true)
+		f.ammo.gun=17
+		f.hp.fuel=0.86
+		f.message=""
+		f.reason=""
+		game.guidance=false
+		if case=="miss": f.hook_cmd=0
+		if case=="pass": f.p.y=39; f.target_p=0
+		if case=="gear": f.gear_cmd=0
+		if case=="hard":
+			f.p=home.pos+Vector3(0,24.6,142)
+			f.pitch=-0.14
+			f.target_p=-0.14
+		if case=="offset":
+			f.p.x=75
+			f.p.y+=23
+			f.speed=67
+			game.toggle_ils()
+		if case=="stall":
+			f.speed=31
+			f.power=0
+			f.target_p=0.3
+		for i in 2420:
+			if game.guidance: game.assist(STEP)
+			home.pos+=home.vel*STEP
+			f.step(STEP,home,0,0,0,0,case=="miss" and f.state=="rollout",false)
+			if f.state in ["parked","dead"] or f.launches>1 or (case=="stall" and i>16): break
+		match case:
+			"trap","offset":
+				check(f.state=="parked" and f.cable>=0 and f.ammo.gun==17 and f.ground_v<0.06,case+" / actual arrest before supply")
+				f.operate(KEY_R,home)
+				for i in 150:
+					home.pos+=home.vel*STEP
+					f.step(STEP,home,0,0,0,0,false,false)
+				check(f.state=="service" and f.ammo.gun==17,case+" / timer not bypassed")
+				for i in 460:
+					home.pos+=home.vel*STEP
+					f.step(STEP,home,0,0,0,0,false,false)
+				check(f.state=="deck" and f.hp.fuel==1 and f.ammo.gun==480,case+" / repair + rearm")
+			"miss": check(f.state=="air" and f.launches==2 and f.ammo.gun==17,"Bolter at full power")
+			"pass": check(f.state=="air" and f.ammo.gun==17 and f.hp.fuel<1,"No flyover refill")
+			"hard": check(f.state=="dead" and f.reason.begins_with("重着舰"),"Hard landing rejected")
+			"gear": check(f.state=="dead" and f.reason.begins_with("起落架"),"Gear up rejected")
+			"stall": check(f.stall>0.5 and f.vel.y<0,"Stall sink")
+		if f.state=="dead": f.state="air"
+
+func test_weapons():
+	var w=game.war
+	var f=game.f
+	var s=game.flagship
+	f.state="air"
+	f.vel=Vector3(0,0,-86)
+	f.speed=86
+	f.p=Vector3(20,32,-620)
+	f.body=Basis.IDENTITY
+	for i in 6:
+		w.cooldown=0
+		w.shoot()
+	check(f.ammo.gun==474 and w.shots.size()==6,"Cannon burst")
+	w.drop()
+	check(f.ammo.rocket==7,"Rocket launch")
+	w.heavy_cd=0
+	w.weapon="torpedo"
+	f.p.y=100
+	w.drop()
+	check(f.ammo.torpedo==1,"Unsafe torpedo drop inhibited")
+	f.p=s.pos+s.course*Vector3(660,22,0)
+	f.body=s.course*Basis(Vector3.UP,PI/2)
+	f.vel=-f.body.z*86
+	w.drop()
+	for i in 90: w.step(STEP)
+	check(f.ammo.torpedo==0 and w.shots[-1].k=="torpedo" and not w.shots[-1].wet,"Torpedo airborne")
+	for i in 150: w.step(STEP)
+	check(not w.shots.is_empty() and w.shots[-1].wet and w.shots[-1].travel>0,"Water entry and running")
+	for i in 1300: w.step(STEP)
+	check(s.parts.engine<=0 and s.leak.max()>0,"Broadside torpedo disables machinery and opens hull")
+	var dd=game.ships[4]
+	w.heavy_cd=0
+	w.weapon="bomb"
+	f.vel=Vector3(0,0,-80)
+	f.p=dd.pos+Vector3(0,90,330)
+	w.drop()
+	for i in 300: w.step(STEP)
+	check(dd.parts.deck<1 and dd.fire>0 and f.ammo.bomb==1,"Bomb trajectory and deck penetration")
+	var a=game.planes[0]
+	for i in 4:
+		w.spawn("gun",a.pos+Vector3(0,0,8),Vector3(0,0,-810),0,2)
+		w.step(STEP)
+	check(a.dead and f.aces==1,"Air target shot down")
+	var bb=game.ships[2]
+	var p:Vector3=bb.boxes.guns[0].get_center()
+	var to:Vector3=bb.pos+bb.course*p
+	for i in 5:
+		w.spawn("rocket",to+Vector3(0,2.6,0.05),Vector3(0,-370,-7),0,3)
+		w.step(STEP)
+	check(bb.parts.guns<=0 and bb.parts.engine>0,"Localized rocket hits disable main turret only")
+
+func test_ships():
+	for ship in game.ships:
+		for part in ship.parts:
+			if ship.boxes[part].is_empty():
+				check(false,ship.kind+" missing "+part)
+		if ship.friendly: continue
+		var ray:Array=ship.segment(ship.pos+Vector3.UP*45,ship.pos+Vector3.DOWN*2,0.05)
+		check(not ray.is_empty(),"Hitscan / "+ship.kind)
+	var s=game.ships[2]
+	s.damage("guns",Vector3(0,12,0),"rocket",5)
+	s.damage("aa",Vector3(9,14,0),"rocket",5)
+	s.damage("bridge",Vector3(0,19,0),"rocket",5)
+	s.aa_clock=-10
+	s.gun_clock=-10
+	game.f.state="air"
+	game.f.p=s.pos+Vector3.UP*80
+	var n:int=game.war.shots.size()
+	game.war.naval_fire(s,STEP)
+	check(game.war.shots.size()==n and s.parts.bridge==0,"Destroyed armament cannot fire")
+	var c=game.flagship
+	c.damage("engine",Vector3(14,0,0),"torpedo")
+	c.damage("deck",Vector3(0,16,-66),"bomb")
+	c.launch_clock=-1
+	game.war.naval_fire(c,STEP)
+	check(not c.usable() and c.reserve==3,"Disabled carrier cannot launch")
+	for i in 2000:
+		game.t+=STEP
+		c.update(STEP,game)
+	check(c.sinking and c.gone and game.war.sinks==1,"Progressive flooding and sinking")
+	check(game.navigate and game.selected==game.home,"Return objective activated")
+
+func test_attack():
+	game.restart(false)
+	var w=game.war
+	var carrier=game.flagship
+	carrier.launch_clock=0
+	w.naval_fire(carrier,STEP)
+	check(game.planes.size()==5 and game.planes[4].launched,"Carrier launches replacement fighter")
+	var bomber=game.planes[2]
+	var fighter=game.planes[0]
+	game.combat=true
+	game.f.state="air"
+	game.f.p=Vector3(0,320,-300)
+	game.f.vel=Vector3.ZERO
+	fighter.pos=Vector3(0,320,-720)
+	fighter.vel=Vector3(0,0,92)
+	fighter.attack_time=0
+	fighter.update(STEP,game)
+	check(w.shots.size()>0 and w.shots[-1].k=="enemy","Fighter gun attack")
+	bomber.pos=Vector3(0,230,-650)
+	bomber.vel=Vector3(0,0,87)
+	bomber.update(STEP,game)
+	check(bomber.returning and w.shots[-1].k=="raid","Bomb run on friendly carrier")
+
+
+func press(key):
+	var ev:=InputEventKey.new()
+	ev.keycode=key
+	ev.pressed=true
+	game.sim_only=false
+	game._input(ev)
+	game.sim_only=true
+
+func test_controls():
+	game.restart(false,true)
+	press(KEY_T)
+	check(game.practice and game.mode=="flying" and game.f.hook_cmd==0,"T enters offset approach with hook retracted")
+	press(KEY_L)
+	check(not game.guidance,"Approach assist requires a selected hook")
+	press(KEY_F3)
+	check(game.low_spec and game.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Reduced graphics setting")
+	press(KEY_F3)
+	press(KEY_V)
+	press(KEY_3)
+	game.look(0.016)
+	check(game.cockpit.visible and not game.aircraft.visible and game.war.weapon=="torpedo","Cockpit and store selection")
+	press(KEY_ESCAPE)
+	check(game.mode=="pause","Escape pauses")
+	press(KEY_ESCAPE)
+	press(KEY_H)
+	press(KEY_L)
+	check(game.guidance and game.f.hook_cmd==1,"H and L arm recovery")
+	for i in 2800:
+		game.simulate(STEP)
+		if i%30==0:
+			game.look(0.016)
+			await draw_state()
+		if game.f.state=="parked": press(KEY_R)
+		if game.mode!="flying": break
+	check(game.mode=="clear" and game.f.recoveries==1 and game.f.ammo.gun==480,"Hands-on training through wire and service")
+	press(KEY_ESCAPE)
+	press(KEY_ENTER)
+	check(not game.practice and game.f.state=="deck" and game.f.brakes and game.mode=="flying","New mission reset")

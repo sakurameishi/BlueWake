@@ -1,0 +1,244 @@
+extends RefCounted
+# Projectiles are integrated in world space. Each frame tests a swept segment.
+var g
+var shots := []
+var cooldown := 0.0
+var heavy_cd := 0.0
+var heat := 0.0
+var overheated := false
+var hit_time := 0.0
+var last_hit := ""
+var weapon := "rocket"
+var cannon_count := 0
+var sinks := 0
+const AMMO = {"gun":"20 mm 机炮","rocket":"127 mm 火箭","bomb":"250 kg 航弹","torpedo":"航空鱼雷"}
+const DAMAGE = {"left":"左翼","right":"右翼","engine":"发动机","tail":"尾翼","gear":"起落架","hook":"尾钩","fuel":"油箱","guns":"机炮"}
+
+func _init(game):
+	g = game
+
+func spawn(k:String, pos:Vector3, v:Vector3, team:int, life:float):
+	var shot := {"k":k,"pos":pos,"v":v,"team":team,"life":life,"wet":false,"travel":0.0,"trail":0.0}
+	shot.model = g.fx.tracer(k)
+	shot.model.position = pos
+	shots.append(shot)
+	return shot
+
+func gun_dir() -> Vector3: return -g.f.body.z
+
+func shoot():
+	var f = g.f
+	if f.state!="air" or cooldown>0 or overheated: return
+	if f.ammo.gun<1 or f.hp.guns<=0: return
+	cooldown = 0.062 / maxf(f.hp.guns,0.39)
+	heat += 0.023
+	if heat>1:
+		overheated = true
+		f.notify("机炮过热  /  等待冷却")
+	f.ammo.gun -= 1
+	cannon_count += 1
+	var side := 1 if cannon_count%2==0 else -1
+	var offset:Vector3 = f.body*Vector3(side*2.62,-0.21,-2.4)
+	var point:Vector3 = f.p+offset
+	var dir := gun_dir() + Vector3(randf_range(-0.003,0.003),randf_range(-0.003,0.003),0) - offset/420.0
+	spawn("gun",point,dir.normalized()*810+f.vel,0,2.1)
+	g.fx.flash(point,0.47)
+	g.sound.play("gun",0.61)
+
+func fish_ok() -> bool:
+	var f=g.f
+	return f.p.y>=7 and f.p.y<=65 and f.speed<115 and absf(f.pitch)<0.24 and absf(f.bank)<0.39
+
+func drop():
+	var f = g.f
+	if f.state!="air" or heavy_cd>0: return
+	if f.ammo[weapon]<=0:
+		f.notify("挂架已空  /  返舰整备",1.7)
+		return
+	if weapon=="torpedo" and not fish_ok():
+		f.notify("鱼雷投放限制  /  高度 7–65 m · 速度 <414 km/h · 保持平稳",2.8)
+		return
+	var side:int = -1 if f.ammo[weapon]%2==0 else 1
+	f.ammo[weapon] -= 1
+	match weapon:
+		"rocket":
+			heavy_cd = 0.23
+			var point:Vector3 = f.p+f.body*Vector3(side*(3.6+0.44*floor((7-f.ammo.rocket)/2.0)),-0.6,-1.7)
+			var dir:Vector3 = (gun_dir()-f.body.x*side*0.007).normalized()
+			spawn("rocket",point,f.vel+dir*380,0,6)
+			g.sound.play("rocket")
+		"bomb":
+			heavy_cd = 0.38
+			spawn("bomb",f.p+f.body*Vector3(side*2.6,-0.82,-0.2),f.vel,0,32)
+			g.sound.play("release")
+		"torpedo":
+			heavy_cd = 1.0
+			spawn("torpedo",f.p+f.body*Vector3(0,-1.17,-1.25),f.vel,0,121)
+			g.sound.play("release")
+	f.notify("%s  /  剩余 %d" % [AMMO[weapon], f.ammo[weapon]],1.2)
+
+func impact(y:float=0.0) -> Vector3:
+	var f = g.f
+	var vel:Vector3 = f.vel + (gun_dir()*380 if weapon=="rocket" else Vector3.ZERO)
+	var time:float = (vel.y+sqrt(maxf(0,vel.y*vel.y+19.62*(f.p.y-y))))/9.81
+	return Vector3(f.p.x+vel.x*time,y,f.p.z+vel.z*time)
+
+func naval_fire(s,d:float):
+	if s.sinking: return
+	if s.friendly:
+		var nearest := 2150.0
+		var best
+		for a in g.planes:
+			var dist:float = a.pos.distance_to(s.pos)
+			if not a.dead and dist<nearest:
+				best = a
+				nearest = dist
+		if best!=null:
+			s.target = best.pos
+			if s.aa_clock<=0 and s.parts.aa>0:
+				s.aa_clock = 0.72
+				var origin:Vector3 = s.pos+Vector3(-14,15,-28)
+				spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
+		return
+	if s.kind=="carrier" and s.usable() and s.parts.bridge>0 and s.reserve>0:
+		s.launch_clock -= d
+		if s.launch_clock<=0:
+			s.reserve -= 1
+			s.launch_clock = 76
+			var a=g.new_enemy("fighter",s.pos+s.course*Vector3(0,19.4,-109),atan2(-s.course.z.x,s.course.z.z),1.0)
+			a.launched = true
+			g.f.notify("敌航母放飞增援战斗机",2.7)
+	var f=g.f
+	s.target = f.p
+	var range_air:float = s.pos.distance_to(f.p)
+	var range_ship:float = s.pos.distance_to(g.home.pos)
+	if s.aa_clock<=0 and s.parts.aa>0 and range_air<1920 and f.state=="air":
+		var mult := 1.0 if s.parts.bridge>0 else 2.4
+		s.aa_clock = s.SPEC[s.kind][4]*mult/maxf(0.5,s.parts.aa)*randf_range(0.75,1.2)
+		var side := 1 if s.local(f.p).x>0 else -1
+		var src:Vector3 = s.pos+s.course*Vector3(side*s.beam*0.42,s.height+1.4,randf_range(-s.length*0.31,s.length*0.31))
+		var flak:bool = range_air>530
+		var v := intercept(src,f.p,f.vel,460,(29.0 if flak else 19.0)*mult)
+		spawn("flak" if flak else "aa",src,v,2,range_air/460.0 if flak else 2.0)
+		g.fx.flash(src,1.32)
+	if s.gun_clock<=0 and s.parts.guns>0 and range_ship<(6100 if s.kind=="battleship" else 3200):
+		s.gun_clock = (34 if s.kind=="battleship" else 43)*(1 if s.parts.bridge>0 else 2)
+		var source:Vector3 = s.pos+s.course*Vector3(15 if s.kind=="carrier" else 0,s.height+4,-s.length*0.27)
+		var t:float = range_ship/421.0
+		var goal:Vector3 = g.home.pos+g.home.vel*t+Vector3(randf_range(-103,103),11,randf_range(-178,178))
+		var v:Vector3 = (goal-source)/t+Vector3.UP*4.905*t
+		spawn("shell",source,v,2,t+4)
+		g.fx.flash(source,2.1)
+
+func intercept(origin:Vector3, point:Vector3, v:Vector3, speed:float, spread:float) -> Vector3:
+	var lead := point
+	for i in 3: lead = point+v*(origin.distance_to(lead)/speed)
+	return (lead-origin+Vector3(randf_range(-spread,spread),randf_range(-spread,spread),randf_range(-spread,spread))).normalized()*speed
+
+func step(d:float):
+	hit_time -= d
+	heavy_cd -= d
+	cooldown -= d
+	heat = maxf(0,heat-d*0.18)
+	if heat<0.29: overheated = false
+	for i in range(shots.size()-1,-1,-1):
+		var s = shots[i]
+		if advance(s,d):
+			s.model.queue_free()
+			shots.remove_at(i)
+
+func advance(s,d:float) -> bool:
+	var k:String = s.k
+	var a:Vector3 = s.pos
+	s.life -= d
+	if k in ["bomb","rocket","shell","raid","gun","torpedo"] and not s.wet: s.v.y -= 9.81*d
+	s.pos += s.v*d
+	var b:Vector3 = s.pos
+	var halfway := (a+b)*0.5
+	s.model.position = b
+	if absf(s.v.normalized().y)<0.999: s.model.basis = Basis.looking_at(s.v.normalized(),Vector3.UP)
+	s.trail -= d
+	if s.wet:
+		s.travel += a.distance_to(b)
+		if s.trail<=0:
+			g.fx.foam(b+Vector3.UP*0.68,1.55)
+			s.trail = 0.1
+	elif k=="rocket" and s.trail<=0 and s.life>4.8:
+		s.trail = 0.034
+		g.fx.smoke(a,0.8,false,true)
+	if s.team!=2:
+		for plane in g.planes:
+			if plane.dead or halfway.distance_squared_to(plane.pos)>650: continue
+			var closest := Geometry3D.get_closest_point_to_segment(plane.pos,a,b)
+			var pt:Vector3 = plane.model.basis.transposed()*(closest-plane.pos)
+			var scale := 1.53 if plane.bomber else 1.0
+			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<8.5):
+				plane.hit(closest,k,s.team==0,g)
+				if s.team==0:
+					hit_time = 0.24
+					last_hit = plane.label+"  命中"
+				g.fx.flash(closest,1.7)
+				return true
+	if k in ["enemy","flak","aa"]:
+		var nearest := Geometry3D.get_closest_point_to_segment(g.f.p,a,b)
+		var dist:float = nearest.distance_to(g.f.p)
+		if k=="flak" and s.life<=0:
+			g.fx.explode(b,5.6,true)
+			if b.distance_to(g.f.p)<26: damage_pilot(b,0.095)
+			return true
+		if dist < (6.1 if k=="enemy" else 7.1):
+			damage_pilot(nearest,0.14 if k=="enemy" else 0.16)
+			return true
+	if minf(a.y,b.y)<54 and (s.team==0 or k in ["raid","shell"]):
+		for ship in g.ships:
+			if ship.friendly!=(s.team==2) or ship.sinking: continue
+			var hit:Array = ship.segment(a,b,0.05 if k=="gun" else 0.42)
+			if hit.is_empty(): continue
+			if k=="torpedo" and (not s.wet or s.travel<170):
+				g.f.notify("鱼雷未完成解保  /  入水后需航行 170 m")
+				g.fx.splash(b,3)
+				return true
+			var where:Vector3 = hit[1]
+			var lost:Array = ship.damage(hit[0],where,k)
+			var contact:Vector3 = ship.pos+ship.course*where
+			if k!="gun":
+				g.fx.explode(contact,6 if k=="rocket" else 14)
+				g.sound.play("boom",clampf(220/g.f.p.distance_to(contact),0.10,1.0))
+			else: g.fx.flash(contact,1.1)
+			if ship.friendly:
+				g.f.notify("母舰中弹  /  "+ship.CNAME[hit[0]],2.4)
+			else:
+				hit_time = 0.48 if k=="gun" else 2.4
+				last_hit = ship.label+" · "+ship.CNAME[hit[0]]+" 中弹"
+				if lost.size()>0:
+					var sections:=PackedStringArray()
+					for section in lost: sections.append(ship.CNAME[section])
+					last_hit = ship.label+" · "+" / ".join(sections)+" 损毁"
+					hit_time = 3.1
+			return true
+	if b.y<=0.1 and not s.wet:
+		if k=="torpedo":
+			s.wet = true
+			s.pos.y = -0.57
+			s.v.y = 0
+			s.v = s.v.normalized()*26
+			s.life = 99.0
+			g.fx.splash(b,2.5)
+			return false
+		g.fx.splash(b,0.62 if k in ["gun","aa","enemy","escort"] else 4.5)
+		return true
+	return s.life<=0
+
+func damage_pilot(point:Vector3, force:float):
+	if g.f.state!="air": return
+	var local:Vector3 = g.f.body.transposed()*(point-g.f.p)
+	var part := "engine"
+	if absf(local.x)>2: part = "left" if local.x<0 else "right"
+	elif local.z>1.2: part = "tail"
+	elif local.y< -0.6 and g.f.gear>0.5: part = "gear"
+	elif local.z> -1: part = "fuel"
+	if randf()<0.14: part = "guns"
+	if g.f.hook>0.8 and local.z>2: part = "hook"
+	g.f.hurt(part,force)
+	g.sound.play("hit",0.65)
+	g.f.notify("受损  /  "+DAMAGE[part],1.6)

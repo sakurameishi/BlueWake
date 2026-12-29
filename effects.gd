@@ -1,0 +1,373 @@
+extends Node3D
+## World-space transient effects. Four instanced sprite batches are shared by
+## all explosions, trails, hits and sea impacts, including concurrent salvos.
+
+enum { SMOKE, GLOW, WAKE, RING }
+const CAP := 380
+const WHITE := Color("e7f7ef")
+const FIRE := Color("ff8425")
+const HOT := Color("fff3b8")
+const ASH := Color("434449")
+static var _maps: Array = []
+static var _shots: Dictionary = {}
+static var _trails: Dictionary = {}
+var _rng := RandomNumberGenerator.new()
+var _particles: Array = []
+var _batches: Array[MultiMesh] = []
+var _wakes: Array[MeshInstance3D] = []
+
+class Puff:
+	var kind: int
+	var position: Vector3
+	var velocity: Vector3
+	var gravity: float
+	var age: float = 0
+	var duration: float
+	var size: Vector2
+	var growth: float
+	var color: Color
+	var rotation: float
+	var spin: float
+
+func _ready() -> void:
+	_ensure()
+
+func _ensure() -> void:
+	if not _batches.is_empty():
+		return
+	if _maps.is_empty():
+		_bake_textures()
+	for i in 4:
+		var quad := QuadMesh.new()
+		quad.size = Vector2.ONE
+		quad.material = _material(_maps[i],i==GLOW)
+		quad.material.render_priority = 2 if i==GLOW else 0
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.use_colors = true
+		batch.mesh = quad
+		batch.instance_count = CAP
+		batch.visible_instance_count = 0
+		var node := MultiMeshInstance3D.new()
+		node.multimesh = batch
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		_batches.append(batch)
+
+func _material(texture: Texture2D, additive: bool = false) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.albedo_texture = texture
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	if additive:
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	return mat
+
+func _bake_textures() -> void:
+	var noise := FastNoiseLite.new()
+	noise.seed = 348
+	noise.frequency = 0.069
+	noise.fractal_octaves = 4
+	noise.fractal_gain = 0.56
+	var images: Array[Image] = []
+	for i in 5:
+		images.append(Image.create(128,128,false,Image.FORMAT_RGBA8))
+	for y in 128:
+		for x in 128:
+			var p := (Vector2(x,y) - Vector2(63.5,63.5))/63.5
+			var r := p.length()
+			var low := noise.get_noise_2d(x,y)
+			var high := noise.get_noise_2d(x*2.7,y*2.7)
+			var grain := 0.68 + 0.37*low + 0.25*high
+			var edge := smoothstep(0.96,0.29,r+low*0.27)
+			var shade := 0.86+low*0.26-p.y*0.18
+			var smoke := Color(shade,shade,shade,edge*minf(1,grain+0.18))
+			var glow := Color(1,1,1,pow(maxf(0,1-r),2.21)*1.26)
+			var foam_ := Color(0.9,0.97,1.0,smoothstep(0.93,0.31,r+low*0.19)*grain)
+			var ring := Color(0.78,0.92,0.99,smoothstep(0.16,0.012,absf(r-0.76+high*0.053))*grain)
+			images[SMOKE].set_pixel(x,y,smoke)
+			images[GLOW].set_pixel(x,y,glow)
+			images[WAKE].set_pixel(x,y,foam_)
+			images[RING].set_pixel(x,y,ring)
+			# Tile the foam by crossfading samples near the scrolling seams.
+			var sx := smoothstep(88,127,x)
+			var sy := smoothstep(88,127,y)
+			var a := lerpf(low,noise.get_noise_2d(x-127,y),sx)
+			var b := lerpf(noise.get_noise_2d(x,y-127),noise.get_noise_2d(x-127,y-127),sx)
+			var cell := lerpf(a,b,sy)
+			images[4].set_pixel(x,y,Color(0.94,1,1,clampf(0.31+absf(cell)*0.76+high*0.47,0.06,0.98)))
+	for img in images:
+		img.generate_mipmaps()
+		_maps.append(ImageTexture.create_from_image(img))
+
+func _emit(kind: int, pos: Vector3, v: Vector3, size: Vector2, life: float, color: Color, growth: float, gravity := 0.0, angle := 0.0, spin := 0.0) -> void:
+	if _particles.size() >= CAP:
+		_particles.pop_front()
+	var p := Puff.new()
+	p.kind = kind
+	p.position = pos
+	p.velocity = v
+	p.size = size
+	p.duration = life
+	p.color = color
+	p.growth = growth
+	p.gravity = gravity
+	p.rotation = angle
+	p.spin = spin
+	_particles.append(p)
+
+func _scatter() -> Vector3:
+	return Vector3(_rng.randf_range(-1,1), _rng.randf_range(-0.51,1), _rng.randf_range(-1,1))
+
+func flash(pos: Vector3, size: float) -> void:
+	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*4.29,0.16,FIRE,0.69)
+	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*2.42,0.119,HOT,0.2)
+	_emit(GLOW,pos,Vector3.ZERO,Vector2(8.82,0.72)*size,0.09,HOT,0.24,0.0,_rng.randf_range(-0.32,0.32))
+
+func smoke(pos: Vector3, size: float, burning: bool, light: bool=false) -> void:
+	var tone := ASH.darkened(_rng.randf_range(0.0,0.36)) if burning else Color("6b7378")
+	if light:
+		tone = Color("d8e0df")
+	tone.a = 0.44 if light else 0.89
+	var wind := Vector3(1.36,1.09+size*0.63,0.59)+_scatter()*0.47
+	var ttl := _rng.randf_range(3.1,5.8) if not light else 1.31
+	_emit(SMOKE,pos,wind,Vector2.ONE*size*1.89,ttl,tone,2.31,0.0,_rng.randf()*TAU,_rng.randf_range(-0.57,0.57))
+	if burning:
+		for i in 2:
+			var v := wind+_scatter()*size*0.5
+			var p := pos+_scatter()*size*0.32
+			_emit(GLOW,p,v,Vector2(1.72,3.76)*size,_rng.randf_range(0.34,0.89),FIRE,-0.42,0.0,_rng.randf_range(-0.39,0.39))
+			_emit(GLOW,p,v,Vector2(1.42,1.93)*size,0.42,HOT,-0.6)
+
+func explode(pos: Vector3, size: float, flak: bool=false) -> void:
+	flash(pos,size*0.95)
+	var power := 0.53 if flak else 1.0
+	for i in range(8 if flak else 13):
+		var dir := _scatter()
+		var p := pos+dir*size*0.47
+		var vel := dir*size*0.69 + Vector3.UP*size*0.39
+		var col := Color("2b2a29") if flak else ASH
+		_emit(SMOKE,p,vel*0.62,Vector2.ONE*size*_rng.randf_range(0.8,1.7),_rng.randf_range(2.41,4.1),col,1.58,0.0,_rng.randf()*TAU,_rng.randf_range(-0.72,0.72))
+		_emit(GLOW,p,vel,Vector2.ONE*size*2.8*power,_rng.randf_range(0.46,1.17)*power,FIRE,0.33)
+		_emit(GLOW,p,vel,Vector2.ONE*size*1.84*power,0.41*power,HOT,0.21)
+		var spark := dir*(size*_rng.randf_range(1.56,3.81))
+		_emit(GLOW,p,spark,Vector2(0.18,0.87)*size,0.93,HOT,-0.51,9.81,_rng.randf()*TAU,1.31)
+	if pos.y < size*0.47 and not flak:
+		splash(pos,size*0.77)
+
+func splash(pos: Vector3, size: float) -> void:
+	var surf := Vector3(pos.x,0.47,pos.z)
+	var time := sqrt(size)*0.73
+	_emit(RING,surf,Vector3.ZERO,Vector2.ONE*size*1.95,time*1.86,WHITE,4.26)
+	_emit(WAKE,surf,Vector3.ZERO,Vector2.ONE*size*2.75,time*1.56,WHITE,1.48)
+	for i in range(4 if size < 1.0 else 9):
+		var dir := _scatter()
+		var up := _rng.randf_range(0.76,1.43)
+		var v := Vector3(dir.x,0,dir.z)*sqrt(size)*1.83 + Vector3.UP*sqrt(size)*6.89*up
+		var dims := Vector2(0.92,2.37*up)*size
+		_emit(SMOKE,surf,v,dims,time*1.39,WHITE,0.59,9.81,_rng.randf_range(-0.33,0.33))
+
+func foam(pos: Vector3, size: float) -> void:
+	var p := Vector3(pos.x,0.43,pos.z)
+	_emit(WAKE,p,Vector3.ZERO,Vector2.ONE*size*2.91,3.79,WHITE,1.88,0.0,_rng.randf()*TAU)
+
+func step(d: float, ships: Array, eye: Vector3) -> void:
+	_ensure()
+	_update_wakes(ships,d)
+	var counts := [0,0,0,0]
+	for i in range(_particles.size()-1,-1,-1):
+		var p: Puff = _particles[i]
+		p.age += d
+		if p.age >= p.duration:
+			_particles.remove_at(i)
+			continue
+		p.position += p.velocity*d
+		p.velocity.y -= p.gravity*d
+		p.rotation += p.spin*d
+		var u := p.age/p.duration
+		var color := p.color
+		color.a *= 1.0 - smoothstep(0.09,1.0,u)
+		var dims := p.size * (1.0+p.growth*u)
+		var frame := Basis(Vector3.RIGHT,-PI*0.5)
+		if p.kind < WAKE:
+			var dir := (p.position-eye).normalized()
+			if dir.length_squared() < 0.01:
+				continue
+			frame = Basis.looking_at(dir,Vector3.UP if absf(dir.y)<0.99 else Vector3.RIGHT)
+		frame *= Basis(Vector3.BACK,p.rotation)
+		frame.x *= dims.x
+		frame.y *= dims.y
+		var batch := _batches[p.kind]
+		var idx: int = counts[p.kind]
+		batch.set_instance_transform(idx,Transform3D(frame,p.position))
+		batch.set_instance_color(idx,color)
+		counts[p.kind] += 1
+	for i in 4:
+		_batches[i].visible_instance_count = counts[i]
+
+# Bow waves, hull froth and screw wash are separate feathered strips. The
+# texture slides aft at the vessel's speed without regenerating any vertices.
+func _ribbon(surface: SurfaceTool, points: Array, side: float, first: int) -> int:
+	for i in points.size():
+		var point: Vector4 = points[i] # lateral center, z, half-width, opacity
+		for j in 5:
+			var v := j/4.0
+			var a := 1.0 - absf(2*v-1.0)
+			var x := point.x+point.z*(2*v-1.0)
+			surface.set_color(Color(0.79+0.2*a,0.94,0.92,point.w*sqrt(a)))
+			surface.set_uv(Vector2(v*2.0,point.y/38.0))
+			surface.add_vertex(Vector3(x*side,0,point.y))
+		if i>0:
+			for j in 4:
+				var k := first-5+j
+				for index in [k,k+1,k+5,k+5,k+1,k+6]:
+					surface.add_index(index)
+		first += 5
+	return first
+
+func _wake_mesh(length: float, beam: float) -> ArrayMesh:
+	var combined := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	# Pack all ribbons on a single surface.
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var next := 0
+	for side: float in [-1,1]:
+		next = _ribbon(st,[
+			Vector4(0,-length*0.514,beam*0.04,0.0),
+			Vector4(beam*0.08,-length*0.48,beam*0.18,1.0),
+			Vector4(beam*0.34,-length*0.406,beam*0.23,0.92),
+			Vector4(beam*0.59,-length*0.281,beam*0.29,0.73),
+			Vector4(beam*0.79,-length*0.13,beam*0.33,0.41),
+			Vector4(beam*1.06,length*0.07,beam*0.52,0.29),
+			Vector4(beam*1.95,length*0.46,beam*0.8,0.0)
+		],side,next)
+		next = _ribbon(st,[
+			Vector4(beam*0.42,-length*0.31,beam*0.12,0.0),
+			Vector4(beam*0.51,0,beam*0.14,0.42),
+			Vector4(beam*0.48,length*0.29,beam*0.16,0.54),
+			Vector4(beam*0.37,length*0.47,beam*0.23,0.89),
+			Vector4(beam*0.5,length*0.63,beam*0.39,0.71),
+			Vector4(beam*1.02,length*0.92,beam*0.53,0.42),
+			Vector4(beam*1.48,length*1.25,beam*0.69,0.26),
+			Vector4(beam*2.31,length*1.82,beam*0.91,0.0)
+		],side,next)
+	_ribbon(st,[
+		Vector4(0,length*0.43,beam*0.26,0.0),
+		Vector4(0,length*0.50,beam*0.49,1.0),
+		Vector4(0,length*0.69,beam*0.67,0.94),
+		Vector4(0,length*1.09,beam*0.98,0.55),
+		Vector4(0,length*1.49,beam*1.08,0.34),
+		Vector4(0,length*2.27,beam*1.29,0.0)
+	],1.0,next)
+	st.commit(combined)
+	return combined
+
+func _update_wakes(ships: Array, d: float) -> void:
+	for i in maxi(_wakes.size(),ships.size()):
+		if i >= ships.size():
+			_wakes[i].visible = false
+			continue
+		var ship = ships[i]
+		if _wakes.size() <= i:
+			var fresh := MeshInstance3D.new()
+			fresh.material_override = _material(_maps[4])
+			fresh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(fresh)
+			_wakes.append(fresh)
+		var wake := _wakes[i]
+		var speed: float = ship.vel.length()
+		wake.visible = not ship.gone and speed>0.32 and not ship.sinking
+		if not wake.visible:
+			continue
+		if not _trails.has(ship.kind):
+			_trails[ship.kind] = _wake_mesh(ship.length,ship.beam)
+		if wake.mesh != _trails[ship.kind]:
+			wake.mesh = _trails[ship.kind]
+		wake.transform = Transform3D(ship.course, Vector3(ship.pos.x,0.45,ship.pos.z))
+		var mat: StandardMaterial3D = wake.material_override
+		mat.uv1_offset.y = fposmod(mat.uv1_offset.y-speed/38.0*d,1.0)
+		mat.albedo_color.a = clampf(speed/5.1,0.0,1.0)
+
+# A shot owns one cheap transform. Identical ammunition shares the same mesh.
+func tracer(k: String) -> Node3D:
+	if not _shots.has(k):
+		_shots[k] = _shot_mesh(k)
+	var node := MeshInstance3D.new()
+	node.mesh = _shots[k]
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return node
+
+func _band(st: SurfaceTool, from: Vector2, to: Vector2, c1: Color, c2: Color, sides: int) -> void:
+	for j in sides:
+		var a := TAU*j/sides
+		var b := TAU*(j+1)/sides
+		var f := Vector3(cos(a),sin(a),0.0)
+		var g := Vector3(cos(b),sin(b),0.0)
+		for i in [0,2,1,1,2,3]:
+			var radial := f if (i%2)==0 else g
+			var ring := from if i<2 else to
+			st.set_color(c1 if i<2 else c2)
+			st.set_normal((radial*(to.x-from.x)+Vector3.BACK*(from.y-to.y)).normalized())
+			st.add_vertex(radial*ring.y+Vector3.BACK*ring.x)
+
+func _shot_mesh(k: String) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	var mesh := ArrayMesh.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var long_round := k in ["torpedo","rocket"]
+	if k in ["bomb","torpedo","rocket","raid"]:
+		var l := 4.96 if k=="torpedo" else 2.17
+		var r := 0.235 if k=="torpedo" else (0.103 if k=="rocket" else 0.204)
+		var paint := Color("58605b") if long_round else Color("4b523c")
+		var steel := Color("383e40")
+		var stripe := Color("e6ae41")
+		_band(st,Vector2(-l*0.5,0.0),Vector2(-l*0.42,r*0.93),steel,paint,8)
+		_band(st,Vector2(-l*0.42,r*0.93),Vector2(-l*0.37,r),stripe,stripe,8)
+		_band(st,Vector2(-l*0.37,r),Vector2(l*0.25,r),paint,paint,8)
+		_band(st,Vector2(l*0.25,r),Vector2(l*0.5,r*0.45),paint,steel,8)
+		_band(st,Vector2(l*0.5,r*0.45),Vector2(l*0.5,0),steel,steel,8)
+		for i in 4:
+			var lateral := Vector3(cos(i*PI*0.5),sin(i*PI*0.5),0)
+			st.set_color(steel)
+			st.set_normal(lateral.cross(Vector3.BACK))
+			st.add_vertex(Vector3.BACK*l*0.26)
+			st.add_vertex(Vector3.BACK*l*0.5+lateral*r*2.24)
+			st.add_vertex(Vector3.BACK*l*0.5)
+		var casing := StandardMaterial3D.new()
+		casing.cull_mode = BaseMaterial3D.CULL_DISABLED
+		casing.vertex_color_use_as_albedo = true
+		casing.vertex_color_is_srgb = true
+		st.set_material(casing)
+		st.commit(mesh)
+		if k != "rocket":
+			return mesh
+		st = SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ally := k in ["gun","escort","rocket"]
+	var head := HOT if ally else Color("ffdba0")
+	var tail := Color("ffad48") if ally else Color("ff532d")
+	var len_ := 8.4 if k=="gun" else 12.7
+	var r := 0.126 if k=="gun" else 0.29
+	var offset := 0.0
+	if k=="rocket":
+		offset = 1.07
+		r = 0.234
+		len_ = 4.86
+	if k=="shell":
+		r = 0.59
+		len_ = 15.73
+	var faded := tail
+	faded.a = 0
+	_band(st,Vector2(offset-0.21,0.0),Vector2(offset,r),head,head,5)
+	_band(st,Vector2(offset,r),Vector2(offset+len_*0.39,r*0.78),head,tail,5)
+	_band(st,Vector2(offset+len_*0.39,r*0.78),Vector2(offset+len_,r*0.13),tail,faded,5)
+	var luminous := _material(null,true)
+	luminous.render_priority = 3
+	st.set_material(luminous)
+	st.commit(mesh)
+	return mesh

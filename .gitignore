@@ -1,0 +1,23 @@
+# Local editor, build outputs, and temporary files
+.godot/
+.import/
+*.uid
+*.import
+*.log
+*.tmp
+*.pck
+*.exe
+*.zip
+*.sha256
+*.pyc
+__pycache__/
+dist/
+build/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+.env
+.env.*
+export_credentials.cfg
