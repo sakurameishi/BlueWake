@@ -4,7 +4,7 @@ extends RefCounted
 var g
 var impact_time:=-1.0
 var age:=0.0
-var smoke_timer:=0.0
+var vent:=Vector3.ZERO
 var struck
 var point:=Vector3.ZERO
 var anchor:=Vector3.ZERO
@@ -48,6 +48,14 @@ func _apply(hit:Array,velocity:Vector3,player:bool,stores:float)->Vector3:
 		ship.fire=maxf(ship.fire,minf(0.82,factor*0.47))
 		if player:
 			report="撞击"+ship.label+" · "+ship.CNAME[hit[1]]+("损毁" if hit[1] in broken else "起火")
+		# Only the swept aircraft centre needs the safety radius. Place the
+		# visual contact on the surface after damage has been resolved.
+		if hit[1]=="deck":
+			p.y=minf(p.y,ship.height)
+			if ship.kind=="carrier":
+				p.x=clampf(p.x,-ship.beam*0.5,ship.beam*0.5)
+				p.z=clampf(p.z,-ship.length*0.5,ship.length*0.5)
+				ship.model.mark_flight_deck(p)
 		p=ship.model.transform*p
 	elif player:
 		report="坠入海面"
@@ -85,17 +93,19 @@ func begin(old:Vector3,d:float,hit:Array):
 			if f.reason!="撞击舰岛": local.y=16.0
 			hit=[g.home,"bridge" if f.reason=="撞击舰岛" else "deck",local]
 	if not hit.is_empty(): _impact(hit)
-	else: g.fx.explode(f.p,2.5)
+	else:
+		vent=Vector3(0.0,0.35,3.35) if f.hp.tail<=0 else Vector3(side*1.85,0.09,0)
+		g.fx.falling_trail(f.p+f.body*vent,f.vel,d,true)
 	look(0.0)
 
 func _impact(hit:Array):
 	if impact_time>=0: return
 	impact_time=0.0
 	struck=hit[0]
-	anchor=hit[2]
 	var ammo:Dictionary=g.f.ammo
 	var fuel_load:float=g.f.fuel*0.08+ammo.bomb*0.075+ammo.torpedo*0.14+ammo.rocket*0.01
 	point=_apply(hit,g.f.vel,true,fuel_load)
+	anchor=struck.model.transform.affine_inverse()*point if struck!=null else point
 	g.aircraft.visible=false
 	g.f.p=point
 
@@ -122,12 +132,9 @@ func step(d:float):
 	f.body=Basis(Vector3.UP,-f.heading)*Basis(Vector3.RIGHT,f.pitch)*Basis(Vector3.BACK,-f.bank)
 	f.rpm=move_toward(f.rpm,0,d*0.48)
 	g.sync_model()
-	smoke_timer-=d
-	if smoke_timer<=0:
-		smoke_timer=0.042
-		g.fx.smoke(f.p+f.body*Vector3(side*0.94,0,0),1.65,true)
 	var hit:=sweep(old,f.p,d,true)
 	if not hit.is_empty(): _impact(hit)
+	else: g.fx.falling_trail(f.p+f.body*vent,f.vel,d,true)
 
 func look(d:float):
 	var after:=impact_time>=0
@@ -135,6 +142,11 @@ func look(d:float):
 	var pan:=clampf(impact_time*0.28,0,1)
 	var arm:=trail.rotated(Vector3.UP,side*(0.46+pan*0.36))
 	var offset:=arm*(32+pan*20 if after else 22.0)+Vector3.UP*(17+pan*8 if after else 7.8)
+	# Leave room above the waterline for the crest, then settle on the debris.
+	if after and struck==null:
+		var crest:=smoothstep(0.0,0.66,impact_time)*(1.0-smoothstep(1.65,3.25,impact_time))
+		focus.y+=crest*4.1
+		offset+=arm*crest*6.0
 	var target:=focus+offset
 	# Stay clear of the flight deck, including side-on impacts below it.
 	for s in g.ships:

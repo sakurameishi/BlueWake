@@ -143,6 +143,64 @@ func smoke(pos: Vector3, size: float, burning: bool, light: bool=false) -> void:
 			_emit(GLOW,p,v,Vector2(1.72,3.76)*size,_rng.randf_range(0.34,0.89),FIRE,-0.42,0.0,_rng.randf_range(-0.39,0.39))
 			_emit(GLOW,p,v,Vector2(1.42,1.93)*size,0.42,HOT,-0.6)
 
+# A fast wreck travels several metres between the old stationary fire puffs.
+# Fill the path with soot, but keep the very short hot core moving with it.
+func falling_trail(pos:Vector3, velocity:Vector3, dt:float, close:bool) -> void:
+	var travel:=velocity*dt
+	var count:=clampi(ceili(travel.length()/(1.95 if close else 4.0)),1,4)
+	for i in count:
+		var p:=pos-travel*float(i)/count
+		var wind:=Vector3(1.5,2.1,0.6)+_scatter()*1.5
+		var soot:=ASH.darkened(_rng.randf_range(0.1,0.5))
+		soot.a=0.73
+		var size:=_rng.randf_range(3.0,4.1) if close else 5.8
+		_emit(SMOKE,p,wind,Vector2.ONE*size,_rng.randf_range(1.35,1.92),soot,1.8,0.0,_rng.randf()*TAU,_rng.randf_range(-1.5,1.5))
+	if close:
+		var drift:=velocity*0.48
+		var source:=pos-drift*dt+_scatter()*0.19
+		_emit(GLOW,source,drift,Vector2.ONE*_rng.randf_range(2.4,3.6),0.102,Color("ff6618"),-0.33)
+		_emit(GLOW,source,drift,Vector2.ONE*1.55,0.065,HOT,-0.53)
+
+# The wreckage system supplies the fireball, fragments and sparks. A single
+# brief flash and a rolling smoke cloud leave the interior of the blast visible.
+func deck_blast(pos:Vector3, velocity:Vector3, scale_:float) -> void:
+	var centre:=pos+Vector3.UP*3.2*scale_
+	_emit(GLOW,centre,velocity,Vector2(23,8)*scale_,0.19,HOT,0.62)
+	_emit(GLOW,centre,velocity,Vector2.ONE*11.0*scale_,0.30,FIRE,0.47)
+	for i in 12:
+		var dir:=_scatter()
+		var wind:=velocity*0.82+dir*5.1+Vector3.UP*4.3
+		var p:=centre+Vector3(dir.x,absf(dir.y),dir.z)*3.5*scale_
+		_emit(SMOKE,p,wind,Vector2.ONE*_rng.randf_range(4.7,7.4)*scale_,_rng.randf_range(2.2,3.7),ASH,1.47,0.0,_rng.randf()*TAU,_rng.randf_range(-0.91,0.91))
+
+func deck_smoke(pos:Vector3, velocity:Vector3, size:float) -> void:
+	var wind:=velocity*0.57+Vector3(1.65,3.85,0.48)+_scatter()*1.45
+	var soot:=ASH.darkened(_rng.randf_range(0.08,0.51))
+	_emit(SMOKE,pos+Vector3.UP*size*0.62,wind,Vector2.ONE*size,4.8,soot,1.95,0.0,_rng.randf()*TAU,_rng.randf_range(-0.78,0.78))
+
+# Fan the spray downrange. Each column grows from the surface, then breaks
+# up and falls back into the foam instead of climbing as one opaque pillar.
+func water_impact(pos:Vector3, course:Vector3, size:float) -> void:
+	var froth:=Color(0.84,0.97,1.0,0.82)
+	# A denser inboard curtain connects the falling water to its footprint.
+	for i in 12:
+		var side:=Vector3.FORWARD.rotated(Vector3.UP,TAU*i/12.0)
+		var rise:=_rng.randf_range(10.5,15.6)
+		var v:=(side*_rng.randf_range(0.9,4.7)+course*2.85+Vector3.UP*rise)*sqrt(size)
+		var dims:=Vector2(_rng.randf_range(3.4,5.6),_rng.randf_range(8.6,12.2))*size
+		_emit(SMOKE,pos+side,v,dims,2.56,froth,0.23,9.81,_rng.randf_range(-0.31,0.31))
+	for i in 18:
+		var radial:=Vector3.FORWARD.rotated(Vector3.UP,TAU*i/18.0)
+		var speed:=_rng.randf_range(3.4,10.0)
+		var up:=_rng.randf_range(16.2,20.5)-speed*0.65
+		var v:=(radial*speed+course*3.8+Vector3.UP*up)*sqrt(size)
+		var dims:=Vector2(_rng.randf_range(2.7,5.1),_rng.randf_range(4.2,8.3))*size
+		_emit(SMOKE,pos+radial*0.65,v,dims,up*0.159,froth,0.58,9.81,_rng.randf_range(-0.52,0.52))
+		var wash:=radial*_rng.randf_range(3.0,6.4)+course*2.4
+		_emit(WAKE,pos+radial*_rng.randf_range(0.3,2.1),wash,Vector2.ONE*5.2*size,3.2,froth,1.0,0.0,_rng.randf()*TAU)
+	_emit(RING,pos,course*2.2,Vector2(8.8,11.4)*size,3.8,froth,4.3)
+	_emit(WAKE,pos,course*2.7,Vector2.ONE*9.0*size,3.9,froth,1.6)
+
 func explode(pos: Vector3, size: float, flak: bool=false) -> void:
 	flash(pos,size*0.95)
 	var power := 0.53 if flak else 1.0
@@ -179,12 +237,14 @@ func step(d: float, ships: Array, eye: Vector3) -> void:
 	_ensure()
 	_update_wakes(ships,d)
 	var counts := [0,0,0,0]
-	for i in range(_particles.size()-1,-1,-1):
-		var p: Puff = _particles[i]
+	# Blend older soot before fresh spray so the entry plume isn't buried.
+	var alive:=0
+	for p: Puff in _particles:
 		p.age += d
 		if p.age >= p.duration:
-			_particles.remove_at(i)
 			continue
+		_particles[alive]=p
+		alive+=1
 		p.position += p.velocity*d
 		p.velocity.y -= p.gravity*d
 		p.rotation += p.spin*d
@@ -206,6 +266,7 @@ func step(d: float, ships: Array, eye: Vector3) -> void:
 		batch.set_instance_transform(idx,Transform3D(frame,p.position))
 		batch.set_instance_color(idx,color)
 		counts[p.kind] += 1
+	_particles.resize(alive)
 	for i in 4:
 		_batches[i].visible_instance_count = counts[i]
 

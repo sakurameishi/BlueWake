@@ -151,10 +151,12 @@ func _flame() -> QuadMesh:
 	for y in 64:
 		for x in 64:
 			var q:=(Vector2(x,y)-Vector2(31.5,35.0))/32.0
-			var n:=noise.get_noise_2d(x,y)
+			var n:=noise.get_noise_2d(x,y)+0.47*noise.get_noise_2d(x*3.42,y*3.42)
+			q.y+=0.18*n
 			q.x=q.x*(1.0+maxf(-q.y,0.0)*0.66)+0.2*n
 			var t:=clampf(1.0-q.length()+0.24*n,0.0,1.0)
-			image.set_pixel(x,y,Color(1.0,0.28+0.72*t,0.16+0.84*t*t,smoothstep(0.0,0.55,t)))
+			var border:=smoothstep(0.0,7.0,minf(mini(x,63-x),mini(y,63-y)))
+			image.set_pixel(x,y,Color(0.72+0.58*t,0.15+1.04*t,0.08+0.95*t*t,border*smoothstep(0.0,0.52,t)))
 	image.generate_mipmaps()
 	var mat:=_paint(false,true)
 	mat.albedo_texture=ImageTexture.create_from_image(image)
@@ -217,24 +219,23 @@ func impact(point:Vector3,velocity:Vector3,ship,large:bool,fx) -> void:
 	var scale_:float=s.size
 	if ship!=null:
 		s.anchor=ship.model.transform.affine_inverse()*point
-		fx.explode(point+Vector3.UP*0.8,6.9*scale_)
+		fx.deck_blast(point,ship.vel,scale_)
 		for i in (21 if large else 12):
 			var ray:=_radial()
-			var p:=point+ray*_rng.randf_range(0.25,3.1)*scale_
-			var rise:Vector3=ray*4.2+Vector3.UP*_rng.randf_range(4.6,11.0)+ship.vel
-			_piece(s,FIRE,p,rise,Vector3(6,7.6,1)*scale_,CORE,_rng.randf_range(0.8,1.63))
+			var p:=point+(ray*_rng.randf_range(0.25,3.1)+Vector3.UP*_rng.randf_range(1.4,2.9))*scale_
+			var rise:Vector3=ray*_rng.randf_range(2.5,7.1)+Vector3.UP*_rng.randf_range(3.8,10.7)+ship.vel
+			_piece(s,FIRE,p,rise,Vector3(6,7.6,1)*scale_*_rng.randf_range(0.67,1.22),CORE,_rng.randf_range(0.64,1.49))
 		for i in (69 if large else 28):
 			_spark(s,point,flat*0.15+ship.vel,24.0)
 	else:
 		s.point.y=0.46
-		fx.splash(s.point,7.2*scale_)
-		fx.foam(s.point,6.4*scale_)
+		fx.water_impact(s.point,s.course,scale_)
 		for i in (94 if large else 41):
 			var out:=_radial()
 			var spread:=_rng.randf_range(0.13,1)
-			var speed:=_rng.randf_range(13,24)*scale_
+			var speed:=_rng.randf_range(13,21)*sqrt(scale_)
 			var v:=out*speed*spread+Vector3.UP*speed*(1.22-0.79*spread)+flat*0.074
-			var size:=_rng.randf_range(0.06,0.32)*scale_
+			var size:=_rng.randf_range(0.042,0.205)*scale_
 			_piece(s,SPRAY,s.point+out*spread,v,Vector3(size,size*7.9,size),SEA,4.4)
 		for i in 3:
 			var radius:float=(8.4+i*5.6)*scale_
@@ -260,6 +261,12 @@ func _spark(s:Site,point:Vector3,inherited:Vector3,power:float):
 	var size:=_rng.randf_range(0.037,0.103)*s.size
 	_piece(s,SPARK,point,v,Vector3(size,size*12,size),CORE,_rng.randf_range(0.58,1.62))
 
+func burning_on(ship) -> bool:
+	for s in _sites:
+		if s.vessel==ship and s.point.y>0.15 and s.age<(6.0 if s.player else 4.0):
+			return true
+	return false
+
 func _burn(s:Site,d:float,fx):
 	if s.vessel.gone or not is_instance_valid(s.vessel.model): return
 	var point:Vector3=s.vessel.model.transform*s.anchor
@@ -271,14 +278,14 @@ func _burn(s:Site,d:float,fx):
 	s.fire_timer-=d
 	s.smoke_timer-=d
 	if s.fire_timer<=0:
-		s.fire_timer=0.073 if s.player else 0.15
-		var jet:=point+_radial()*_rng.randf_range(0.0,2.35)*s.size
+		s.fire_timer=0.051 if s.player else 0.12
+		var jet:=point+(_radial()*_rng.randf_range(0.0,3.25)+Vector3.UP*0.89)*s.size
 		var drift:=speed*0.63+Vector3(1.5,_rng.randf_range(3.9,6.0),0.23)
-		_piece(s,FIRE,jet,drift,Vector3(3.7,6.0,1)*s.size*sqrt(heat),YELLOW,_rng.randf_range(0.58,1.25))
+		_piece(s,FIRE,jet,drift,Vector3(3.8,6.0,1)*s.size*sqrt(heat)*_rng.randf_range(0.64,1.31),CORE.lerp(YELLOW,0.32),_rng.randf_range(0.58,1.25))
 		_spark(s,jet,speed*0.57,8.5)
 	if s.smoke_timer<=0:
-		s.smoke_timer=0.20 if s.player else 0.38
-		fx.smoke(point+Vector3.UP*0.98,s.size*(1.22+heat*2.27),true)
+		s.smoke_timer=0.12 if s.player else 0.23
+		fx.deck_smoke(point+_radial()*1.84,speed,s.size*(2.4+heat*3.7))
 	var intensity:=s.size*heat*(2.3+sin(s.age*20)*0.41+4.3*exp(-3*s.age))
 	if intensity>_lamp.light_energy:
 		_lamp.visible=true
@@ -356,7 +363,11 @@ func _animate(s:Site,p:Piece,d:float,fx):
 			var size:float=0.5+0.75*sin(PI*u)
 			var color:=p.color.lerp(SCARLET,smoothstep(0.12,0.94,u))
 			color.a=1.0-smoothstep(0.4,1,u)
-			_put(FIRE,p.pos,Basis.IDENTITY,p.dims*size,color)
+			# Keep the soft lower edge of the flame above the steel. Cutting
+			# a billboard through the deck leaves a ruler-straight orange seam.
+			var centre:=p.pos
+			centre.y=maxf(centre.y,s.point.y+p.dims.y*size*0.40)
+			_put(FIRE,centre,Basis.IDENTITY,p.dims*size,color)
 		RING:
 			p.pos+=p.v*d
 			var r:=0.12+sqrt(u)*1.38

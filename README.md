@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.3) 下载 `BlueWake-0.2.0-test.3-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.4) 下载 `BlueWake-0.2.0-test.4-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -25,7 +25,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.2.0-test.2](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.2) 仍可用于对比测试。
+[上一版 v0.2.0-test.3](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.3) 仍可用于对比测试。
 
 ## 飞行与战损
 
@@ -33,13 +33,19 @@
 
 被击落后镜头跟随飞机坠海或撞舰。撞击会影响命中部件，产生火焰、碎片和进水。失控时可按 Enter 或手柄 A 快进，撞击后可跳到战报。
 
-## v0.2.0-test.3 甲板投影稳定性
+## v0.2.0-test.4 击落与撞击画面
+
+失控飞机的火焰从受损位置拖出，烟迹沿航迹逐渐散开。入水时，水花沿飞行方向展开，镜头随水柱抬升，再回到漂浮的残骸上。撞舰时能看到短暂闪光、飞散的碎片和持续燃烧的火焰。航母飞行甲板上的焦痕跟随撞击点，靠近边缘时会缩小。
+
+复查机炮时，可在机外视角滚转并连续开火。左右机翼的炮口依次闪亮，曳光弹离膛后继续向前飞。此版延续原有炮口跟随机制和弹道。
+
+### v0.2.0-test.3 甲板投影稳定性
 
 本机、舰艇和相机共用随飞机水平移动的渲染原点，避免待飞和挂索停稳时，甲板上的机影因航母前进而不停跳动。实时投影保留，滑跑、离舰和返航时仍随飞机位置和姿态变化。海浪从模拟坐标取样，航母仍在海面上航行。此次调整不改变飞行和作战规则。
 
 用标准画质在起飞位保持轮刹，观察尾翼下方和右翼外侧的投影边缘。按 T 进入训练，H 放钩，L 接通进场辅助，挂索停稳后可在甲板另一处复查投影。
 
-### 上一版的机身波纹修复
+### 机身波纹修复
 
 标准画质下，自机机身和机翼保留直接光照、反光及投向甲板的阴影，停止接收实时阴影贴图，避免近距离跟机时出现游动的明暗斜纹。舰岛等物体的阴影也不会投到自机表面。友机、敌机和甲板仍接收场景阴影。近距离阴影分辨率提高，阴影贴图总尺寸保持不变。
 
@@ -73,7 +79,7 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.3
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.4
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行五套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。

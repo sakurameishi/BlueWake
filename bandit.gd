@@ -241,8 +241,12 @@ func update(d:float,g):
 		model.visible = false
 		if pos.y<=0: g.fx.splash(pos,4)
 		return
-	if (dead or hp.engine<0.59 or hp.fuel<0.7) and smoke_time<=0:
-		smoke_time = 0.115
-		g.fx.smoke(pos,1.9,dead)
+	if dead and smoke_time<=0:
+		var nearby:bool=pos.distance_squared_to(g.cam.position)<300.0*300.0
+		smoke_time=0.0 if nearby else 0.08
+		g.fx.falling_trail(pos,vel,d if nearby else 0.08,nearby)
+	elif not dead and (hp.engine<0.59 or hp.fuel<0.7) and smoke_time<=0:
+		smoke_time=0.115
+		g.fx.smoke(pos,1.9,false)
 	model.transform = Transform3D(Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank),pos)
 	if g.frames%3==0: model.pose(g.t,0 if dead else 0.95,0,0,0,bank,pitch,{},hp)

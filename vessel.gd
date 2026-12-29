@@ -185,6 +185,9 @@ func update(d:float, g):
 	if (fire>0.04 or sinking) and fire_clock<=0:
 		fire_clock = 0.19 if fire>0.32 else 0.38
 		var idx = compartments.find(compartments.max())
-		g.fx.smoke(pos+course*Vector3(randf_range(-4,4),height,(idx-2)*length*0.18),4+fire*5,true)
+		# Keep the gameplay RNG sequence, but avoid a second unrelated
+		# fireball while the actual wreck is already emitting deck smoke.
+		var base:=pos+course*Vector3(randf_range(-4,4),height,(idx-2)*length*0.18)
+		if not g.wreckage.burning_on(self): g.fx.smoke(base,4+fire*5,true)
 	model.transform = Transform3D(course*Basis(Vector3.BACK,list)*Basis(Vector3.RIGHT,trim),pos)
 	if g.frames%4==0: model.pose(g.t,parts,local(target))

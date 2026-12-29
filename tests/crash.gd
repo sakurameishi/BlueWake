@@ -48,6 +48,16 @@ func run():
 	var initial:Vector3=g.f.p
 	for i in 100: g.simulate(DT)
 	verify(g.mode=="crash" and g.f.p.distance_to(initial)>145 and g.f.vel.y<0 and g.f.bank< -0.4,"forward momentum, roll and gravity")
+	var closest:=INF
+	var furthest:=0.0
+	var source:Vector3=g.f.p+g.f.body*g.crash.vent
+	var smoke:=0
+	for puff in g.fx._particles:
+		if puff.kind==g.fx.GLOW:
+			closest=minf(closest,source.distance_to(puff.position))
+			furthest=maxf(furthest,source.distance_to(puff.position))
+		elif puff.kind==g.fx.SMOKE: smoke+=1
+	verify(closest<0.5 and furthest<7.0 and smoke>30,"hot vent stays on the damaged wing as soot spreads behind")
 	g.crash.skip()
 	verify(g.mode=="crash" and g.crash.accelerating,"fast forward cannot skip collision")
 	for i in 650:
@@ -55,7 +65,19 @@ func run():
 		if g.crash.impact_time>=0: break
 	verify(g.crash.struck==null and g.wreckage.active_count()==1 and not g.aircraft.visible and g.crash.point.y==0,"sea contact generates spray and hides wreck")
 	await draw()
-	for i in 185: g.simulate(DT)
+	for i in 50: g.simulate(DT)
+	await draw()
+	var spray:int=0
+	var high:=0.0
+	var fire:=0
+	for puff in g.fx._particles:
+		if puff.kind==g.fx.GLOW: fire+=1
+		if puff.kind==g.fx.SMOKE and puff.gravity>0:
+			spray+=1
+			high=maxf(high,puff.position.y)
+	verify(fire==0 and spray>=12 and high>5.0 and high<20.0,"water entry extinguishes flame and produces a bounded spray fan")
+	verify(g.cam.is_position_in_frustum(g.to_global(g.crash.point+Vector3.UP*(high+4.0))),"water crest inside the impact shot")
+	for i in 135: g.simulate(DT)
 	verify(g.mode=="crash" and g.wreckage.active_count()==1,"camera stays through splash")
 	for i in 85:
 		if g.mode!="crash": break
@@ -73,12 +95,15 @@ func run():
 		verify(g.mode=="crash" and g.crash.struck==ship and g.crash.impact_time>=0,"direct ship collision "+str(japan))
 		verify(ship.parts.deck==0 and ship.fire>0 and not ship.usable() and g.home.parts.deck==1,"real enemy deck disabled and burning")
 		verify(g.wreckage.active_count()==1 and "甲板" in g.crash.report,"one explosion and component in debrief")
+		verify(absf(g.crash.anchor.y-ship.height)<0.01 and g.wreckage.burning_on(ship),"deck flame anchored at surface, not the swept centre")
 		var p:Vector3=g.crash.point
 		await draw()
 		for i in 120: g.simulate(DT)
 		g.look(DT)
-		var fire=g.wreckage._sites[0]
-		verify(fire.point.distance_to(g.crash.point)<0.02 and g.wreckage.to_global(fire.point).distance_to(ship.model.to_global(fire.anchor))<0.02,"fire remains attached across render-origin shifts")
+		var mark:Node3D=ship.model.get_node("Scar")
+		verify(mark.visible and mark.global_position.distance_to(g.to_global(g.crash.point))<0.16,"individual deck scar travels with contact point")
+		var site=g.wreckage._sites[0]
+		verify(site.point.distance_to(g.crash.point)<0.02 and g.wreckage.to_global(site.point).distance_to(ship.model.to_global(site.anchor))<0.02,"fire remains attached across render-origin shifts")
 		verify(g.cam.is_position_in_frustum(g.to_global(g.crash.point)),"impact remains in camera view")
 		verify(g.crash.point.distance_to(p)>0.5 and g.wreckage.active_count()==1,"debris site follows moving vessel")
 		g.crash.skip()

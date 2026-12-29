@@ -120,6 +120,20 @@ func set_wire(index: int) -> void:
 	_active_wire = index
 	_wires[index+1].visible = true
 
+func mark_flight_deck(contact:Vector3) -> void:
+	if _style!="carrier": return
+	# Move only this instance. Near an edge, shrink the burnt patch so it
+	# remains on the flight deck and never hangs over the sea.
+	var half:=Vector2(_beam,_length)*0.5
+	var room:=minf(half.x-absf(contact.x),half.y-absf(contact.z))
+	var radius:=clampf(room,1.65,5.71)
+	for data in _moving:
+		if data[2]!="scar": continue
+		var node:MeshInstance3D=data[0]
+		node.position.x=clampf(contact.x,radius-half.x,half.x-radius)
+		node.position.z=clampf(contact.z,radius-half.y,half.y-radius)
+		node.scale=Vector3(radius/5.71,1,radius/5.71)
+
 func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 	for data in _moving:
 		var node: MeshInstance3D = data[0]
@@ -181,7 +195,17 @@ func _finish() -> void:
 	arrays[Mesh.ARRAY_INDEX] = _indices
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	mesh.surface_set_material(0, _steel)
+	if _section=="scar":
+		var soot:=StandardMaterial3D.new()
+		soot.vertex_color_use_as_albedo=true
+		soot.vertex_color_is_srgb=true
+		soot.roughness=1
+		soot.metallic_specular=0
+		soot.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		soot.render_priority=-2
+		mesh.surface_set_material(0,soot)
+	else:
+		mesh.surface_set_material(0, _steel)
 	_buffers.append([mesh, _pivot, _section, _facing])
 	_vertices = PackedVector3Array()
 	_normals = PackedVector3Array()
@@ -584,12 +608,31 @@ func _secondary(p: Vector3, s: float, side: float) -> void:
 
 func _scar(p: Vector3, s: float) -> void:
 	_begin("scar",p)
-	_drum(p,5.71*s,0.085, Color("433c35"),9)
-	_drum(p+Vector3.UP*0.071,4.43*s,0.16, Color("251e1c"),8)
-	for i in 8:
-		var rot := Basis(Vector3.UP,i*TAU/8.0)
-		var point := p + rot.z * 3.69*s
-		_box(point, Vector3(1.2,0.42,2.74)*s, Color("4d3c34"), rot*Basis(Vector3.RIGHT,0.57))
+	# Scattered burns with a feathered soot perimeter and broken strips of
+	# plating. Keep a local seed so building a ship never affects combat.
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=39162
+	var previous:=Vector3.ZERO
+	var first:=Vector3.ZERO
+	for i in 49:
+		var ray:=Vector3.BACK.rotated(Vector3.UP,TAU*i/48.0)*rng.randf_range(3.97,5.71)*s
+		if i==0: first=ray
+		if i==48: ray=first
+		if i>0:
+			var k:=_vertices.size()
+			var tint:=Color("29221e").darkened(rng.randf_range(0.04,0.32))
+			_vertex(p,Vector3.UP,Color("110f0f"))
+			_vertex(p+previous*0.61,Vector3.UP,tint)
+			_vertex(p+ray*0.61,Vector3.UP,tint)
+			_vertex(p+previous,Vector3.UP,Color(tint,0))
+			_vertex(p+ray,Vector3.UP,Color(tint,0))
+			for index in [0,2,1,1,2,3,3,2,4]: _indices.append(k+index)
+		previous=ray
+	for i in 17:
+		var rot:=Basis(Vector3.UP,rng.randf_range(0,TAU))
+		var point:=p+(rot.z*rng.randf_range(1.62,4.24)+Vector3.UP*0.14)*s
+		var dims:=Vector3(rng.randf_range(0.14,0.72),0.15,rng.randf_range(0.58,2.24))*s
+		_box(point,dims,Color("362e28"),rot*Basis(Vector3.RIGHT,rng.randf_range(-0.74,0.74)))
 
 func _turret(z: float, raised: bool, s: float, count: int) -> void:
 	var side := signf(z)

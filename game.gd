@@ -484,8 +484,10 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	war.step(d)
 	ops.tick(d)
 	smoke_t-=d
-	if f.hp.engine<0.55 and smoke_t<=0:
-		fx.smoke(f.p-f.body.z*2.2,1.1,f.hp.engine<=0.15)
+	if f.hp.engine<=0.15 and f.state=="air":
+		fx.falling_trail(f.p-f.body.z*2.2,f.vel,d,true)
+	elif f.hp.engine<0.55 and f.state!="dead" and smoke_t<=0:
+		fx.smoke(f.p-f.body.z*2.2,1.1,false)
 		smoke_t=0.1
 	sync_model()
 	if f.state=="dead":

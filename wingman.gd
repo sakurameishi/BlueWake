@@ -349,9 +349,13 @@ func step(d:float,g,wing):
 				heading=0
 				pitch=0.044
 				if timer<=0: landed=true
-	if (dead or hp.engine<0.75 or hp.fuel<0.59) and smoke_t<=0:
+	if dead and smoke_t<=0:
+		var nearby:bool=pos.distance_squared_to(g.cam.position)<300.0*300.0
+		smoke_t=0.0 if nearby else 0.08
+		g.fx.falling_trail(pos,vel,d if nearby else 0.08,nearby)
+	elif not dead and (hp.engine<0.75 or hp.fuel<0.59) and smoke_t<=0:
 		smoke_t=0.16
-		g.fx.smoke(pos,1.45,dead)
+		g.fx.smoke(pos,1.45,false)
 	model.transform=Transform3D(Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank),pos)
 	if g.frames%4==0 or state=="launch":
 		var gear:=1.0 if state in ["final","launch","wire"] else 0.0
