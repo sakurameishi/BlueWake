@@ -15,7 +15,14 @@ var pitch_rate := 0.0
 var yaw_rate := 0.0
 var japanese := false
 var mission_failed := false
-var target_h := 0.0
+# Keys and stick fly a continuous turn. While rolling out the pointer rides
+# the current track, until the mouse or approach director gives a new course.
+var manual_turn := false
+var target_h := 0.0:
+	get: return heading if manual_turn else target_h
+	set(value):
+		target_h = value
+		manual_turn = false
 var target_p := 0.0
 var speed := 0.0
 var power := 0.0
@@ -143,19 +150,27 @@ func operate(key, home):
 			else: flap_cmd = 1 - flap_cmd
 		KEY_X:
 			target_p = 0
-			target_h = heading
+			manual_turn = true
 
 func point(dx:float, dy:float):
 	if state != "air" and state != "deck": return
-	target_h = wrapf(target_h + dx * 0.00168, -PI, PI)
+	if dx != 0:
+		var lead := wrapf(target_h - heading + dx * 0.00168, -PI, PI)
+		target_h = heading + clampf(lead, -0.89, 0.89)
 	target_p = clampf(target_p - dy * 0.00133, -1.16, 1.16)
-	target_h = heading + clampf(wrapf(target_h - heading, -PI, PI), -0.89, 0.89)
 	target_p = clampf(target_p, pitch - 0.47, pitch + 0.47)
 
 func attitude():
 	var incidence := (0.018 + 0.068 * flaps) * clampf(58.0 / maxf(speed, 35), 0.25, 1.0)
-	if state != "air": incidence = 0.044
-	body = Basis(Vector3.UP,-heading) * Basis(Vector3.RIGHT,pitch + incidence) * Basis(Vector3.BACK,-bank)
+	# Lift acts normal to the wings. Under load the nose leads the flight
+	# path into the turn, and the guns and cockpit follow the actual nose.
+	if state == "air":
+		var extra_load := 1.0 / cos(bank) - 1.0
+		incidence += extra_load * clampf(0.045 * pow(85.0 / maxf(35,speed),2),0.015,0.09)
+	else:
+		incidence = 0.044
+	var track := Basis(Vector3.UP,-heading) * Basis(Vector3.RIGHT,pitch)
+	body = track * Basis(Vector3.UP,-yaw_rate*0.22) * Basis(Vector3.BACK,-bank) * Basis(Vector3.RIGHT,incidence)
 
 func forward() -> Vector3:
 	return Vector3(sin(heading) * cos(pitch),sin(pitch),-cos(heading) * cos(pitch))
@@ -169,7 +184,46 @@ func approach_speed() -> float:
 func stall_speed() -> float:
 	return (45.8 - 7.4*flaps + 1.5*ammo.torpedo + 0.6*ammo.bomb + 0.11*ammo.rocket) / sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
 
-func step(d: float, home, throttle: float, turn: float, rudder: float, dive: float, boost: bool, airbrake: bool):
+# Keep the full 30–160% gain range useful even with a digital key held.
+# Above the default gain spend the remaining travel on steeper turns.
+func lateral_axis(value:float) -> float:
+	var strength := minf(absf(value),1.6)
+	return signf(value) * (minf(strength,0.8) + maxf(0,strength-0.8)*0.25)
+
+func steer(d:float, turn:float, rudder:float, limit:float, response:float, control:float, auto_trim:bool):
+	if turn != 0 or rudder != 0:
+		manual_turn = true
+	var turn_rate := 9.81 * tan(bank) / maxf(speed,32.0)
+	var stick := lateral_axis(turn)
+	var want_bank := limit * stick
+	var want_yaw := lateral_axis(rudder) * 0.055
+	if manual_turn:
+		# Lead with a little rudder as the ailerons start a sustained turn.
+		want_yaw += stick * 0.026 * (1.0 - minf(1.0,absf(bank)/limit))
+	else:
+		# Anticipate the arc flown while the wings level. Fine corrections use
+		# the rudder. Longer turns progressively transfer to banked lift.
+		var error := wrapf(target_h-heading,-PI,PI)
+		var remaining := error - turn_rate * (0.38 + absf(bank)*0.26)
+		var blend := smoothstep(0.0,0.64,absf(remaining))
+		want_bank = atan(remaining * (0.85 + 0.063 * speed * blend))
+		want_yaw = clampf(remaining*1.4,-0.059,0.059) * (1.0 - smoothstep(0.10,0.43,absf(error)))
+	if not auto_trim:
+		want_bank += (hp.right-hp.left)*0.17
+	var delta_bank := clampf(want_bank,-limit,limit) - bank
+	# Opposite aileron and roll damping work together when unloading.
+	var braking := manual_turn and is_zero_approx(turn)
+	var accel := (3.7 if braking else 2.35) * response
+	# Brake the roll before the requested bank, preserving angular momentum.
+	var rate_limit := minf(1.10 * response,0.93 * sqrt(2.0 * accel * absf(delta_bank)))
+	var target_roll := clampf(delta_bank * 3.9,-rate_limit,rate_limit)
+	roll_rate = move_toward(roll_rate,target_roll,accel*d)
+	bank = clampf(bank+roll_rate*d,-1.27,1.27)
+	roll_cmd = clampf(target_roll*1.4,-1,1)
+	yaw_rate = move_toward(yaw_rate,clampf(want_yaw,-0.065,0.065)*control*hp.tail,d*0.19)
+	heading = wrapf(heading+(turn_rate+yaw_rate)*d,-PI,PI)
+
+func step(d: float, home, throttle: float, turn: float, rudder: float, dive: float, boost: bool, airbrake: bool, auto_trim := false):
 	if state == "dead": return
 	flash = maxf(0,flash - 1.7*d)
 	message_time -= d
@@ -243,29 +297,17 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		attitude()
 		return
 	since_launch += d
-	# Point commands are a desired flight path. No device directly rotates the airframe.
-	if turn!=0 or rudder!=0:
-		var lead:=wrapf(target_h-heading,-PI,PI)
-		target_h=heading+clampf(lead+(turn*0.52+rudder*0.13)*d,-0.42,0.42)
 	if dive!=0:
 		target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
 	var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
 	var wing:float=0.40+0.30*(hp.left+hp.right)
 	var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
 	var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
-	var error := wrapf(target_h-heading,-PI,PI)
 	var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
 	# Reserve some lift for the wing loading at this bank angle.
 	var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
 	lim = minf(lim,acos(clampf(pow(1.07*vs_level/maxf(speed,20.0),2),0.0,0.97)))
-	var turn_rate:=9.81*tan(bank)/maxf(speed,32.0)
-	var want_bank:float=clampf(atan((error-0.32*turn_rate)*speed*0.111)+(hp.right-hp.left)*0.17,-lim,lim)
-	var target_roll:=clampf((want_bank-bank)*3.15,-1.15*response,1.15*response)
-	roll_rate=move_toward(roll_rate,target_roll,2.5*response*d)
-	bank=clampf(bank+roll_rate*d,-1.27,1.27)
-	roll_cmd=clampf(target_roll*1.4,-1,1)
-	yaw_rate=move_toward(yaw_rate,clampf(rudder,-1,1)*0.055*control*hp.tail,d*0.15)
-	heading=wrapf(heading+(turn_rate+yaw_rate)*d,-PI,PI)
+	steer(d,turn,rudder,lim,response,control,auto_trim)
 	stall = clampf((stall_speed()-speed)/11.0,0,1)
 	pitch_cmd = clampf((target_p-pitch)*4,-1,1)
 	# Elevator authority and acceleration remain bounded, even with high input gain.

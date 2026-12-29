@@ -52,6 +52,7 @@ var guidance := false
 var navigate := false
 var zoom := false
 var view := 0
+var chase_heading := 0.0
 var sim_only := false
 var frames := 0
 var t := 0.0
@@ -406,9 +407,12 @@ func assist(_d:float):
 	var relative_speed:float = maxf(1,-f.vel.z+home.vel.z)
 	var time:float = maxf(1.0,distance/relative_speed)
 	var aim:float = clampf(-q.x*1.75/maxf(120,distance),-0.24,0.24)
-	# Trim for the residual rolling moment of unevenly damaged wings.
-	f.target_h=aim-atan((f.hp.right-f.hp.left)*0.17)/(maxf(35,f.speed)*0.111)
-	var sink:float = clampf((f.p.y-17.55)/time + (f.p.y-17.55-0.079*distance)*0.085,0.8,6.7)
+	f.target_h=aim
+	# Below the glide path after a slow damaged turn, recover speed first,
+	# then permit a shallow climb. The same final wave-off limits still apply.
+	var height:float = f.p.y-17.55
+	var climb_limit := 2.5 * smoothstep(0.0,5.0,f.speed-f.stall_speed())
+	var sink := clampf(height/time + (height-0.079*distance)*0.12,-climb_limit,6.7)
 	f.target_p=-asin(sink/maxf(42.0,f.speed))+clampf((1-f.hp.tail)*0.043/(2.15*maxf(f.hp.tail,0.1)),0,0.075)
 	var feed:float = 0.24 + (f.ammo.torpedo-1)*0.022 + (f.ammo.bomb-2)*0.008 + (f.ammo.rocket-8)*0.0012
 	var speed_ref:float=f.approach_speed()
@@ -467,7 +471,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	var old:Vector3=f.p
 	var contact:=[]
 	var before:String = f.state
-	f.step(d,home,throttle,turn,rudder,dive,boost,braking)
+	f.step(d,home,throttle,turn,rudder,dive,boost,braking,guidance)
 	if before=="air" and f.state!="air": guidance=false
 	if before=="service" and f.state=="deck": apply_loadout()
 	if before!="air" and f.state=="air" and not practice and not ops.done:
@@ -548,6 +552,13 @@ func look(d:float):
 		cam.look_at(to_global(f.p+Vector3(4.95,0.53,0)))
 		return
 	aircraft.visible=view!=1 or rear
+	# Let the boom trail a curved path, without delaying the pilot's sight,
+	# changing the aircraft transform or carrying drift into other views.
+	if d<=0 or f.state!="air" or view==1 or rear or zoom:
+		chase_heading=f.heading
+	else:
+		var lag:=wrapf(chase_heading-f.heading,-PI,PI)*exp(-4.0*d)
+		chase_heading=f.heading+clampf(lag,-0.07,0.07)
 	var orient:=Basis(Vector3.UP,-f.heading)*Basis(Vector3.RIGHT,f.pitch)
 	var place:Vector3
 	var dest:Vector3
@@ -565,7 +576,8 @@ func look(d:float):
 	else:
 		var far_cam:=view==2
 		var follow := orient*Basis(Vector3.BACK,-f.bank*0.25)
-		place=f.p+follow*(Vector3(0,8.7,28) if far_cam else Vector3(0,5.35,16.2))
+		var boom:=Basis(Vector3.UP,f.heading-chase_heading)*follow
+		place=f.p+boom*(Vector3(0,8.7,28) if far_cam else Vector3(0,5.35,16.2))
 		dest=f.p+follow*Vector3(0,2.45,-8.0)
 		up=follow.y
 		if zoom:

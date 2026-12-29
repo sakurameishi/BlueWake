@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.5) 下载 `BlueWake-0.2.0-test.5-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.6) 下载 `BlueWake-0.2.0-test.6-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -25,7 +25,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.2.0-test.4](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.4) 仍可用于对比测试。
+[上一版 v0.2.0-test.5](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.5) 仍可用于对比测试。
 
 ## 飞行与战损
 
@@ -33,7 +33,13 @@
 
 被击落后镜头跟随飞机坠海或撞舰。撞击会影响命中部件，产生火焰、碎片和进水。失控时可按 Enter 或手柄 A 快进，撞击后可跳到战报。
 
-## v0.2.0-test.5 舰艇战损与沉没
+## v0.2.0-test.6 指向飞行与转弯
+
+鼠标小幅移动时，飞机用方向舵配合轻微侧倾修正航向。大角度转弯会逐渐压低一侧机翼，机头沿弧线切入，接近目标时提前收坡。机外镜头略微滞后，座舱和放大视角仍跟随炮口。
+
+按住 **A / D** 或左右推左摇杆可持续转弯，松开就开始收坡。用 **Q / E** 或右摇杆左右微调航向，适合对准目标或甲板中线。接手后横移鼠标，可从当前航向重新指向。低于下滑道时，进场辅助会先恢复空速，在升力足够时允许小幅爬升。
+
+### v0.2.0-test.5 舰艇战损与沉没
 
 火箭弹在近水线处留下破口，弹药库殉爆会喷出火星与碎片。鱼雷在舷侧激起水柱，航弹会在飞行甲板上留下焦痕。多个命中位置可分别燃烧，后续命中检测会跟随舰体姿态。
 
@@ -86,7 +92,7 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.5
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.6
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行五套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。

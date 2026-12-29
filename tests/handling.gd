@@ -74,6 +74,8 @@ func run():
 			record_ids[g.record_id(g.ops.id)]=true
 			if i==0:
 				check_dynamics()
+				check_turns()
+				check_chase()
 				check_guns()
 	check(record_ids.size()==8,"independent mission records by side")
 	g.restart(false,true)
@@ -210,8 +212,96 @@ func airborne(f=Flight.new()):
 	f.attitude()
 	return f
 
-func advance(f,ticks:int):
-	for i in ticks: f.step(DT,g.home,0,0,0,0,false,false)
+func advance(f,ticks:int,turn:=0.0,rudder:=0.0)->float:
+	var peak:=0.0
+	for i in ticks:
+		f.step(DT,g.home,0,turn,rudder,0,false,false)
+		peak=maxf(peak,absf(f.bank))
+	return peak
+
+func check_turns():
+	var side:="JP " if g.japanese else "US "
+	# Flight.point receives mouse movement after the device gain has been applied.
+	for degrees in [2.0,5.0,-2.0,-5.0]:
+		var aim=airborne()
+		var goal:=deg_to_rad(degrees)
+		aim.point(goal/0.00168,0)
+		var peak:=advance(aim,300)
+		check(peak<deg_to_rad(5 if absf(degrees)==2 else 12),side+"small mouse aim %d° peak bank %.2f°" % [degrees,rad_to_deg(peak)])
+		check(absf(aim.heading-goal)<deg_to_rad(0.3),side+"settles on mouse heading %d° in five seconds" % degrees)
+	var right:float=g.steering(Vector2.RIGHT,Vector2.ZERO).x
+	var f=airborne()
+	advance(f,60,right)
+	var release:float=f.heading
+	check(release>0 and f.bank>0,side+"D starts a right turn")
+	advance(f,120)
+	var drift:=absf(wrapf(f.heading-release,-PI,PI))
+	check(absf(f.bank)<deg_to_rad(3) and drift<deg_to_rad(9),side+"D release bank %.2f° drift %.2f°" % [rad_to_deg(f.bank),rad_to_deg(drift)])
+	var half:float=g.steering(Vector2.ZERO,g.controls.stick(Vector2.RIGHT*0.5)).x
+	f=airborne()
+	var pad_peak:=advance(f,480,half)
+	check(f.heading>0 and pad_peak<deg_to_rad(45),side+"held half stick peak %.2f°" % rad_to_deg(pad_peak))
+	advance(f,120)
+	check(absf(f.bank)<deg_to_rad(3),side+"neutral stick levels wings")
+	for sign_ in [-1.0,1.0]:
+		f=airborne()
+		var rudder_peak:=advance(f,180,0,sign_*g.controls.key_gain)
+		check(f.heading*sign_>0 and rudder_peak<deg_to_rad(8),side+"rudder %d trims heading without steep bank" % sign_)
+		f=airborne()
+		f.heading=deg_to_rad(179*sign_)
+		f.target_h=f.heading
+		f.vel=f.forward()*f.speed
+		f.attitude()
+		f.point(deg_to_rad(5*sign_)/0.00168,0)
+		var wrap_peak:=advance(f,300)
+		check(wrap_peak<deg_to_rad(12) and absf(f.heading+deg_to_rad(176*sign_))<deg_to_rad(0.3),side+"short turn across heading wrap %d" % sign_)
+	f=airborne()
+	advance(f,30,right)
+	advance(f,1)
+	var left:float=f.heading-deg_to_rad(5)
+	f.point(-deg_to_rad(5)/0.00168,0)
+	advance(f,300)
+	check(absf(f.heading-left)<deg_to_rad(0.3),side+"mouse takes over immediately after D release")
+
+	# Small alternating corrections must not wind the plane into a bank.
+	f=airborne()
+	var peak:=0.0
+	for i in 24:
+		f.point((65 if i%2==0 else -65)*g.controls.mouse_gain,0)
+		peak=maxf(peak,advance(f,15))
+	advance(f,180)
+	check(peak<deg_to_rad(8) and absf(f.heading)<deg_to_rad(0.2),side+"rapid left/right fine aiming")
+	var prior:=0.0
+	for gain in [0.3,0.8,1.0,1.3,1.6]:
+		f=airborne()
+		advance(f,240,gain)
+		check(f.bank>prior,side+"higher key/stick gain increases sustained bank at %.1f"%gain)
+		prior=f.bank
+
+func check_chase():
+	var f=airborne(g.f)
+	f.heading=deg_to_rad(178)
+	f.target_h=f.heading
+	g.look(0)
+	f.point(650,0)
+	var smooth:=true
+	for i in 135:
+		advance(f,1)
+		g.look(DT)
+		var lag:=wrapf(f.heading-g.chase_heading,-PI,PI)
+		if lag < -0.0001 or lag>0.071 or not g.cam.position.is_finite(): smooth=false
+	check(smooth and f.heading<0 and f.heading-g.chase_heading>0.01,"chase follows through heading wrap")
+	var nose:Vector3=g.war.gun_dir()
+	check(nose.dot(f.forward().cross(Vector3.UP))>0.01,"nose leads velocity into a banked right turn")
+	g.zoom=true
+	g.look(DT)
+	check(g.chase_heading==f.heading and g.cam.basis.z.dot(-nose)>0.999,"zoom tracks guns directly")
+	g.zoom=false
+	g.view=1
+	g.look(DT)
+	check(g.cam.basis.z.dot(-nose)>0.9999,"cockpit axis follows the guns")
+	g.view=0
+	g.look(0)
 
 func check_dynamics():
 	var f=airborne()
