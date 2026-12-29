@@ -188,7 +188,7 @@ func new_enemy(k:String,pos:Vector3,yaw:float,side:float):
 	return enemy
 
 func ship_down(ship):
-	fx.explode(ship.pos+Vector3.UP*ship.height,21)
+	# Flooding alone does not detonate the magazine. The hit owns its blast.
 	if not ship.friendly:
 		war.sinks+=1
 		if ops.contact: f.notify("确认击沉  /  "+ship.label,4)

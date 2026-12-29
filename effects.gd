@@ -201,6 +201,59 @@ func water_impact(pos:Vector3, course:Vector3, size:float) -> void:
 	_emit(RING,pos,course*2.2,Vector2(8.8,11.4)*size,3.8,froth,4.3)
 	_emit(WAKE,pos,course*2.7,Vector2.ONE*9.0*size,3.9,froth,1.6)
 
+# The underwater charge throws water outboard. The much smaller flash
+# stays at the surface instead of filling the whole hull with additive light.
+func torpedo_plume(pos:Vector3, outward:Vector3) -> void:
+	var origin:=Vector3(pos.x,0.44,pos.z)
+	_emit(GLOW,origin+Vector3.UP*1.3,Vector3.UP,Vector2(16,7),0.18,HOT,0.36)
+	# A lower curtain stays in contact with the churn while the fine
+	# droplets rise past the rail and fall away.
+	for i in 12:
+		var dir:=outward.rotated(Vector3.UP,_rng.randf_range(-1.34,1.34))
+		var v:=dir*_rng.randf_range(1.8,6.7)+Vector3.UP*_rng.randf_range(10.5,14.8)
+		_emit(SMOKE,origin+dir,v,Vector2(5.2,13.7),2.75,WHITE,0.26,9.81,_rng.randf_range(-0.54,0.54))
+	for i in 26:
+		var dir:=outward.rotated(Vector3.UP,_rng.randf_range(-1.42,1.42))
+		var speed:=_rng.randf_range(2.8,15.0)
+		var up:=_rng.randf_range(19.0,25.5)-speed*0.56
+		var velocity:=dir*speed+Vector3.UP*up
+		var dims:=Vector2(_rng.randf_range(3.0,6.5),_rng.randf_range(6.5,15.5))
+		var water:=Color("e1f6ff").darkened(_rng.randf_range(0.0,0.21))
+		_emit(SMOKE,origin+dir*_rng.randf_range(0.3,2.2),velocity,dims,up*0.175,water,0.57,9.81,_rng.randf_range(-0.39,0.39))
+		_emit(WAKE,origin,dir*speed*0.56,Vector2.ONE*6.5,3.9,WHITE,1.28)
+	_emit(RING,origin,outward*2.3,Vector2.ONE*12,5.1,WHITE,4.6)
+
+func foundering(ship, drift:float) -> void:
+	# Sample both rails in hull space. Cresting water follows the part
+	# crossing the surface and leaves foam to disperse independently.
+	var hull:Transform3D=ship.model.transform
+	var scale_:float=clampf(ship.beam/22.0,0.8,1.45)
+	var band:float=ship.height*0.53+1.35
+	for i in 11:
+		var z:float=(i-5)*0.091+drift*0.006+_rng.randf_range(-0.018,0.018)
+		var width:float=ship.beam*(0.48 if ship.kind=="carrier" else 0.48-0.21*pow(absf(z)*2.0,3))
+		for side in [-1.0,1.0]:
+			var rail:=hull*Vector3(side*width,ship.height,z*ship.length)
+			if absf(rail.y)>band: continue
+			var p:=Vector3(rail.x,0.45,rail.z)
+			var dir:Vector3=ship.course.x*side
+			var power:float=1.0-absf(rail.y)/band
+			var size:=scale_*(3.6+4.9*power)
+			var angle:=atan2(ship.course.z.x,ship.course.z.z)+_rng.randf_range(-0.39,0.39)
+			_emit(WAKE,p,dir*1.4,Vector2(0.84,2.45)*size,3.25,Color(0.77,0.91,1,0.46),1.12,0,-angle)
+			if power>0.36 and _rng.randf()<0.53:
+				var v:=dir*1.6+Vector3.UP*_rng.randf_range(2.5,6.5)
+				_emit(SMOKE,p,v,Vector2(2.6,3.4)*scale_,1.18,Color(0.88,0.94,1,0.66),0.76,9.81,_rng.randf_range(-0.39,0.39))
+	# A spreading turbulence patch outlives the final visible steel.
+	if ship.sink_clock>=7.0 and ship.sink_clock<=23.0:
+		var offset:float=ship.length*_rng.randf_range(-0.40,0.40)
+		var p:=hull*Vector3(_rng.randf_range(-5,5),0,offset)
+		p.y=0.43
+		var c:=Color(0.65,0.86,0.92,0.44)
+		_emit(WAKE,p,_scatter()*Vector3(1,0,1),Vector2.ONE*13*scale_,8.4,c,1.95,0,_rng.randf()*TAU)
+		if _rng.randf()<0.25:
+			_emit(RING,p,Vector3.ZERO,Vector2.ONE*9*scale_,7.0,c,4.2)
+
 func explode(pos: Vector3, size: float, flak: bool=false) -> void:
 	flash(pos,size*0.95)
 	var power := 0.53 if flak else 1.0

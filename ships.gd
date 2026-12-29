@@ -32,6 +32,7 @@ var _scale: float
 var _broad: Dictionary = {}
 var _boxes: Dictionary = {}
 var _moving: Array = []
+var _breaches: Array[MeshInstance3D] = []
 var _wires: Array[MeshInstance3D] = []
 var _active_wire := -1
 var _buffers: Array = []
@@ -130,9 +131,101 @@ func mark_flight_deck(contact:Vector3) -> void:
 	for data in _moving:
 		if data[2]!="scar": continue
 		var node:MeshInstance3D=data[0]
+		node.visible=true
 		node.position.x=clampf(contact.x,radius-half.x,half.x-radius)
 		node.position.z=clampf(contact.z,radius-half.y,half.y-radius)
 		node.scale=Vector3(radius/5.71,1,radius/5.71)
+
+func mark_hit(part:String, pt:Vector3, weapon:String) -> void:
+	if part=="deck" and _style=="carrier":
+		if weapon in ["bomb","raid","rocket","shell"]: mark_flight_deck(pt)
+		return
+	if weapon!="torpedo" and (weapon!="rocket" or pt.y>_height*0.76): return
+	var side:= -1.0 if pt.x<0 else 1.0
+	var heavy:=weapon=="torpedo"
+	var span:=minf(7.3,_height*1.18) if heavy else 2.34
+	# The collision boxes include a margin. Reproject onto the actual
+	# strakes, including the inclined stem, instead of using the box face.
+	var end:=_length*0.5-_height*0.65-1.25
+	var center:=Vector3(0,clampf(pt.y,-0.57,_height*0.7),clampf(pt.z,-end,end))
+	var sections: Array=[]
+	for i in STATIONS.size():
+		if absf(STATIONS[i]*_length-center.z)<span+_length*0.18:
+			sections.append(_section_points(i))
+	center=_plating_point(center,side,sections)
+	for old in _breaches:
+		if signf(old.position.x)==side and old.position.distance_to(center)<span*0.55:
+			if old.get_meta("heavy") or not heavy: return
+			_breaches.erase(old)
+			old.free()
+			break
+	var mesh:=SurfaceTool.new()
+	mesh.begin(Mesh.PRIMITIVE_TRIANGLES)
+	mesh.set_material(_steel)
+	var ring:=PackedVector3Array()
+	for i in 25:
+		var angle:=TAU*(i%24)/24.0
+		var ray:=Vector3(0,cos(angle)*0.62,side*sin(angle))*span*(0.88+0.11*sin(angle*9+pt.z))
+		# Clip whole radial strips, so the inner rings cannot fold over at
+		# the raked bow, stern or the lower edge of a small destroyer.
+		var extent:=1.0
+		if ray.y<0: extent=minf(extent,(-_height*0.64-center.y)/ray.y)
+		if ray.y>0: extent=minf(extent,(_height*0.94-center.y)/ray.y)
+		for direction:float in SIDES:
+			for slope:float in [0.0,-0.65]:
+				var distance:=direction*ray.z+slope*ray.y
+				if distance>0:
+					extent=minf(extent,(end+1.10-direction*center.z-slope*center.y)/distance)
+		ray*=extent
+		var next:=PackedVector3Array([Vector3.ZERO])
+		for r in [0.51,0.72,1.0]:
+			next.append(_plating_point(center+ray*r,side,sections)-center)
+		if i>0:
+			# Ragged dark opening, heat-stained perimeter and a few curled
+			# steel lips. All faces are ship-local, including during sinking.
+			_fragment(mesh,Vector3.ZERO,ring[1],next[1],Color("0e1012"))
+			_fragment(mesh,ring[1],ring[2],next[1],Color("493930"))
+			_fragment(mesh,next[1],ring[2],next[2],Color("28211e"))
+			if i%5==1:
+				var lip:=next[1]*0.75+Vector3.RIGHT*side*span*0.097
+				_fragment(mesh,lip,ring[2],next[2],STEEL)
+				_fragment(mesh,lip,ring[1],ring[2],DARK)
+			_fragment(mesh,ring[2],ring[3],next[2],Color("2e2b29"))
+			_fragment(mesh,next[2],ring[3],next[3],Color("3d3732"))
+		ring=next
+	var mark:=MeshInstance3D.new()
+	mark.name="Breach"
+	mark.mesh=mesh.commit()
+	mark.set_meta("heavy",heavy)
+	mark.position=center
+	mark.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _breaches.size()>=6: _breaches.pop_front().free()
+	_breaches.append(mark)
+	add_child(mark,true)
+
+func _fragment(mesh:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,tint:Color) -> void:
+	var normal:=(b-a).cross(c-a).normalized()
+	if normal.is_zero_approx(): return
+	mesh.set_normal(normal)
+	mesh.set_color(tint)
+	for p in [a,c,b]: mesh.add_vertex(p)
+
+func _plating_point(p:Vector3,side:float,sections:Array) -> Vector3:
+	p.x=0
+	p.y=clampf(p.y,-_height*0.65,_height*0.945)
+	var limit:=_length*0.5-(_height-minf(0,p.y))*0.65-0.12
+	p.z=clampf(p.z,-limit,limit)
+	for i in range(1,sections.size()):
+		var a:Array=sections[i-1]
+		var b:Array=sections[i]
+		for k in a.size()-1:
+			if p.y<minf(a[k].y,b[k].y) or p.y>maxf(a[k+1].y,b[k+1].y): continue
+			var hit=Geometry3D.ray_intersects_triangle(p,Vector3.RIGHT,a[k],a[k+1],b[k+1])
+			if hit==null: hit=Geometry3D.ray_intersects_triangle(p,Vector3.RIGHT,a[k],b[k],b[k+1])
+			if hit!=null:
+				p.x=side*(hit.x+0.075)
+				return p
+	return p
 
 func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 	for data in _moving:
@@ -142,7 +235,6 @@ func pose(t: float, parts: Dictionary, aim: Vector3) -> void:
 		var home: float = data[3]
 		var hp: float = parts.get(group, 1.0)
 		if group == "scar":
-			node.visible = parts.get("deck", 1.0) < 0.53 or parts.get("magazine", 1.0) < 0.35
 			continue
 		if hp <= 0.001:
 			if node.material_override == null:
@@ -262,25 +354,32 @@ func _rod(a: Vector3, b: Vector3, radius: float, color: Color, sides: int = 6, t
 func _drum(p: Vector3, radius: float, h: float, color: Color, sides: int = 10, tip: float = -1.0) -> void:
 	_rod(p, p + Vector3.UP * h, radius, color, sides, tip)
 
+# Cross sections from stem to transom. Each strake has its own flare and sheer.
+const STATIONS := [-0.5, -0.479, -0.442, -0.397, -0.32, -0.24, -0.16, 0.0, 0.17, 0.25, 0.32, 0.39, 0.45, 0.486, 0.50]
+const WIDTHS := [0.012, 0.22, 0.406, 0.583, 0.82, 0.957, 1.0, 1.0, 0.995, 0.951, 0.886, 0.773, 0.659, 0.561, 0.426]
+const LEVELS := [-0.94, -0.69, -0.15, 0.085, 0.43, 0.955, 1.0]
+const FLARE := [0.43, 0.72, 0.95, 0.965, 0.984, 1.0, 1.0]
+
+func _section_points(i:int) -> Array:
+	var section: Array = []
+	var z: float = _length * STATIONS[i]
+	var w: float = _beam * 0.5 * WIDTHS[i]
+	var sheer: float = maxf(0.0, -STATIONS[i] - 0.395) * 1.6
+	for j in LEVELS.size():
+		var y: float = _height * LEVELS[j]
+		var rake: float = signf(STATIONS[i]) * pow(absf(STATIONS[i] * 2.0), 8.0) * (1.0 - LEVELS[j]) * _height * 0.65
+		section.append(Vector3(w * FLARE[j], y + maxf(0, y) * sheer, z - rake))
+	return section
+
 func _hull() -> void:
-	# Cross sections from stem to transom. Each strake has its own flare and sheer.
-	var stations := [-0.5, -0.479, -0.442, -0.397, -0.32, -0.24, -0.16, 0.0, 0.17, 0.25, 0.32, 0.39, 0.45, 0.486, 0.50]
-	var widths := [0.012, 0.22, 0.406, 0.583, 0.82, 0.957, 1.0, 1.0, 0.995, 0.951, 0.886, 0.773, 0.659, 0.561, 0.426]
-	var levels := [-0.94, -0.69, -0.15, 0.085, 0.43, 0.955, 1.0]
-	var sides := [0.43, 0.72, 0.95, 0.965, 0.984, 1.0, 1.0]
 	var paint := [Color("6a3028"), Color("802f25"), BLACK, _tint.darkened(0.19), _tint, LIGHT]
 	var old: Array = []
-	for i in stations.size():
-		var section: Array = []
-		var z: float = _length * stations[i]
-		var w: float = _beam * 0.5 * widths[i]
-		var sheer: float = maxf(0.0, -stations[i] - 0.395) * 1.6
-		for j in levels.size():
-			var y: float = _height * levels[j]
-			var rake: float = signf(stations[i]) * pow(absf(stations[i] * 2.0), 8.0) * (1.0 - levels[j]) * _height * 0.65
-			section.append(Vector3(w * sides[j], y + maxf(0, y) * sheer, z - rake))
+	for i in STATIONS.size():
+		var section:=_section_points(i)
+		var z: float = _length * STATIONS[i]
+		var w: float = _beam * 0.5 * WIDTHS[i]
 		if i > 0:
-			for j in levels.size() - 1:
+			for j in LEVELS.size() - 1:
 				var col: Color = paint[j]
 				if j in [3,4] and i in [3,7,10,11,14]:
 					col = col.darkened(0.12)
@@ -305,9 +404,9 @@ func _hull() -> void:
 			_zone(region, Vector3(0, _height * 0.2, middle), Vector3(hull_width, _height * 1.46, dz))
 			if _style != "carrier":
 				_zone("deck", Vector3(0, _height * 0.98, middle), Vector3(hull_width, _height * 0.14, dz))
-		if i == 0 or i == stations.size() - 1:
+		if i == 0 or i == STATIONS.size() - 1:
 			var mirror := Vector3(-1,1,1)
-			for j in levels.size() - 1:
+			for j in LEVELS.size() - 1:
 				var a: Vector3 = section[j]
 				var b: Vector3 = section[j+1]
 				if i == 0:

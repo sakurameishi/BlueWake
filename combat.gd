@@ -246,14 +246,15 @@ func advance(s,d:float) -> bool:
 				return true
 			var where:Vector3 = hit[1]
 			var lost:Array = ship.damage(hit[0],where,k)
-			var contact:Vector3 = ship.pos+ship.course*where
+			var contact:Vector3 = ship.model.transform*where
 			if k!="gun":
-				g.fx.explode(contact,6 if k=="rocket" else 14)
+				ship.model.mark_hit(hit[0],where,k)
+				g.wreckage.naval_hit(ship,where,hit[0],k,lost,g.fx)
 				g.sound.play("boom",clampf(220/g.f.p.distance_to(contact),0.10,1.0))
 			else: g.fx.flash(contact,1.1)
 			if ship.friendly:
 				g.f.notify("母舰中弹  /  "+ship.CNAME[hit[0]],2.4)
-				if k=="torpedo": g.ops.radio("曙光号  /  遭鱼雷命中，损管组堵漏中")
+				if k=="torpedo": g.ops.radio(g.carrier_name()+"  /  遭鱼雷命中，损管组堵漏中")
 			elif s.team==1:
 				allied_hits+=1
 				allied_ship_hits[ship]=int(allied_ship_hits.get(ship,0))+1

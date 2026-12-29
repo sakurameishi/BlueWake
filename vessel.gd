@@ -33,7 +33,10 @@ var flood := 0.0
 var list := 0.0
 var fire := 0.0
 var flash := 0.0
-var splash_side := 1.0
+var trim := 0.0
+var sink_trim := 0.0
+var roll_moment := 0.0
+var breach_total := 0.0
 var label:String
 var target := Vector3.ZERO
 var launch_clock := 66.0
@@ -63,7 +66,7 @@ func usable() -> bool:
 	return not sinking and parts.deck > 0.07 and flood < 1.5
 
 func local(v:Vector3) -> Vector3:
-	return course.transposed()*(v-pos)
+	return model.basis.transposed()*(v-pos)
 
 func segment(a:Vector3,b:Vector3, width:float) -> Array:
 	if sinking: return []
@@ -115,7 +118,6 @@ func damage(k:String, pt:Vector3, weapon:String, factor:=1.0) -> Array:
 		if k in ["guns","bridge","aa","deck"]: break_part(k,(0.065 if k!="deck" else 0.003)*mul,lost)
 		return lost
 	flash = 0.32
-	splash_side = -1 if pt.x<0 else 1
 	var force:float = {"rocket":0.34,"bomb":1.29,"torpedo":1.82,"shell":0.52,"raid":0.68,"impact":1.08}[weapon]*mul
 	var limit:float = 0.012 if weapon=="rocket" else (0.043 if weapon=="torpedo" else 0.034)
 	var breach:float = {"rocket":0.14,"bomb":1.03,"torpedo":1.85,"shell":0.16,"raid":0.45,"impact":0.60}[weapon]*mul
@@ -138,12 +140,34 @@ func damage(k:String, pt:Vector3, weapon:String, factor:=1.0) -> Array:
 		break_part("deck",0.57,lost)
 	flash += 0.06
 	fire = minf(1,fire+force*0.29)
+	# Weight the side by the size of the breach. A later glancing hit
+	# cannot reverse a list caused by a much larger underwater hole.
+	roll_moment+=breach*clampf(pt.x/(beam*0.21),-1,1)
+	breach_total+=breach
 	var adjacent := clampi(zone+(-1 if zone>=2 else 1),0,4)
 	for i in [zone,adjacent]:
 		var tear:float = breach * (0.78 if i==zone else 0.44)
 		leak[i] = minf(0.095,leak[i]+limit*tear)
 		compartments[i] = minf(1.0,compartments[i] + tear*0.43)
+	flood=0.0
+	for water in compartments: flood+=water
 	return lost
+
+func _flooding(d:float):
+	flood=0
+	for i in 5:
+		var ingress:float=leak[i]
+		if sinking:
+			var deck:Vector3=model.transform*Vector3(0,height,(i-2)*length*0.2)
+			# Open compartments fill rapidly once the deck is awash.
+			ingress+=0.25*smoothstep(0,4,-deck.y)
+		compartments[i]=minf(1.0,compartments[i]+ingress*d)
+		leak[i]=maxf(0,leak[i]-0.00046*d*maxf(0.28,parts.engine))
+		flood+=compartments[i]
+
+func _trim_moment()->float:
+	# In local space -Z is the bow. Negative pitch lowers the bow.
+	return ((compartments[4]-compartments[0])+0.5*(compartments[3]-compartments[1]))/maxf(1.0,flood)
 
 func update(d:float, g):
 	if gone: return
@@ -151,43 +175,43 @@ func update(d:float, g):
 	aa_clock -= d
 	gun_clock -= d
 	fire_clock -= d
-	var trim := 0.0
+	var side:=roll_moment/maxf(0.001,breach_total)
 	if sinking:
 		sink_clock += d
 		pos.y -= d*(0.32+sink_clock*0.22)
 		vel *= maxf(0,1.0-d*0.27)
-		list += splash_side*d*0.045
-		trim = sink_clock*0.022
+		list=clampf(list-side*d*0.045,-1.35,1.35)
+		trim=move_toward(trim,sink_trim,d*0.029)
+		_flooding(d)
 		if sink_clock>25:
 			gone = true
 			model.visible = false
 			return
 	else:
-		flood = 0
-		for i in 5:
-			compartments[i] = minf(1,compartments[i]+leak[i]*d)
-			leak[i] = maxf(0,leak[i]-0.00046*d*maxf(0.28,parts.engine))
-			flood += compartments[i]
+		_flooding(d)
 		var structural:float = (1-parts.bow)+(1-parts.stern)+(1-parts.engine)+(1-parts.magazine)+(1-parts.deck)*0.72
 		if flood>=1.85 or (flood>=0.96 and structural>=2.2) or (flood>=1.32 and (parts.engine<=0 or parts.magazine<=0)):
 			sinking = true
+			sink_trim=clampf(_trim_moment()*0.86,-0.47,0.47)
 			g.ship_down(self)
 		vel = -course.z * cruise * (0.17+0.83*parts.engine) * (0.72+0.28*parts.stern) * (1-0.18*flood)
 		if parts.engine<=0: vel = Vector3.ZERO
 		if not friendly:
 			pos.y = -flood*1.3
-			list = move_toward(list,splash_side*flood*0.089,d*0.025)
+			# +Z roll lifts starboard. Flooding on +X must lower it.
+			list = move_toward(list,-side*flood*0.089,d*0.025)
+			trim = move_toward(trim,_trim_moment()*0.045,d*0.009)
 		if friendly and parts.deck>0.07 and parts.bridge>0 and fire<0.26:
 			parts.deck=minf(1,parts.deck+0.0025*d)
 		fire = maxf(fire-d*0.010,0)
 		if g.combat: g.war.naval_fire(self,d)
 	pos += vel*d
+	model.transform = Transform3D(course*Basis(Vector3.BACK,list)*Basis(Vector3.RIGHT,trim),pos)
 	if (fire>0.04 or sinking) and fire_clock<=0:
 		fire_clock = 0.19 if fire>0.32 else 0.38
-		var idx = compartments.find(compartments.max())
-		# Keep the gameplay RNG sequence, but avoid a second unrelated
-		# fireball while the actual wreck is already emitting deck smoke.
-		var base:=pos+course*Vector3(randf_range(-4,4),height,(idx-2)*length*0.18)
-		if not g.wreckage.burning_on(self): g.fx.smoke(base,4+fire*5,true)
-	model.transform = Transform3D(course*Basis(Vector3.BACK,list)*Basis(Vector3.RIGHT,trim),pos)
-	if g.frames%4==0: model.pose(g.t,parts,local(target))
+		# Retain the original damage tick's random sample for wash drift.
+		var drift:=randf_range(-4,4)
+		if sinking: g.fx.foundering(self,drift)
+	if sinking and not g.wreckage.burning_on(self):
+		fire=move_toward(fire,0,d*0.85)
+	if g.frames%4==0 or flash>0.35: model.pose(g.t,parts,local(target))

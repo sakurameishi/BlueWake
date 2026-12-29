@@ -17,6 +17,7 @@ var _counts := PackedInt32Array()
 var _rng := RandomNumberGenerator.new()
 var _lamp: OmniLight3D
 var _sites: Array[Site] = []
+var _fires: Array[Site] = []
 
 class Site:
 	var vessel
@@ -25,6 +26,7 @@ class Site:
 	var course := Vector3.FORWARD
 	var size := 1.0
 	var player := false
+	var naval := false
 	var age := 0.0
 	var fire_timer := 0.0
 	var smoke_timer := 0.0
@@ -261,7 +263,65 @@ func _spark(s:Site,point:Vector3,inherited:Vector3,power:float):
 	var size:=_rng.randf_range(0.037,0.103)*s.size
 	_piece(s,SPARK,point,v,Vector3(size,size*12,size),CORE,_rng.randf_range(0.58,1.62))
 
+# Weapon hits have their own bounded pool. Repeated hits in the same
+# compartment feed one fire without displacing a player's crash sequence.
+func naval_hit(ship,local:Vector3,part:String,weapon:String,lost:Array,fx):
+	var hull:Transform3D=ship.model.transform
+	var contact:=hull*local
+	var charge:=weapon=="torpedo"
+	var cooking_off:bool="magazine" in lost
+	var size:=0.58 if weapon=="rocket" else (1.32 if weapon=="bomb" else 0.93)
+	if cooking_off: size=1.54
+	var seat:=local
+	seat.x=clampf(local.x,-ship.beam*0.41,ship.beam*0.41)
+	seat.y=ship.height
+	if part=="bridge":seat.y=clampf(local.y,ship.height,ship.height+5.2)
+	if part in ["aa","guns"]:seat.y=maxf(ship.height,local.y-1.0)
+	var s:Site
+	for site in _fires:
+		if site.vessel==ship and site.anchor.distance_to(seat)<6.0:
+			s=site
+			break
+	if s==null:
+		if _fires.size()>=12: _fires.pop_front()
+		s=Site.new()
+		s.naval=true
+		s.size=0
+		s.vessel=ship
+		_fires.append(s)
+	s.anchor=seat
+	s.point=hull*seat
+	s.age=0.0
+	s.size=maxf(s.size,clampf(size,0.62,1.48))
+	var vent:=s.point if cooking_off else contact
+	var out:Vector3=ship.course.x*signf(local.x)
+	if charge:
+		fx.torpedo_plume(contact,out)
+		for i in 54:
+			var dir:=out.rotated(Vector3.UP,_rng.randf_range(-1.53,1.53))
+			var v:=dir*_rng.randf_range(3.1,16.0)+Vector3.UP*_rng.randf_range(8.4,25.0)
+			_piece(s,SPRAY,Vector3(contact.x,0.52,contact.z),v,Vector3(0.19,2.1,0.19),SEA,3.3)
+		vent=s.point
+	elif contact.y<2.35: fx.splash(contact,2.6)
+	if not charge or cooking_off:
+		fx.deck_blast(vent,ship.vel,size)
+		for i in (16 if size>1.0 else 8):
+			var ray:=_radial()
+			var p:=vent+(ray*_rng.randf_range(0.2,2.2)+Vector3.UP*1.35)*size
+			var v:Vector3=ship.vel+ray*_rng.randf_range(3.0,7.5)+Vector3.UP*_rng.randf_range(3.8,10.7)
+			_piece(s,FIRE,p,v,Vector3(5.2,6.8,1)*size*_rng.randf_range(0.7,1.3),CORE,_rng.randf_range(0.52,1.38))
+	for i in (40 if size>1.0 else 16):
+		_spark(s,vent,ship.vel+out*2.2,21.0)
+	for i in (14 if size>1.0 else 6):
+		var dir:=_radial()
+		var v:Vector3=ship.vel+dir*_rng.randf_range(4,16)+Vector3.UP*_rng.randf_range(5,18)
+		var piece:=_piece(s,CHIP,vent+Vector3.UP*0.8,v,Vector3(1.6,1.0,0.7)*_rng.randf_range(0.45,1.2),STEEL[i%4],_rng.randf_range(5.0,9.5))
+		piece.axis=dir
+		piece.spin=_rng.randf_range(3.0,8.0)
+
 func burning_on(ship) -> bool:
+	for s in _fires:
+		if s.vessel==ship and s.point.y>0.15: return true
 	for s in _sites:
 		if s.vessel==ship and s.point.y>0.15 and s.age<(6.0 if s.player else 4.0):
 			return true
@@ -273,18 +333,19 @@ func _burn(s:Site,d:float,fx):
 	s.point=point
 	if point.y<0.15: return
 	var heat:=1.0-smoothstep(2.0,8.8 if s.player else 5.4,s.age)
+	if s.naval: heat=smoothstep(0.04,0.52,s.vessel.fire)*smoothstep(0.15,1.45,point.y)
 	if heat<0.01: return
 	var speed:Vector3=s.vessel.vel
 	s.fire_timer-=d
 	s.smoke_timer-=d
 	if s.fire_timer<=0:
-		s.fire_timer=0.051 if s.player else 0.12
+		s.fire_timer=0.051 if s.player or s.naval else 0.12
 		var jet:=point+(_radial()*_rng.randf_range(0.0,3.25)+Vector3.UP*0.89)*s.size
 		var drift:=speed*0.63+Vector3(1.5,_rng.randf_range(3.9,6.0),0.23)
 		_piece(s,FIRE,jet,drift,Vector3(3.8,6.0,1)*s.size*sqrt(heat)*_rng.randf_range(0.64,1.31),CORE.lerp(YELLOW,0.32),_rng.randf_range(0.58,1.25))
 		_spark(s,jet,speed*0.57,8.5)
 	if s.smoke_timer<=0:
-		s.smoke_timer=0.12 if s.player else 0.23
+		s.smoke_timer=0.12 if s.player or s.naval else 0.23
 		fx.deck_smoke(point+_radial()*1.84,speed,s.size*(2.4+heat*3.7))
 	var intensity:=s.size*heat*(2.3+sin(s.age*20)*0.41+4.3*exp(-3*s.age))
 	if intensity>_lamp.light_energy:
@@ -359,6 +420,9 @@ func _animate(s:Site,p:Piece,d:float,fx):
 	match p.kind:
 		PANEL,CHIP: _metal(s,p,d,fx)
 		FIRE:
+			if s.naval and s.point.y<0.15:
+				p.age=p.life
+				return
 			p.pos+=p.v*d
 			var size:float=0.5+0.75*sin(PI*u)
 			var color:=p.color.lerp(SCARLET,smoothstep(0.12,0.94,u))
@@ -390,11 +454,11 @@ func _animate(s:Site,p:Piece,d:float,fx):
 			_put(p.kind,p.pos,frame,p.dims*Vector3(1,stretch,1),c)
 
 func step(d:float,fx) -> void:
-	if _sites.is_empty(): return
+	if _sites.is_empty() and _fires.is_empty(): return
 	_lamp.light_energy=0.0
 	_lamp.visible=false
 	_counts.fill(0)
-	for s in _sites:
+	for s in _sites + _fires:
 		s.age+=d
 		if s.vessel!=null: _burn(s,d,fx)
 		for i in range(s.pieces.size()-1,-1,-1):
@@ -408,6 +472,10 @@ func step(d:float,fx) -> void:
 		var s:=_sites[i]
 		if s.age>=MAX_AGE or (s.pieces.is_empty() and s.age>8.8):
 			_sites.remove_at(i)
+	for i in range(_fires.size()-1,-1,-1):
+		var site:=_fires[i]
+		if site.pieces.is_empty() and (site.vessel.gone or site.vessel.fire<=0.04 or site.point.y<0.15):
+			_fires.remove_at(i)
 	for i in _batches.size(): _batches[i].visible_instance_count=_counts[i]
 
 func active_count() -> int:

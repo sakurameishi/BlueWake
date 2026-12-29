@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.4) 下载 `BlueWake-0.2.0-test.4-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.5) 下载 `BlueWake-0.2.0-test.5-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -25,7 +25,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.2.0-test.3](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.3) 仍可用于对比测试。
+[上一版 v0.2.0-test.4](https://github.com/sakurameishi/BlueWake/releases/tag/v0.2.0-test.4) 仍可用于对比测试。
 
 ## 飞行与战损
 
@@ -33,7 +33,13 @@
 
 被击落后镜头跟随飞机坠海或撞舰。撞击会影响命中部件，产生火焰、碎片和进水。失控时可按 Enter 或手柄 A 快进，撞击后可跳到战报。
 
-## v0.2.0-test.4 击落与撞击画面
+## v0.2.0-test.5 舰艇战损与沉没
+
+火箭弹在近水线处留下破口，弹药库殉爆会喷出火星与碎片。鱼雷在舷侧激起水柱，航弹会在飞行甲板上留下焦痕。多个命中位置可分别燃烧，后续命中检测会跟随舰体姿态。
+
+破口大小与命中侧决定横倾，五个舱段的积水分布决定舰艏或舰艉先下沉。失去浮力后，没入水中的舱室继续进水，火焰随起火点没入海面而熄灭。舰体消失后仍有短暂的泡沫和水纹。武器威力与判沉阈值保持不变。
+
+### v0.2.0-test.4 击落与撞击画面
 
 失控飞机的火焰从受损位置拖出，烟迹沿航迹逐渐散开。入水时，水花沿飞行方向展开，镜头随水柱抬升，再回到漂浮的残骸上。撞舰时能看到短暂闪光、飞散的碎片和持续燃烧的火焰。航母飞行甲板上的焦痕跟随撞击点，靠近边缘时会缩小。
 
@@ -70,16 +76,17 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --path . --script res://tests/operations.gd
 & $godot --headless --path . --script res://tests/handling.gd
 & $godot --headless --path . --script res://tests/crash.gd
+& $godot --headless --path . --script res://tests/naval.gd
 ```
 
-回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从起飞、投弹、击沉敌航母到挂索停稳的完整出击。新增任务测试从甲板出发，实际派遣、拦截、侦察和投弹，再飞回移动母舰挂索。两组连续飞行测试覆盖美日双方。操纵和坠毁测试还覆盖模拟手柄事件、飞机惯性、炮口跟随、坠海、撞舰与战报。无头测试不覆盖实体手柄、实际 GPU 光影、帧率或音箱回放。
+回归测试检查起降、操控、武器、分区损伤及任务切换。连续任务测试用固定随机种子模拟一次从起飞、投弹、击沉敌航母到挂索停稳的完整出击。新增任务测试从甲板出发，实际派遣、拦截、侦察和投弹，再飞回移动母舰挂索。两组连续飞行测试覆盖美日双方。操纵和坠毁测试还覆盖模拟手柄事件、飞机惯性、炮口跟随、坠海、撞舰与战报。舰艇测试覆盖鱼雷解保、左右舷对称命中、舱室进水、倾斜甲板命中、火势熄灭及击沉计数。无头测试不覆盖实体手柄、实际 GPU 光影、帧率或音箱回放。
 
 ## 生成 Windows 测试包
 
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.4
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.2.0-test.5
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行五套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
