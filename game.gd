@@ -138,6 +138,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	loadout=0
 	guns_safe=false
 	war = Battle.new(self)
+	cockpit.sight.reset()
 	fleet = Surface.new(self) if sortie=="fleet" and not drill else null
 	fx=Effects.new()
 	world.add_child(fx)
@@ -238,6 +239,7 @@ func order(kind:String)->bool:
 	return accepted
 
 func apply_loadout():
+	cockpit.sight.gun=false
 	if land!=null:
 		f.ammo=Flight.FULL.duplicate()
 		f.ammo.torpedo=0
@@ -412,7 +414,13 @@ func _input(ev):
 	flight_key(key)
 
 func flight_key(key:int):
+	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
+		KEY_0:
+			cockpit.sight.gun=true
+			f.notify("机炮瞄具  /  左键开火，挂载选择保持不变",1.9)
+		KEY_Y: cockpit.sight.switch_assist(self)
+		KEY_BRACKETLEFT,KEY_BRACKETRIGHT: cockpit.sight.adjust(self,1 if key==KEY_BRACKETRIGHT else -1)
 		KEY_ESCAPE,KEY_F1: pause_game()
 		KEY_TAB: pick()
 		KEY_O: open_chart()
@@ -571,6 +579,7 @@ func sync_model():
 	aircraft.transform=Transform3D(f.body,f.p)
 	aircraft.pose(t,f.rpm,f.gear,f.hook,f.flaps,f.roll_cmd,f.pitch_cmd,f.ammo,f.hp)
 	aircraft.set_rudder(f.rudder_angle)
+	aircraft.set_undercarriage(f)
 	_sync_wires()
 
 func _sync_wires():
@@ -593,19 +602,31 @@ func _sync_wires():
 	if engaged<0: return
 	var center:Vector3=home.pos+Vector3(0,Flight.WIRE_Y,Flight.WIRES[engaged])
 	var tip:Vector3=center.lerp(f.p+f.hook_eye(),pull)
-	tip.y=maxf(center.y,tip.y)
-	for side in [-1,1]:
-		var base:Vector3=center+Vector3.RIGHT*Flight.PURCHASE_X*side
-		var axis:Vector3=(tip-base).normalized()
-		var lateral:=axis.cross(Vector3.UP).normalized()
-		var up:=lateral.cross(axis)
+	# The pendant passes transversely through the throat. Turn it out
+	# toward the two deck sheaves only after it clears both cheeks.
+	for side:float in [-1,1]:
+		var outward:=Vector3.RIGHT*side
+		var base:Vector3=center+outward*Flight.PURCHASE_X
+		var shoulder:Vector3=tip+outward*0.095
+		var incoming:Vector3=(shoulder-base).normalized()
+		var elbow:Vector3=(incoming-outward).normalized()
+		var points:=[base,shoulder,tip]
+		var tangents:=[incoming,elbow,-outward]
 		cable_geo.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP,cable_mat)
-		for i in 9:
-			var angle:=TAU*i/8.0
-			var normal:=up*cos(angle)+lateral*sin(angle)
-			for p in [base,tip]:
-				cable_geo.surface_set_normal(normal)
-				cable_geo.surface_add_vertex(p+normal*Flight.WIRE_RADIUS)
+		# Two tube sections in one strip, sharing the elbow ring. Repeat
+		# two vertices between runs so no diagonal spans the tubular bore.
+		for segment in 2:
+			for i in 9:
+				var angle:=TAU*i/8.0
+				for j in range(segment,segment+2):
+					var axis:Vector3=tangents[j]
+					var lateral:=axis.cross(Vector3.UP).normalized()
+					var normal:=lateral*cos(angle)+lateral.cross(axis)*sin(angle)
+					var point:Vector3=points[j]+normal*Flight.WIRE_RADIUS
+					cable_geo.surface_set_normal(normal)
+					cable_geo.surface_add_vertex(point)
+					if j==1 and ((segment==0 and i==8) or (segment==1 and i==0)):
+						cable_geo.surface_add_vertex(point)
 		cable_geo.surface_end()
 
 func _process(d:float):
@@ -626,10 +647,12 @@ func look(d:float):
 	var origin:=Vector3(-f.p.x,0,-f.p.z)
 	if position!=origin: position=origin
 	if mode=="crash":
+		cockpit.sight.sleep()
 		crash.look(d)
 		return
 	cockpit.visible = (view==1 and not rear and mode!="hangar")
 	cam.near=0.12 if cockpit.visible else 0.32
+	if not cockpit.visible: cockpit.sight.sleep()
 	if cockpit.visible: cockpit.update_gauges(f.speed,f.p.y,f.power,f.bank,f.heading,f.vel.y)
 	if mode=="hangar":
 		var phase:=sin(menu_time*0.22)
@@ -655,7 +678,11 @@ func look(d:float):
 		dest=f.p+orient*Vector3(0,1.6,3)
 		up=orient.y
 	elif view==1:
-		place=f.p+f.body*Vector3(0,0.94,-1.3)
+		# Move the eye up to the instrument. The panel remains fixed
+		# to the airframe even though its parent is the pilot camera.
+		var eye_shift:=0.061 if zoom else 0.0
+		cockpit.position=Vector3(0,0,eye_shift)
+		place=f.p+f.body*Vector3(0,0.94,-1.3-eye_shift)
 		dest=place-f.body.z*75
 		up=f.body.y
 		fov=65
@@ -669,7 +696,7 @@ func look(d:float):
 		if zoom:
 			place=f.p+follow*Vector3(0,4.1,10.9)
 			dest=f.p-f.body.z*420
-	if zoom: fov=27
+	if zoom: fov=35 if cockpit.visible and cockpit.sight.selected(self)==2 else 27
 	cam.fov=lerpf(cam.fov,fov,minf(1,d*11)) if d>0 else fov
 	cam.position=place
 	cam.position.y=maxf(cam.position.y,1.1)
@@ -677,3 +704,4 @@ func look(d:float):
 	if land!=null:
 		cam.position.y=maxf(cam.position.y,land.terrain.height_at(cam.position)+1.2)
 	cam.look_at(to_global(dest),up)
+	if cockpit.visible: cockpit.update_sight(self)

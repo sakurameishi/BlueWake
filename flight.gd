@@ -1,6 +1,13 @@
 extends RefCounted
 # SI units, positive heading and bank to starboard. Pitch here is the path angle.
 const HEIGHT = 17.55
+const DECK_Y := 16.0
+const GROUND_PITCH := 0.044
+# In order: port, starboard, tail. Coordinates are axle centres with
+# oleos fully extended. The same coordinates drive the visible sliders.
+const AXLES := [Vector3(-1.66,-1.365,-1.22), Vector3(1.66,-1.365,-1.22), Vector3(0,-1.238,4.055)]
+const RADII := Vector3(0.351,0.351,0.201)
+const STROKE := Vector3(0.25,0.25,0.145)
 const WIRES = [99.0, 89.0, 79.0, 69.0, 59.0]
 const PURCHASE_X := 15.26
 const WIRE_Y := 16.12
@@ -8,6 +15,8 @@ const WIRE_RADIUS := 0.024
 const WIRE_PAINT := Color("30383b")
 const HOOK_HINGE := Vector3(0,-0.174,4.104)
 const HOOK_EYE := Vector3(0,-0.17,2.035)
+const HOOK_UP := -0.118
+const HOOK_FREE := 0.56
 # 0.044 rad ground incidence + hinge offset place the jaw at WIRE_Y.
 const HOOK_DOWN := 0.42741684
 const HEALTH = {"engine":1.0, "left":1.0, "right":1.0, "tail":1.0, "gear":1.0, "hook":1.0, "fuel":1.0, "guns":1.0}
@@ -64,6 +73,14 @@ const ELEVATOR_TRAVEL := 5.6
 var roll_cmd := 0.0
 var pitch_cmd := 0.0
 var ground_v := 0.0
+var wheel_angle := Vector3.ZERO
+var wheel_speed := Vector3.ZERO
+var strut := Vector3.ZERO
+var _deck_origin := Vector3.ZERO
+var _arrival := Basis.IDENTITY
+var _settle_age := 2.0
+var _heave_v := 0.0
+var _depart_age := 1.0
 var cable := -1
 var touchdown := 0.0
 var timer := 0.0
@@ -107,6 +124,14 @@ func respot(home, practice := false):
 	vel = home.vel
 	speed = vel.length()
 	ground_v = 0
+	wheel_angle = Vector3.ZERO
+	wheel_speed = Vector3.ZERO
+	strut = Vector3.ZERO
+	_deck_origin = home.pos
+	_settle_age = 2.0
+	_heave_v = 0.0
+	_depart_age = 1.0
+	touchdown = 0.0
 	roll_cmd = 0
 	pitch_cmd = 0
 	flash = 0
@@ -126,6 +151,7 @@ func respot(home, practice := false):
 		launches = 1
 	rpm = power
 	attitude()
+	if not practice: _seat_gear()
 
 func notify(msg:String, duration := 3.0):
 	message = msg
@@ -188,10 +214,94 @@ func point(dx:float, dy:float):
 	target_p = clampf(target_p - dy * 0.00133, -1.16, 1.16)
 	target_p = clampf(target_p, pitch - 0.47, pitch + 0.47)
 
+func hook_angle() -> float:
+	# The spring lowers the hook farther in free air. As the shoe reaches
+	# the deck it rides up about the hinge, including during strut rebound.
+	if hp.hook <= 0.12: return HOOK_UP
+	var angle := lerpf(HOOK_UP, HOOK_FREE, hook)
+	if hook <= 0.0: return angle
+	var hinge := p - _deck_origin + body * HOOK_HINGE
+	if hinge.y > WIRE_Y + 2.05: return angle
+	var jaw := hinge + body * HOOK_EYE.rotated(Vector3.RIGHT,angle)
+	if absf(jaw.x) > 17.0 or absf(jaw.z) > 127.0 or jaw.y >= WIRE_Y: return angle
+	# Vertical reach of the rotating jaw in the current body attitude.
+	var axis := Vector2(body.y.y,body.z.y)
+	var reach := axis.length()*HOOK_EYE.length()
+	if reach < 0.001: return angle
+	var stop := axis.angle()+atan2(HOOK_EYE.y,HOOK_EYE.z)
+	stop -= asin(clampf((WIRE_Y-hinge.y)/reach,-1,1))
+	return clampf(stop,HOOK_UP,angle)
+
 func hook_eye() -> Vector3:
-	# Both the visible cable and the sweep test use the animated hook jaw.
-	var angle := lerpf(-0.175, HOOK_DOWN, hook)
-	return body * (HOOK_HINGE + HOOK_EYE.rotated(Vector3.RIGHT,angle))
+	return body * (HOOK_HINGE + HOOK_EYE.rotated(Vector3.RIGHT,hook_angle()))
+
+func _sweep_wire(a:Vector3,b:Vector3) -> void:
+	# Both endpoints are in the moving deck frame. Test the jaw at the
+	# crossing instant, even when it travels much farther than a cable
+	# diameter within a physics step. A crossing from ahead cannot seat.
+	if hook_cmd < 1 or hook < 0.985 or hp.hook <= 0.12 or speed > 65.0: return
+	if gear < 0.96 or hp.gear < 0.12 or a.z <= b.z: return
+	for i in WIRES.size():
+		var line:float = WIRES[i]
+		if a.z < line or b.z > line: continue
+		var seat := a.lerp(b,(a.z-line)/(a.z-b.z))
+		if absf(seat.x) > PURCHASE_X-WIRE_RADIUS or absf(seat.y-WIRE_Y) > 0.015: continue
+		cable = i
+		state = "wire"
+		notify("挂住第 %d 道阻拦索" % (i+1))
+		break
+
+func _contact_height(i:int) -> float:
+	return DECK_Y + RADII[i] - (body * AXLES[i]).y
+
+func contact_height() -> float:
+	# Both touchdown and wreckage use the same moving wheel envelope.
+	var height := float(HEIGHT)
+	if gear >= 0.96 and hp.gear >= 0.12:
+		for i in 3: height = maxf(height, _contact_height(i) - strut[i] * body.y.y)
+	return height
+
+func _seat_gear() -> void:
+	# The three tyres touch at different instants with bank or pitch.
+	# Project each slider along body Y and stop when it runs out of travel.
+	var up := maxf(body.y.y,0.01)
+	var height := p.y-_deck_origin.y
+	for i in 3:
+		height = maxf(height,_contact_height(i)-STROKE[i]*up)
+	p.y = height+_deck_origin.y
+	for i in 3:
+		strut[i] = clampf((_contact_height(i)-height)/up,0.0,STROKE[i])
+
+func _roll_wheels(d:float, deck_speed:float) -> void:
+	for i in 3:
+		var previous := wheel_speed[i]
+		if state!="air" and strut[i] > 0.0:
+			# Spin up under tyre friction, then roll at deck-relative speed.
+			wheel_speed[i] = move_toward(previous,deck_speed/RADII[i],520.0*d/RADII[i])
+		else:
+			# Freewheel after lift-off. Retraction applies the wheel brake.
+			wheel_speed[i] = move_toward(previous,0.0,(270.0 if gear_cmd<1 else 18.0)*d)
+		wheel_angle[i] = fposmod(wheel_angle[i]+(previous+wheel_speed[i])*0.5*d,TAU)
+
+func _ride(d:float, deck_speed:float) -> void:
+	# A damped heave mode carries the measured sink rate into the oleos,
+	# with bounded substeps for a hard but survivable deck landing.
+	_settle_age += d
+	attitude()
+	var datum := HEIGHT+_deck_origin.y
+	if _settle_age < 1.2:
+		var n := maxi(1,ceili(180.0*d))
+		var dt := d/n
+		for i in n:
+			_heave_v -= (289.0*(p.y-datum) + 13.6*_heave_v)*dt
+			p.y += _heave_v*dt
+	else:
+		p.y = datum
+		if state=="deck": p.y += 0.052*smoothstep(14.0,43.0,ground_v)
+	var before := p.y
+	_seat_gear()
+	if p.y > before+0.00001: _heave_v = maxf(0.0,_heave_v)
+	_roll_wheels(d,deck_speed)
 
 func attitude():
 	var incidence := (0.018 + 0.068 * flaps) * clampf(58.0 / maxf(speed, 35), 0.25, 1.0)
@@ -201,9 +311,13 @@ func attitude():
 		var extra_load := 1.0 / cos(bank) - 1.0
 		incidence += extra_load * clampf(0.045 * pow(85.0 / maxf(35,speed),2),0.015,0.09)
 	else:
-		incidence = 0.044
+		incidence = GROUND_PITCH
 	var track := Basis(Vector3.UP,-heading) * Basis(Vector3.RIGHT,pitch)
 	body = track * Basis(Vector3.BACK,-bank) * Basis(Vector3.UP,-slip) * Basis(Vector3.RIGHT,incidence)
+	if state=="air" and _depart_age<0.32:
+		body = _arrival.slerp(body,smoothstep(0.0,0.32,_depart_age))
+	elif state!="air" and _settle_age<0.22:
+		body = _arrival.slerp(body,smoothstep(0.0,0.22,_settle_age))
 
 func forward() -> Vector3:
 	return Vector3(sin(heading) * cos(pitch),sin(pitch),-cos(heading) * cos(pitch))
@@ -295,6 +409,12 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	flash = maxf(0,flash - 1.7*d)
 	message_time -= d
 	var old := p
+	var was_rolling := state=="rollout"
+	var jaw_before := Vector3.ZERO
+	if was_rolling:
+		_deck_origin = home.pos-home.vel*d
+		jaw_before = old-_deck_origin+hook_eye()
+	_deck_origin = home.pos
 
 	gear = move_toward(gear,gear_cmd,0.48*d)
 	flaps = move_toward(flaps,flap_cmd,0.65*d)
@@ -336,14 +456,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			vel = Vector3(0,0,-speed)
 			p.z -= ground_v*d
 			var z:float = p.z - home.pos.z
-			if state == "rollout" and hook>0.92 and hp.hook>0.12 and speed<=65.0:
-				var jaw_z := hook_eye().z
-				for i in WIRES.size():
-					if z0+jaw_z >= WIRES[i] and z+jaw_z <= WIRES[i]:
-						cable = i
-						state = "wire"
-						notify("挂住第 %d 道阻拦索" % (i+1))
-						break
+			_ride(d,ground_v)
+			if state == "rollout":
+				_sweep_wire(jaw_before,p-_deck_origin+hook_eye())
 			if state == "rollout" and z < 52 and z0 >= 52: notify("漏索！按住 Shift 全油门复飞",5.0)
 			if state in ["deck","rollout"]:
 				if z < -126 or (speed > stall_speed()+6 and (z < -82 or target_p > 0.06) and (state=="deck" or z < 47)):
@@ -354,7 +469,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 					launches += 1
 					target_p = clampf(maxf(target_p,0.115),0,0.24)
 					pitch = 0.04
-					p.y += 0.12
+					_depart_age = 0.0
+					_arrival = body
+					p.y += 0.01
 					vel = forward()*speed
 					since_launch = 0
 					notify("离舰  /  G 收轮   F 收襟翼   X 改平",5)
@@ -364,20 +481,32 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			speed = ground_v - home.vel.z
 			vel = Vector3(0,0,-speed)
 			if ground_v <= 0.05:
+				ground_v = 0.0
 				state = "parked"
 				recoveries += 1
 				brakes = true
 				notify("阻拦完成   /   R  关车整备",6)
 		elif state == "service":
 			timer -= d
+			if timer <= 8.5:
+				cable = -1
+				hook_cmd = 0
 			p.x = move_toward(p.x,home.pos.x,d*1.8)
 			if timer < 5.0: p.z = move_toward(p.z,home.pos.z+107,d*25)
 			if timer <= 0:
+				var phase := wheel_angle
 				respot(home)
+				wheel_angle = phase
 				notify("整备完毕  /  可再次起飞")
-		attitude()
+				return
+		if not was_rolling and state in ["wire","parked","service"]:
+			var towing:float = (z0-(p.z-home.pos.z))/maxf(d,0.00001)
+			_ride(d,towing if state=="service" else ground_v)
 		return
 	since_launch += d
+	_depart_age += d
+	strut = strut.move_toward(Vector3.ZERO,d*1.6)
+	_roll_wheels(d,0.0)
 	if dive!=0:
 		target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
 	var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
@@ -409,7 +538,8 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		if loc.x > 10.0 and loc.z > -24 and loc.z < 9 and p.y<37:
 			die("撞击舰岛")
 			return
-		if p.y <= HEIGHT:
+		var contact := contact_height()
+		if loc.y <= contact:
 			touchdown = -vel.y
 			if old.y < HEIGHT-0.05 or not home.usable() or absf(loc.x)>13.3:
 				die("撞击舰体或破损甲板")
@@ -418,7 +548,11 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			elif absf(heading)>0.17 or speed>68: die("偏航或超速冲出甲板")
 			else:
 				state = "rollout"
-				p.y = HEIGHT
+				_arrival = body
+				_settle_age = 0.0
+				_heave_v = -maxf(touchdown,0)
+				var elapsed := clampf((contact-loc.y)/maxf(0.01,touchdown),0,d)
+				p.y = home.pos.y+contact
 				bank = 0
 				roll_rate = 0
 				pitch_rate = 0
@@ -432,6 +566,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				target_p = 0
 				ground_v = maxf(0, home.vel.z-vel.z)
 				brakes = false
-				if hook < 0.92 or hp.hook<0.12 or loc.z<54: notify("漏索！按住 Shift 立即复飞",5.0)
+				_ride(elapsed,ground_v)
+				if hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！按住 Shift 立即复飞",5.0)
 			return
 	if p.y <= 1.35: die("撞入海面")

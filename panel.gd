@@ -186,7 +186,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.4.0   /   TEST 03",14,DIM,digits,2)
+	txt(1347,664,"0.5.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -212,11 +212,12 @@ func manual():
 		["左键","机炮","右键 · 空格","投放已选挂载"],
 		["1 / 2 / 3","火箭 / 航弹 / 鱼雷","Tab","切换目标"],
 		["C / V","放大 / 切换视角","Z 按住","后视"],
+		["0 / Y","机炮瞄具 / 光学辅助","[  /  ]","座舱调表 · 2 后 C 下视"],
 		["L","进场辅助开关","N","返航导航"],
 		["I","精简仪表","M","声音开关"],
 		["O","战术图 / 派遣","J","甲板上更换挂载"]]
 	for i in keys.size():
-		var y:=198+i*41
+		var y:=188+i*39
 		for j in 2:
 			var x:=612+344*j
 			txt(x,y,keys[i][j*2],16,GOLD,bold)
@@ -493,14 +494,14 @@ func markers():
 		var focus:bool=o==g.selected
 		var q:Vector3 = o.pos+Vector3.UP*(o.height+5 if ship else 0)
 		track(q,c,o.label,distance,2 if focus else 0)
-		if not ship and distance<1350 and focus:
+		if g.view!=1 and not ship and distance<1350 and focus:
 			var dt:float=distance/810
 			var lead:Vector3 = o.pos+(o.vel-f.vel)*dt+Vector3.UP*(4.905*dt*dt)
 			var p:=projection(lead)
 			if inside(p):
 				if inside(projection(o.pos)): draw_line(projection(o.pos),p,Color("fff7de77"),1.0,true)
 				ring(p,8,IVORY)
-		if ship and focus and distance<3400 and not o.friendly and g.war.weapon=="torpedo":
+		if g.view!=1 and ship and focus and distance<3400 and not o.friendly and g.war.weapon=="torpedo":
 			var time:=distance/26.0
 			for i in 3:
 				time=(o.pos+o.vel*time-f.p).length()/26.0
@@ -540,9 +541,39 @@ func markers():
 					line(a.x,a.y,b.x,b.y,Color("8ceec77e"))
 					line(b.x,b.y,b.x,b.y-7,GOOD,1.5)
 
+func optical_readout():
+	if not g.show_info: return
+	var opt=g.cockpit.sight
+	var i:int=opt.mode
+	var status:String=opt.TITLES[i]+"   /   "+("辅助" if opt.assist else "手动")+"   ·   "+opt.reading(i)
+	if opt.active_scope:
+		status="投弹下视镜   /   "+("辅助" if opt.assist else "手动")+"   ·   %.1f°"%rad_to_deg(opt.tilted)
+	var note:="Y  辅助    [ ]  调表    C  靠近"
+	if g.f.ammo[opt.MODES[i]]<=0:note="弹药耗尽"
+	elif i==2 and not opt.active_scope:note="C  打开下视投弹镜"
+	elif opt.active_scope: note="C  返回前视    [ ]  调镜"
+	elif i==3:
+		note="投放窗口正常" if opt.valid else "检查高度、速度、姿态与解保距离"
+	elif g.zoom:note="C  返回前视    [ ]  调表"
+	var y:=501
+	plaque(32,y,302,57)
+	txt(183,y+21,status,15,GOLD,bold,1)
+	txt(183,y+43,note,14,ALERT if i==3 and not opt.valid else IVORY,regular,1)
+
 func sight():
 	var f=g.f
 	if g.rear or f.state!="air": return
+	if g.view==1:
+		optical_readout()
+		# This small command marker is the mouse flight director, never
+		# the gun line. Keep it outside the glass and clear of the dials.
+		if g.show_info and not g.guidance and not g.zoom and g.cockpit.sight.assist:
+			var command:Vector3=Basis(Vector3.UP,-f.target_h)*Basis(Vector3.RIGHT,f.target_p)*Vector3.FORWARD
+			var dot:=projection(f.p+command*440).clamp(Vector2(160,115),Vector2(1280,501))
+			if absf(dot.x-720)>129 or dot.y<304:
+				ring(dot,5,INK,3.8)
+				ring(dot,5,IVORY,1.8)
+		return
 	var dest:Vector3=Basis(Vector3.UP,-f.target_h)*Basis(Vector3.RIGHT,f.target_p)*Vector3.FORWARD
 	var pointer:=projection(f.p+dest*440)
 	var p:=projection(f.p+g.war.gun_dir()*420)
@@ -604,20 +635,23 @@ func instruments():
 	if f.flash>0:
 		for i in 8:
 			draw_rect(Rect2(6*i,6*i,1440-12*i,810-12*i),Color(1,0.17,0.04,(0.32-0.037*i)*f.flash),false,7)
+	var scope:bool=g.view==1 and not g.rear and g.cockpit.sight.active_scope
 	if g.show_info:
-		compass()
+		if not scope:compass()
 		radar()
 		parts_panel()
 		status_panel()
-		stores()
+		if not (g.view==1 and g.zoom and not g.rear):stores()
 	if f.state=="air" and not g.rear:
-		markers()
+		# Selected-track labels and steering cues must not sit in the
+		# optical path or overlay the downward view with forward targets.
+		if g.view!=1:markers()
 		sight()
-		if g.navigate: landing()
+		if g.navigate and not scope: landing()
 	if f.message_time>0:
-		txt(720,105,f.message,18,IVORY,bold,1,true)
+		txt(720,35 if scope else 105,f.message,18,IVORY,bold,1,true)
 	if g.war.hit_time>0:
-		txt(720,239,g.war.last_hit,17,GOLD,bold,1,true)
+		txt(720,789 if scope else 239,g.war.last_hit,17,GOLD,bold,1,true)
 	var tip:=""
 	match f.state:
 		"deck":
@@ -641,5 +675,6 @@ func instruments():
 			elif g.rear: tip="后视"
 	if not tip.is_empty():
 		var top:=547 if g.view==1 and not g.rear else 644
+		if scope:top=766
 		plaque(474,top,492,36)
 		txt(720,top+25,tip,17,ALERT if f.stall>0.15 else GOLD,bold,1)

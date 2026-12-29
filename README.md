@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.3) 下载 `BlueWake-0.4.0-test.3-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.5.0-test.1) 下载 `BlueWake-0.5.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -16,6 +16,14 @@
 | 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## v0.5.0-test.1 着舰机构与座舱光学瞄具
+
+- 两架玩家机的主轮和尾轮独立转动，压缩量由轮轴相对甲板的实际位置决定。落舰时机身随减震行程下沉、回弹。离舰后车轮保留转动惯性，收轮时舱门、轮腿和尾轮依次动作。
+- 尾钩受甲板限制，接地滑跑时在移动甲板坐标中检查钩口扫过的三维空间。阻拦索穿过钩口再沿两侧拉出，停稳按 R 后先退索再收钩。
+- 按 V 进入座舱。0 选择机炮瞄具，1 / 2 / 3 选择火箭、航弹、鱼雷。C 靠近镜片，空中选择航弹再按 C 使用独立下视镜。Y 切换光学辅助，[ 和 ] 调整当前瞄具。I 精简仪表。
+- 座舱使用实体支架、调节轮和镜片。刻线按观察方向计算，并受镜片边缘裁切。投弹镜内实时渲染另一视角，退出时停止额外渲染。预测点使用游戏当前挂点和弹道，不更改实际发射方向或自动投放。
+- 详见[飞行手册](docs/flight-manual.md)。
 
 ## v0.4.0-test.3 飞行舵面与舰岛细化
 
@@ -60,7 +68,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，按 O、1、O 派出巡逻机，然后推油门起飞。注意低空来袭的鱼雷攻击机，并在完成三波防御后按导航返回母舰。
 
-[上一版 v0.4.0-test.2](https://github.com/sakurameishi/BlueWake/releases/tag/v0.4.0-test.2) 仍可用于对比测试。
+发行页只保留最新测试包。以往开发记录可查看 Git 提交历史。
 
 ## 飞行与战损
 
@@ -126,6 +134,9 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/surface.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/fleet.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/wires.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/landing_gear.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/optical_impact.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/cockpit_optics.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/ship_detail.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/fortifications.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/land.gd
@@ -139,9 +150,9 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.4.0-test.3
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.5.0-test.1
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行十八套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行二十一套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

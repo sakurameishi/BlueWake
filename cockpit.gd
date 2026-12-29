@@ -23,17 +23,22 @@ const FONT := {
 	"4":["084","25"],"5":["208456"],"6":["206548"],"7":["027"],
 	"8":["02560","84"],"9":["652084"],"A":["68145","84"],"B":["02560","84"],
 	"C":["2065"],"D":["02560"],"E":["2065","84"],"F":["602","84"],
-	"H":["06","25","84"],"I":["02","17","65"],"K":["06","285"],
+	"G":["206548"],"O":["02560"],"U":["0652"],"H":["06","25","84"],"I":["02","17","65"],"K":["06","285"],
 	"L":["065"],"M":["60925"],"N":["6052"],"P":["60248"],
 	"R":["60248","95"],"S":["208456"],"T":["02","17"],"V":["072"],
 	"W":["06952"],"X":["05","26"]
 }
+const Optics=preload("res://optical_sight.gd")
+var sight=Optics.new()
 var _geo = Frame.new()
+var _names:Array[Node3D]=[]
 var _needles: Array[Node3D] = []
 var _short_alt: Node3D
 static var _luminous: StandardMaterial3D
 
 func build() -> void:
+	add_child(sight)
+	sight.build()
 	_geo._type = "cockpit"
 	add_child(_geo)
 	if _luminous == null:
@@ -52,6 +57,9 @@ func build() -> void:
 		for s in [-1.0,1.0]:
 			_letters(Vector3(s*0.244,-0.336,-0.617), "L" if s<0 else "R",0.0085,WHITE)
 	_batch("faces",Vector3.ZERO,true)
+	for label:String in ["GUN","RKT","BOMB","TORP"]:
+		if not _geo._cached(label): _letters(Vector3(0,-0.105,-0.575),label,0.012,YELLOW)
+		_names.append(_batch(label,Vector3.ZERO,true))
 	for i in 6:
 		var name_id := "movement_"+str(i)
 		var r: float = DIAL_R[i]
@@ -87,6 +95,7 @@ func _batch(id:String,pos:=Vector3.ZERO,illum:=false) -> MeshInstance3D:
 	if illum:
 		m.material_override = _luminous
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.layers=2
 	return m
 
 func _canopy() -> void:
@@ -146,18 +155,6 @@ func _canopy() -> void:
 		var p:=Vector3((j-1)*0.042,-0.336,-0.616)
 		_geo._tube(p,p+AXIS*0.012,0.017,0.014,BORDER,12)
 		_geo._tube(p+AXIS*0.012,p+AXIS*0.016,0.0107,0.0084,Color("5eb899") if j==1 else Color("845733"),12)
-	# Low reflector-sight housing. No opaque geometry obstructs the reticle.
-	_geo._box(Vector3(0,-0.118,-0.701),Vector3(0.14,0.071,0.11),DARK)
-	_geo._tube(Vector3(0,-0.095,-0.696),Vector3(0,-0.077,-0.696),0.049,0.054,RIM,16)
-	_geo._tube(Vector3(0,-0.079,-0.696),Vector3(0,-0.076,-0.696),0.047,0.047,Color("68989a"),16)
-	for s in [-1.0,1.0]:
-		var base:=Vector3(0.06*s,-0.121,-0.678)
-		var top:=Vector3(0.081*s,-0.058,-0.692)
-		_geo._rod(base,top,0.006,BORDER)
-		_geo._tube(top,top+AXIS*0.006,0.008,0.007,GLAZE,8)
-		_geo._rod(top,Vector3(s*0.081,0.066,-0.724),0.00115,Color("9fb2ac"),4)
-		_geo._rod(Vector3(s*0.081,0.066,-0.724),Vector3(s*0.058,0.085,-0.731),0.00115,Color("9fb2ac"),4)
-	_geo._rod(Vector3(-0.058,0.085,-0.731),Vector3(0.058,0.085,-0.731),0.0011,Color("a9bdbb"),4)
 	for j in 6:
 		var p:=_center(j)-AXIS*0.014
 		var r: float = DIAL_R[j]
@@ -245,3 +242,7 @@ func _letters(c:Vector3, label:String, h:float, color:Color) -> void:
 				var b:Vector2=points[int(row[j+1])]-Vector2.ONE
 				var k:Vector3=c+Vector3.RIGHT*h*(i-(label.length()-1)*0.5)*0.981
 				_line(k+Vector3(a.x*0.305,a.y*0.5,0)*h,k+Vector3(b.x*0.305,b.y*0.5,0)*h,h*0.169,color)
+
+func update_sight(g):
+	sight.update_view(g)
+	for i in _names.size(): _names[i].visible=i==sight.mode

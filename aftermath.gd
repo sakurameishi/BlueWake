@@ -98,9 +98,9 @@ func begin(old:Vector3,d:float,hit:Array):
 	if hit.is_empty(): hit=sweep(old,f.p,d,true)
 	# Touchdown uses the tyre height, just above the centre-line collision radius.
 	if hit.is_empty() and absf(f.p.x-g.home.pos.x)<18.4 and absf(f.p.z-g.home.pos.z)<=127:
-		if f.p.y<=17.55 or f.reason=="撞击舰岛":
+		if f.p.y-g.home.pos.y<=f.contact_height() or f.reason=="撞击舰岛":
 			var local:Vector3=g.home.local(f.p)
-			if f.reason!="撞击舰岛": local.y=16.0
+			if f.reason!="撞击舰岛": local.y=g.home.height
 			hit=[g.home,"bridge" if f.reason=="撞击舰岛" else "deck",local]
 	if not hit.is_empty(): _impact(hit)
 	else:

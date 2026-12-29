@@ -55,6 +55,7 @@ func press(code:int):
 	if confirm:
 		g.f.operate(KEY_R if g.f.state=="parked" else KEY_B,g.home)
 	elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		g.cockpit.sight.gun=false
 		var i:=WEAPONS.find(g.war.weapon)
 		g.war.weapon=WEAPONS[posmod(i+(1 if code==JOY_BUTTON_RIGHT_SHOULDER else -1),3)]
 	elif code in BUTTONS: g.flight_key(BUTTONS[code])

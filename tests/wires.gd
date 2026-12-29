@@ -104,18 +104,22 @@ func check_v(pull:float,phase:String):
 	var origin:Vector3=g.home.pos+Vector3(0,Flight.WIRE_Y,Flight.WIRES[f.cable])
 	var eye:Vector3=g.cable_mesh.to_local(g.aircraft._hook.to_global(Flight.HOOK_EYE))
 	var apex:Vector3=origin.lerp(eye,pull)
-	apex.y=maxf(apex.y,origin.y)
 	var aligned:bool=eye.distance_to(f.p+f.hook_eye())<EPS
 	var anchored:=true
 	for i in 2:
 		var expected:Vector3=origin+Vector3.RIGHT*(2*i-1)*Flight.PURCHASE_X
 		var vertices:PackedVector3Array=g.cable_geo.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]
-		if vertices.size()!=18:
+		if vertices.size()!=38:
 			check(false,phase+" invalid tube cross section")
 			return
 		# Opposite samples of the eight-sided tube give its axis at either end.
 		var base:Vector3=(vertices[0]+vertices[8])*0.5
-		var tip:Vector3=(vertices[1]+vertices[9])*0.5
+		var elbow:Vector3=(vertices[1]+vertices[9])*0.5
+		var tip:Vector3=(vertices[21]+vertices[29])*0.5
+		var shoulder:=apex+Vector3.RIGHT*(2*i-1)*0.095
+		aligned=aligned and elbow.distance_to(shoulder)<EPS
+		for j in 9:
+			aligned=aligned and vertices[1+j*2].distance_to(vertices[20+j*2])<EPS
 		anchored=anchored and base.distance_to(expected)<EPS
 		aligned=aligned and tip.distance_to(apex)<EPS
 		if pull==1.0: aligned=aligned and tip.distance_to(eye)<Flight.WIRE_RADIUS+EPS

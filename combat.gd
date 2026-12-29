@@ -16,6 +16,9 @@ var sinks := 0
 var allied_hits := 0
 var allied_ship_hits := {}
 const AMMO = {"gun":"20 mm 机炮","rocket":"127 mm 火箭","bomb":"250 kg 航弹","torpedo":"航空鱼雷"}
+const RELEASE_LIFE := {"rocket":6.0,"bomb":32.0,"torpedo":121.0}
+const GRAVITY := 9.81
+const WATER_Y := 0.1
 const DAMAGE = {"left":"左翼","right":"右翼","engine":"发动机","tail":"尾翼","gear":"起落架","hook":"尾钩","fuel":"油箱","guns":"机炮"}
 
 func _init(game):
@@ -62,6 +65,51 @@ func fish_ok() -> bool:
 	var f=g.f
 	return f.p.y>=7 and f.p.y<=65 and f.speed<115 and absf(f.pitch)<0.24 and absf(f.bank)<0.39
 
+# Next live rack, before decrementing the ammunition count. The optical
+# sight can sample the release without firing or changing the rack order.
+func release_vectors() -> Array:
+	var f=g.f
+	var count:int=maxi(1,f.ammo[weapon])
+	var side:int=-1 if count%2==0 else 1
+	match weapon:
+		"rocket":
+			var point:Vector3=f.p+f.body*Vector3(side*(3.6+0.44*floor((8-count)/2.0)),-0.6,-1.7)
+			var dir:Vector3=(gun_dir()-f.body.x*side*0.007).normalized()
+			return [point,f.vel+dir*380]
+		"bomb":
+			return [f.p+f.body*Vector3(side*2.6,-0.82,-0.2),f.vel]
+		"torpedo":
+			return [f.p+f.body*Vector3(0,-1.17,-1.25),f.vel]
+	return [f.p,f.vel+gun_dir()*810.0]
+
+# The cockpit uses the same discrete update as advance(). Trace solid
+# ground and surviving structures, never aircraft, vessels or ground units.
+func optical_impact(y:float=WATER_Y) -> Vector3:
+	if not RELEASE_LIFE.has(weapon): return Vector3.INF
+	var release:=release_vectors()
+	var p:Vector3=release[0]
+	var v:Vector3=release[1]
+	var remaining:float=RELEASE_LIFE[weapon]
+	var dt:=1.0/60.0
+	while remaining>0.0:
+		remaining-=dt
+		v.y-=GRAVITY*dt
+		var next:=p+v*dt
+		var crosses:=p.y>=y and next.y<=y and v.y<0.0
+		# A raised reference plane cuts the swept segment. At sea level
+		# preserve the actual entry frame, including its horizontal travel.
+		if crosses and y>WATER_Y:
+			next=p.lerp(next,(p.y-y)/(p.y-next.y))
+			next.y=y
+		if g.land!=null:
+			var ground:Array=g.land.trace(p,next,0.13,false)
+			if not ground.is_empty(): return ground[0]
+		if crosses and y>WATER_Y: return next
+		if next.y<=WATER_Y:
+			return Vector3(next.x,WATER_Y,next.z) if y<=WATER_Y else Vector3.INF
+		p=next
+	return Vector3.INF
+
 func drop():
 	var f = g.f
 	if f.state!="air" or heavy_cd>0: return
@@ -72,22 +120,18 @@ func drop():
 	if weapon=="torpedo" and not fish_ok():
 		f.notify("鱼雷投放限制  /  高度 7–65 m · 速度 <414 km/h · 保持平稳",2.8)
 		return
-	var side:int = -1 if f.ammo[weapon]%2==0 else 1
+	var release:=release_vectors()
 	f.ammo[weapon] -= 1
+	spawn(weapon,release[0],release[1],0,RELEASE_LIFE[weapon])
 	match weapon:
 		"rocket":
 			heavy_cd = 0.23
-			var point:Vector3 = f.p+f.body*Vector3(side*(3.6+0.44*floor((7-f.ammo.rocket)/2.0)),-0.6,-1.7)
-			var dir:Vector3 = (gun_dir()-f.body.x*side*0.007).normalized()
-			spawn("rocket",point,f.vel+dir*380,0,6)
 			g.sound.play("rocket")
 		"bomb":
 			heavy_cd = 0.38
-			spawn("bomb",f.p+f.body*Vector3(side*2.6,-0.82,-0.2),f.vel,0,32)
 			g.sound.play("release")
 		"torpedo":
 			heavy_cd = 1.0
-			spawn("torpedo",f.p+f.body*Vector3(0,-1.17,-1.25),f.vel,0,121)
 			g.sound.play("release")
 	f.notify("%s  /  剩余 %d" % [AMMO[weapon], f.ammo[weapon]],1.2)
 
@@ -197,7 +241,7 @@ func advance(s,d:float) -> bool:
 	var k:String = s.k
 	var a:Vector3 = s.pos
 	s.life -= d
-	if k in ["bomb","rocket","shell","raid","gun","torpedo"] and not s.wet: s.v.y -= 9.81*d
+	if k in ["bomb","rocket","shell","raid","gun","torpedo"] and not s.wet: s.v.y -= GRAVITY*d
 	s.pos += s.v*d
 	var b:Vector3 = s.pos
 	var dirt: Array=[]
@@ -322,7 +366,7 @@ func advance(s,d:float) -> bool:
 			last_hit=note
 			hit_time=0.46 if k=="gun" else 2.4
 		return true
-	if b.y<=0.1 and not s.wet:
+	if b.y<=WATER_Y and not s.wet:
 		if k=="torpedo":
 			s.wet = true
 			s.pos.y = -0.57

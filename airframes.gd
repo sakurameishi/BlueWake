@@ -39,6 +39,13 @@ var _tail: Array
 var _props: Array[Node3D] = []
 var _discs: Array[Node3D] = []
 var _gear: Array[Node3D] = []
+var _wheels: Array[Node3D] = []
+var _sliders: Array[Node3D] = []
+var _doors: Array[Node3D] = []
+var _links: Array[Node3D] = []
+var _ram: Node3D
+var _piston: Node3D
+var _simulated_gear := false
 var _ailerons: Array[Node3D] = []
 var _flaps: Array[Node3D] = []
 var _elevators: Array[Node3D] = []
@@ -75,6 +82,7 @@ func build(kind: String, swap_sides: bool = false) -> void:
 			_bomber_body()
 		else:
 			_fighter_body()
+			if _player: _gear_bays()
 		for sign_x in [-1.0, 1.0]:
 			_wing_skin(_wing, sign_x, false)
 			_wing_skin(_tail, sign_x, true)
@@ -116,11 +124,11 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 		_discs[k].rotation.z = _prop_phase * 0.29 + k * 0.52
 	if not _player:
 		return
-	var gear_pos := gear if damaged.get("gear", 1.0) > 0.0 else 0.0
-	for leg in _gear:
-		leg.visible = gear_pos > 0.02
-		leg.rotation.x = -(1.0 - gear_pos) * 1.53
-	_hook.rotation.x = lerpf(-0.175,Flight.HOOK_DOWN,hook) if damaged.get("hook", 1.0) > 0 else -0.175
+	# Escort aircraft use the shared pose interface. The player supplies
+	# contact state in set_undercarriage() on every physics tick.
+	if not _simulated_gear:
+		var rest:=Vector3(0.11,0.11,0.065) if position.y<=Flight.HEIGHT else Vector3.ZERO
+		_gear_pose(gear,rest,Vector3.ZERO,lerpf(Flight.HOOK_UP,Flight.HOOK_DOWN,hook))
 	_rudder_jammed = damaged.get("tail",1.0) <= 0.0
 	for side in 2:
 		var health: float = damaged.get("left" if side == 0 else "right", 1.0)
@@ -786,42 +794,278 @@ func _prop(p: Vector3,r: float) -> void:
 	disc.visible = false
 	_discs.append(disc)
 
-func _landing_gear() -> void:
-	for s in [-1.0,1.0]:
-		var id := "wheel_left" if s < 0 else "wheel_right"
+# Main wheels fold inboard. Their centres, travel and rolling radii are
+# shared with the deck contact solver. Each fork carries a free spinning
+# hub, while the oleo piston and torque links move with the axle.
+const TRUNNION := Vector3(1.875,-0.5,-1.22)
+const TAIL_PIN := Vector3(0,-0.107,3.88)
+const LINK_LENGTH := 0.235
+const RAM_BASE := Vector3(0,-0.032,4.59)
+const RAM_PIN := Vector3(0,0.036,0.97)
+
+func set_undercarriage(f) -> void:
+	if _player:
+		_simulated_gear=true
+		_gear_pose(f.gear,f.strut,f.wheel_angle,f.hook_angle())
+
+func _gear_pose(extension:float, travel:Vector3, rotation_angle:Vector3, hook_radians:float) -> void:
+	# Open both inboard leaves before the axles swing out of their wells.
+	var fold:=1.0-smoothstep(0.15,0.96,extension)
+	var opening:=smoothstep(0.0,0.15,extension)
+	for i in 3:
+		var side:float=-1.0 if i==0 else 1.0
+		var leg:=_gear[i]
+		var main:=i<2
+		var folded:=fold if main else 1.0-smoothstep(0.0,0.96,extension)
+		var rot:=Basis(Vector3.BACK,-side*PI*0.5*fold) if main else Basis(Vector3.RIGHT,1.82*folded)
+		leg.basis=rot
+		var axle:Vector3=Flight.AXLES[i]+Vector3.UP*travel[i]
+		var centre:=leg.transform*(axle-leg.position)
+		_sliders[i].transform=Transform3D(rot,centre)
+		_wheels[i].transform=Transform3D(rot*Basis(Vector3.RIGHT,-rotation_angle[i]),centre)
+		# Cull the fully enclosed tyre, but leave the fairing in place.
+		_wheels[i].visible=folded<1.0
+		if main:
+			_doors[i].rotation.z=-side*1.86*opening
+			var upper:=Vector3(0,-0.361,0.081)
+			var lower:=Vector3(0,axle.y-leg.position.y+0.079,0.081)
+			var theta:=asin(clampf((upper.y-lower.y)/(2*LINK_LENGTH),0,1))
+			_links[2*i].transform=Transform3D(rot*Basis(Vector3.RIGHT,theta),leg.transform*upper)
+			_links[2*i+1].transform=Transform3D(rot*Basis(Vector3.RIGHT,-theta),leg.transform*lower)
+	_hook.rotation.x=hook_radians
+	var end:=_hook.transform*RAM_PIN
+	var length:=RAM_BASE.distance_to(end)
+	var axis:=(end-RAM_BASE)/length
+	var ram_basis:=Basis(Vector3.RIGHT,axis.cross(Vector3.RIGHT),axis)
+	_ram.transform=Transform3D(ram_basis,RAM_BASE)
+	_piston.transform=Transform3D(ram_basis,end)
+
+# Revolved tyre, with narrow rain grooves, individual tread shoulders and
+# a clocked alignment mark crossing the rim and sidewall.
+func _tyre(radius:float, tail:bool) -> void:
+	var steps:=24 if tail else 40
+	var rubber:=Color("24282b")
+	var profile:=[Vector2(0.435,0.323),Vector2(0.51,0.353),Vector2(0.686,0.37),
+		Vector2(0.81,0.34),Vector2(0.924,0.263),Vector2(0.981,0.198),
+		Vector2(0.995,0.103),Vector2(0.963,0.093),Vector2(0.963,0.067),
+		Vector2(0.999,0.056),Vector2(1.0,0)]
+	var half:=0.88 if tail else 1.0
+	for sign_:float in [-1,1]:
+		var axis:=Vector3.RIGHT*sign_*half
+		for i in steps:
+			var u:=Vector3.UP.rotated(Vector3.RIGHT,TAU*i/steps)
+			var v:=Vector3.UP.rotated(Vector3.RIGHT,TAU*(i+1)/steps)
+			for j in profile.size()-1:
+				var a:Vector2=profile[j]
+				var b:Vector2=profile[j+1]
+				var cross:=axis*(b.x-a.x)
+				var tint:=rubber
+				if j in [6,7,8]: tint=Color("111619")
+				elif j>=4: tint=Color("383d3e") if i%2==0 else Color("313638")
+				elif i==2 and j<4: tint=WHITE
+				elif i==3 and j<4: tint=AMBER if japanese else WHITE
+				var n:=(cross+u*(a.y-b.y)).normalized()
+				var m:=(cross+v*(a.y-b.y)).normalized()
+				_patch((u*a.x+axis*a.y)*radius,(u*b.x+axis*b.y)*radius,
+					(v*b.x+axis*b.y)*radius,(v*a.x+axis*a.y)*radius,tint,n,n,m,m)
+		var x:=axis*radius
+		_tube(x*0.245,x*0.36,radius*0.48,radius*0.462,METAL,steps)
+		_tube(x*0.357,x*0.373,radius*0.411,radius*0.397,DARK,steps)
+		_tube(x*0.371,x*0.402,radius*0.249,radius*0.229,STEEL,16)
+		_tube(x*0.398,x*0.436,radius*0.147,radius*0.119,METAL,10)
+		var count:=6 if tail else 8
+		for i in count:
+			var a:=TAU*i/count
+			var stud:=Vector3.UP.rotated(Vector3.RIGHT,a)*radius*0.29
+			var well:=Vector3.UP.rotated(Vector3.RIGHT,a+PI/count)*radius*0.324
+			_tube(stud+x*0.364,stud+x*0.401,radius*0.039,radius*0.035,METAL,6)
+			_tube(well+x*0.365,well+x*0.381,radius*0.059,radius*0.05,BLACK,8)
+		var valve:=Vector3.DOWN*radius*0.36
+		_tube(valve+x*0.36,valve+x*0.41,radius*0.026,radius*0.02,AMBER,6)
+		# A red balance dot makes a full revolution visible from the side.
+		var dot:=Vector3.BACK*radius*0.587
+		_tube(dot+x*0.35,dot+x*0.371,radius*0.057,radius*0.053,ROUND,10)
+
+# Pressed sheet with a dark return all the way around its perimeter.
+func _gear_panel(points:PackedVector3Array, outward:Vector3) -> void:
+	var centre:=Vector3.ZERO
+	for point in points: centre+=point
+	centre/=float(points.size())
+	var gauge:=outward*0.018
+	for i in points.size():
+		var a:=points[i]
+		var b:=points[(i+1)%points.size()]
+		_face(centre,a,b,_bottom,outward)
+		_face(centre-gauge,a-gauge,b-gauge,_bottom.darkened(0.25),-outward)
+		_quad(a,b,b-gauge,a-gauge,STEEL,(a+b)*0.5-centre)
+
+func _main_leg(side:float, tag:String) -> void:
+	var pin:=Vector3(TRUNNION.x*side,TRUNNION.y,TRUNNION.z)
+	var x:=Vector3.RIGHT*side
+	var down:=Vector3.DOWN
+	var cover:=x*0.132
+	if not _cached(tag+"_leg"):
+		_tube(Vector3.FORWARD*0.19,Vector3.BACK*0.19,0.107,0.107,STEEL,12)
+		_tube(Vector3.ZERO,down*0.415,0.091,0.074,STEEL,14)
+		for y:float in [0.115,0.277,0.391]:
+			_tube(down*y,down*(y+0.027),0.095,0.095,METAL,12)
+		_box(Vector3(0,-0.361,0.074),Vector3(0.076,0.077,0.077),DARK)
+		# The leading half of the door travels with the upper barrel.
+		var edge:=-0.268 if japanese else -0.307
+		var shape:=PackedVector3Array()
+		for q:Vector2 in [Vector2(0,edge*0.43),Vector2(0,0.143),Vector2(-0.109,0.184),
+				Vector2(-0.31,0.179),Vector2(-0.455,0.139),Vector2(-0.549,0.119),
+				Vector2(-0.549,edge),Vector2(-0.26,edge)]:
+			shape.append(cover+Vector3(0,q.x,q.y))
+		_gear_panel(shape,x)
+		for y:float in [0.124,0.37]:
+			for z:float in [-0.137,0.083]:
+				var bolt:=cover+Vector3(0,-y,z)
+				_tube(bolt-x*0.024,bolt+x*0.009,0.015,0.011,STEEL,8)
+			_rod(down*y,cover+Vector3(0,-y,-0.121),0.026,DARK)
+		for a:float in [-1,1]:
+			var cap:=Vector3.BACK*a
+			_tube(cap*0.185,cap*0.203,0.078,0.077,DARK,10)
+			_tube(cap*0.2,cap*0.217,0.051,0.045,METAL,6)
+		# Flexible line clipped to the non-sliding barrel.
+		var elbow:=Vector3(-0.077*side,-0.143,-0.087)
+		_rod(Vector3(-0.13*side,0,0),elbow,0.012,BLACK)
+		_rod(elbow,Vector3(0,-0.414,-0.077),0.012,BLACK)
+	_gear.append(_part(tag+"_leg",pin))
+	if not _cached(tag+"_axle"):
+		var heel:=x*0.215
+		_tube(heel,heel+Vector3.UP*0.482,0.054,0.051,Color("d4d8d1"),14)
+		_tube(heel,heel+Vector3.UP*0.104,0.073,0.068,DARK,12)
+		_box(heel+Vector3(0,0.079,0.068),Vector3(0.085,0.053,0.067),DARK)
+		_tube(x*0.116,heel+x*0.068,0.086,0.071,STEEL,12)
+		_tube(heel+x*0.061,heel+x*0.08,0.051,0.041,METAL,8)
+	_sliders.append(_part(tag+"_axle"))
+	if not _cached(tag+"_leaf"):
+		var shape:=PackedVector3Array()
+		for q:Vector2 in [Vector2(0,-0.244),Vector2(0.124,-0.337),Vector2(0.47,-0.355),
+				Vector2(0.686,-0.307),Vector2(0.686,0.298),Vector2(0.46,0.36),
+				Vector2(0.154,0.35),Vector2(0,0.261)]:
+			shape.append(Vector3(q.x*side,0,q.y))
+		_gear_panel(shape,Vector3.DOWN)
+		for z:float in [-0.154,0.154]:
+			_box(Vector3(0.361*side,0.031,z),Vector3(0.541,0.03,0.032),STEEL)
+			_tube(Vector3(0,0.012,z-0.085),Vector3(0,0.012,z+0.085),0.032,0.032,DARK,10)
+	_doors.append(_part(tag+"_leaf",Vector3(side*0.632,-0.616,-1.22)))
+	for i in 2:
+		var id:="torque_link_"+str(i)
 		if not _cached(id):
-			# Includes the 0.044 rad nose-up attitude on deck.
-			var p := Vector3(s*0.16,-0.845,0)
-			var axle := p + Vector3(s*0.183,0,0)
-			_tube(Vector3.ZERO,p*0.59,0.105,0.084,STEEL)
-			_tube(p*0.55,p,0.059,0.072,METAL)
-			_rod(Vector3(-0.33*s,0,0.3),p*0.68,0.038,STEEL)
-			_rod(p,axle,0.087,METAL)
-			_box(Vector3(0.051*s,-0.303,-0.073),Vector3(0.31,0.55,0.071),_bottom)
-			_tube(axle-Vector3.RIGHT*0.075,axle+Vector3.RIGHT*0.075,0.351,0.351,BLACK,20,false)
-			for direction in [-1.0,1.0]:
-				var u: Vector3 = Vector3.RIGHT * direction
-				_tube(axle+u*0.075,axle+u*0.123,0.351,0.294,BLACK,20)
-				_tube(axle+u*0.123,axle+u*0.134,0.16,0.157,METAL,14)
-				_tube(axle+u*0.133,axle+u*0.153,0.077,0.088,STEEL)
-		_gear.append(_part(id,Vector3(1.317*s,-0.41,-1.22)))
-	if not _cached("tail_wheel"):
-		_tube(Vector3.ZERO,Vector3(0,-0.593,0.079),0.099,0.077,STEEL)
-		_rod(Vector3(0,-0.535,0.074),Vector3(0,-0.895,0.124),0.053,METAL)
-		for s in [-1.0,1.0]:
-			_rod(Vector3(s*0.102,-0.763,0.107),Vector3(s*0.102,-1.066,0.175),0.033,STEEL)
-			_rod(Vector3(s*0.102,-0.763,0.107),Vector3(s*0.126,0.054,-0.49),0.029,STEEL)
-		_rod(Vector3(-0.139,-0.763,0.107),Vector3(0.139,-0.763,0.107),0.062,STEEL)
-		_tube(Vector3(-0.079,-1.066,0.175),Vector3(0.079,-1.066,0.175),0.201,0.201,BLACK,12)
-		_tube(Vector3(-0.12,-1.066,0.175),Vector3(0.12,-1.066,0.175),0.092,0.092,METAL,8)
-	_gear.append(_part("tail_wheel",Vector3(0,-0.107,3.88)))
+			for sign_:float in [-1,1]:
+				_tube(Vector3(sign_*0.041,0,0),Vector3(sign_*0.026,0,LINK_LENGTH),0.018,0.014,STEEL,6)
+			for z:float in [0,LINK_LENGTH]:
+				_tube(Vector3(-0.061,0,z),Vector3(0.061,0,z),0.023,0.023,METAL,8)
+		_links.append(_part(id))
+
+
+func _tail_leg() -> void:
+	if not _cached("tail_leg"):
+		_tube(Vector3.LEFT*0.131,Vector3.RIGHT*0.131,0.102,0.102,DARK,10)
+		_tube(Vector3.ZERO,Vector3(0,-0.15,0.102),0.081,0.071,STEEL,10)
+		_tube(Vector3(0,-0.12,0.102),Vector3(0,-0.606,0.102),0.063,0.056,STEEL,12)
+		for y:float in [-0.198,-0.541,-0.586]:
+			_tube(Vector3(0,y,0.102),Vector3(0,y-0.032,0.102),0.067,0.067,METAL,10)
+		for side:float in [-1,1]:
+			_rod(Vector3(side*0.098,0.03,-0.354),Vector3(side*0.078,-0.48,0.104),0.03,DARK)
+		_rod(Vector3(-0.109,-0.48,0.104),Vector3(0.109,-0.48,0.104),0.043,STEEL,10)
+	_gear.append(_part("tail_leg",TAIL_PIN))
+	if not _cached("tail_fork"):
+		_tube(Vector3(0,0.263,-0.073),Vector3(0,0.651,-0.073),0.041,0.039,METAL,12)
+		_tube(Vector3(-0.13,0.264,-0.073),Vector3(0.13,0.264,-0.073),0.047,0.048,STEEL,10)
+		_tube(Vector3.LEFT*0.148,Vector3.RIGHT*0.148,0.041,0.041,DARK,10)
+		for side:float in [-1,1]:
+			_tube(Vector3(side*0.114,0.264,-0.073),Vector3(side*0.116,0,0),0.034,0.029,STEEL,8)
+			_tube(Vector3(side*0.121,0,0),Vector3(side*0.155,0,0),0.031,0.028,METAL,8)
+	_sliders.append(_part("tail_fork"))
+
+func _arresting_hook() -> void:
 	if not _cached("hook"):
-		for j in 8:
-			_rod(Vector3(0,0,0.258*j),Vector3(0,0,0.258*(j+1)),0.044,WHITE if j%2==0 else BLACK)
-		_rod(Vector3(0,0,2.06),Vector3(0,-0.104,2.154),0.052,BLACK)
-		_rod(Vector3(0,-0.104,2.154),Vector3(0,-0.185,2.014),0.057,STEEL)
-		_rod(Vector3(0,-0.185,2.014),Vector3(0,-0.14,1.978),0.044,STEEL)
+		_tube(Vector3.LEFT*0.152,Vector3.RIGHT*0.152,0.065,0.065,STEEL,12)
+		for i in 8:
+			var a:=Vector3.BACK*(i*0.232)
+			_tube(a,a+Vector3.BACK*0.232,0.053-i*0.002,0.051-i*0.002,
+				WHITE if i%2==0 else BLACK,12,false)
+		_tube(Vector3.BACK*0.056,Vector3.BACK*0.143,0.071,0.062,DARK,12)
+		_tube(RAM_PIN-Vector3.RIGHT*0.079,RAM_PIN+Vector3.RIGHT*0.079,0.043,0.043,STEEL,10)
+		_tube(Vector3.BACK*1.77,Vector3.BACK*1.872,0.047,0.045,STEEL,12)
+		# A solid forged J, open towards the bow. Each pair is an inner
+		# and outer station in deck (aft, up) coordinates. Keep the span
+		# between the cheeks clear where the captured pendant rests.
+		var path:=[Vector4(-0.111,0.191,-0.074,0.266),
+			Vector4(-0.017,0.102,0.038,0.161),Vector4(0.01,0.058,0.092,0.091),
+			Vector4(0.037,0.032,0.112,0.041),Vector4(0.047,0.008,0.114,-0.018),
+			Vector4(0.041,-0.021,0.083,-0.074),Vector4(0.016,-0.042,0.027,-0.106),
+			Vector4(-0.024,-0.049,-0.052,-0.108),Vector4(-0.098,-0.046,-0.135,-0.096),
+			Vector4(-0.162,-0.034,-0.182,-0.072),Vector4(-0.192,-0.038,-0.208,-0.059)]
+		var inverse:=Basis(Vector3.RIGHT,-Flight.HOOK_DOWN-Flight.GROUND_PITCH)
+		var prev_in:=Vector3.ZERO
+		var prev_out:=Vector3.ZERO
+		var half:=Vector3.RIGHT*0.041
+		for i in path.size():
+			var q:Vector4=path[i]
+			var inner:=Flight.HOOK_EYE+inverse*Vector3(0,q.y,q.x)
+			var outer:=Flight.HOOK_EYE+inverse*Vector3(0,q.w,q.z)
+			if i>0:
+				for side:float in [-1,1]:
+					var offset:=half*side
+					_quad(prev_in+offset,prev_out+offset,outer+offset,inner+offset,
+						STEEL if i<8 else DARK,offset)
+				_quad(prev_in-half,prev_in+half,inner+half,inner-half,METAL,inner-outer)
+				_quad(prev_out-half,prev_out+half,outer+half,outer-half,DARK,outer-inner)
+			if i==0 or i==path.size()-1:
+				_quad(inner-half,inner+half,outer+half,outer-half,STEEL,Vector3.FORWARD)
+			prev_in=inner
+			prev_out=outer
+		# Two flush pins hold the replaceable hardened shoe.
+		for q:Vector2 in [Vector2(0.026,0.109),Vector2(0.062,0.061)]:
+			var seat:=Flight.HOOK_EYE+inverse*Vector3(0,q.y,q.x)
+			_tube(seat-Vector3.RIGHT*0.045,seat+Vector3.RIGHT*0.045,0.014,0.014,DARK,10)
+			_tube(seat-Vector3.RIGHT*0.047,seat+Vector3.RIGHT*0.047,0.009,0.009,METAL,6)
 	_hook = _part("hook",Flight.HOOK_HINGE)
+	if not _cached("hook_ram"):
+		_tube(Vector3.ZERO,Vector3.BACK*0.429,0.043,0.034,STEEL,10)
+		_tube(Vector3.BACK*0.386,Vector3.BACK*0.438,0.042,0.042,DARK,10)
+	_ram=_part("hook_ram")
+	if not _cached("hook_rod"):
+		_tube(Vector3.FORWARD*0.401,Vector3.ZERO,0.023,0.026,METAL,10)
+	_piston=_part("hook_rod")
+
+func _gear_bays() -> void:
+	# Fixed hanger brackets bear on the lower wing skin and carry the
+	# door pins at either end. The well outlines follow the airfoil.
+	for side:float in [-1,1]:
+		var pin:=Vector3(0.632*side,-0.616,-1.22)
+		for z:float in [-0.154,0.154]:
+			var mount:=pin+Vector3(0,0.012,z)
+			_box(mount+Vector3(-0.026*side,0.058,0),Vector3(0.085,0.149,0.09),STEEL)
+			_tube(mount-Vector3.BACK*0.039,mount+Vector3.BACK*0.039,0.046,0.046,METAL,10)
+		var prev:=_on(_wing,side,1.37,-1.22,-0.013)
+		for j in range(1,25):
+			var a:=TAU*j/24.0
+			var edge:=_on(_wing,side,1.007+0.363*cos(a),-1.22+0.358*sin(a),-0.013)
+			var core:=_on(_wing,side,1.007,-1.22,-0.02)
+			_face(core,prev,edge,DARK,Vector3.DOWN)
+			_rod(prev,edge,0.015,STEEL,5)
+			if j%3==0: _rod(core,edge,0.009,STEEL,4)
+			prev=edge
+		var point:=Vector3(TRUNNION.x*side,TRUNNION.y,TRUNNION.z)
+		_box(point+Vector3.UP*0.042,Vector3(0.275,0.16,0.374),STEEL)
+		_box(Flight.HOOK_HINGE+Vector3(side*0.092,0.039,0),Vector3(0.05,0.133,0.141),DARK)
+		_box(TAIL_PIN+Vector3(side*0.094,-0.029,-0.031),Vector3(0.05,0.18,0.234),STEEL)
+	_box(RAM_BASE+Vector3.UP*0.023,Vector3(0.128,0.139,0.158),DARK)
+
+func _landing_gear() -> void:
+	for i in 3:
+		if i<2: _main_leg(-1 if i==0 else 1,"port" if i==0 else "starboard")
+		else: _tail_leg()
+		var id:String=["wheel_left","wheel_right","tail_wheel"][i]
+		if not _cached(id): _tyre(Flight.RADII[i],i==2)
+		_wheels.append(_part(id))
+	_arresting_hook()
+	_gear_pose(1,Vector3(0.11,0.11,0.065),Vector3.ZERO,Flight.HOOK_UP)
 
 func _stores() -> void:
 	for i in 4:
