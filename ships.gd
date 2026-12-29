@@ -2,6 +2,7 @@ extends Node3D
 ## Metric ship geometry. Bow is -Z and the waterline is Y=0.
 ## Faces share a vertex-colour material except for the painted timber flight deck.
 
+const Flight = preload("res://flight.gd")
 const DIM := {
 	"carrier": Vector3(34, 8.0, 254),
 	"battleship": Vector3(33, 7.8, 236),
@@ -41,12 +42,21 @@ var _vertices := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
+# Keep separate index lists, not duplicate geometry or per-fitting nodes.
+# The rendering backend chooses by projected size, including camera zoom.
+var _near_only := PackedInt32Array()
+var _detail := false:
+	set(value):
+		if _detail != value:
+			_near_only.append(_indices.size())
+			_detail = value
 var _pivot := Vector3.ZERO
 var _section := ""
 var _facing := 0.0
 var _muzzle_offset := Vector3.ZERO
 var _tint: Color
 var _timber: Color
+static var _deck_materials := {}
 
 func build(kind: String, friendly: bool) -> void:
 	_style = kind
@@ -57,7 +67,8 @@ func build(kind: String, friendly: bool) -> void:
 	_height = dimensions.y
 	_scale = _beam / 33.0
 	_tint = Color("56697a") if friendly else Color("667077")
-	_timber = Color("927e66") if kind != "destroyer" else Color("5e6467")
+	_timber = Color("9b876f") if friendly else Color("aa916e")
+	if kind == "destroyer": _timber = Color("616d77") if friendly else Color("726157")
 	if _steel == null:
 		_steel = StandardMaterial3D.new()
 		_steel.vertex_color_use_as_albedo = true
@@ -96,9 +107,13 @@ func build(kind: String, friendly: bool) -> void:
 			# from this same horizontal plane at grazing angles.
 			node.name = "FlightDeck"
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif data[2] == "weather_deck":
+			node.name = "WeatherDeck"
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif data[2] == "wires":
 			node.name = "ArrestingWires"
-			node.visible = _wires.is_empty()
+			node.visible = false
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_wires.append(node)
 		elif data[2] != "":
 			node.name = data[2].capitalize()
@@ -114,14 +129,17 @@ func zones() -> Dictionary:
 func hit_boxes() -> Dictionary:
 	return _boxes
 
-func set_wire(index: int) -> void:
-	# The moving V from the hook to the two purchase points is drawn by the
-	# flight controller. Omit only that wire from the fixed cable mesh.
-	if _active_wire == index or index < -1 or index+1 >= _wires.size():
+func set_wire(index: int, lift: float) -> void:
+	# Stowed pendants lie flush. Do not draw a coplanar line over the deck.
+	# During arrestment the moving cable replaces just the engaged pendant.
+	if index < -1 or index+1 >= _wires.size():
 		return
-	_wires[_active_wire+1].visible = false
-	_active_wire = index
-	_wires[index+1].visible = true
+	if _active_wire != index:
+		_wires[_active_wire+1].visible = false
+		_active_wire = index
+	var fixed := _wires[index+1]
+	fixed.visible = lift > 0.0
+	fixed.position.y = lerpf(16.0 - Flight.WIRE_RADIUS, Flight.WIRE_Y, lift) - Flight.WIRE_Y
 
 func mark_flight_deck(contact:Vector3) -> void:
 	if _style!="carrier": return
@@ -300,8 +318,19 @@ func _begin(part: String, point: Vector3, facing: float = 0.0) -> void:
 	_pivot = point
 	_facing = facing
 
+func _distance_indices() -> PackedInt32Array:
+	var result := PackedInt32Array()
+	var start := 0
+	for i in range(0,_near_only.size(),2):
+		result.append_array(_indices.slice(start,_near_only[i]))
+		start = _near_only[i+1]
+	result.append_array(_indices.slice(start))
+	return result
+
 func _finish() -> void:
+	_detail = false
 	if _indices.is_empty():
+		_near_only.clear()
 		return
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -310,7 +339,13 @@ func _finish() -> void:
 	arrays[Mesh.ARRAY_COLOR] = _colors
 	arrays[Mesh.ARRAY_INDEX] = _indices
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var lods := {}
+	if not _near_only.is_empty():
+		var distant := _distance_indices()
+		if not distant.is_empty() and distant.size() < _indices.size():
+			lods[0.39] = distant
+		_near_only.clear()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	if _section=="scar":
 		var soot:=StandardMaterial3D.new()
 		soot.vertex_color_use_as_albedo=true
@@ -397,7 +432,8 @@ func _section_points(i:int) -> Array:
 	return section
 
 func _hull() -> void:
-	var paint := [Color("6a3028"), Color("802f25"), BLACK, _tint.darkened(0.19), _tint, LIGHT]
+	var paint := [Color("6a3028"), Color("802f25"), BLACK, _tint.darkened(0.18), _tint, RIM]
+	var planks := PackedVector3Array()
 	var old: Array = []
 	for i in STATIONS.size():
 		var section:=_section_points(i)
@@ -407,12 +443,15 @@ func _hull() -> void:
 			for j in LEVELS.size() - 1:
 				var col: Color = paint[j]
 				if j in [3,4] and i in [3,7,10,11,14]:
-					col = col.darkened(0.12)
+					col = col.darkened(0.048)
 				_face(old[j], old[j+1], section[j+1], section[j], col)
 				var m := Vector3(-1, 1, 1)
 				_face(old[j]*m, section[j]*m, section[j+1]*m, old[j+1]*m, col)
 			var reflect := Vector3(-1, 1, 1)
-			_face(old[-1], old[-1]*reflect, section[-1]*reflect, section[-1], _timber)
+			if _style == "carrier":
+				_face(old[-1],old[-1]*reflect,section[-1]*reflect,section[-1],DARK)
+			else:
+				planks.append_array(PackedVector3Array([old[-1],old[-1]*reflect,section[-1]*reflect,section[-1]]))
 			_face(old[0], section[0], section[0]*reflect, old[0]*reflect, paint[0])
 			if _style != "carrier":
 				_forecastle(old[-1],section[-1],i)
@@ -439,6 +478,8 @@ func _hull() -> void:
 				else:
 					_face(a*mirror, a, b, b*mirror, paint[j])
 		old = section
+	if not planks.is_empty():
+		_weather_deck(planks)
 	for side: float in SIDES:
 		# Anchors and longitudinal rubbing strakes
 		var a := Vector3(side * _beam * 0.206, _height * 0.67, _length * -0.442)
@@ -450,29 +491,79 @@ func _hull() -> void:
 			_box(Vector3(side*_beam*0.496, _height*0.735, i*_length*0.0135), Vector3(0.13,0.38,0.46), BLACK)
 
 func _forecastle(first: Vector3, last: Vector3, idx: int) -> void:
-	var tint := _timber.darkened(0.135)
-	var dz := last.z-first.z
-	var steps := maxi(1,roundi(dz/3.44))
+	var steps := maxi(1,ceili(first.distance_to(last)/3.35))
 	for side: float in SIDES:
 		var a := first * Vector3(side,1,1)
 		var b := last * Vector3(side,1,1)
-		if idx<6 or idx>10:
-			_rod(a,b,0.16,RIM,4)
-			_rod(a+Vector3.UP*0.9,b+Vector3.UP*0.9,0.067,LIGHT,4)
-			for j in steps:
-				var foot := a.lerp(b,float(j)/steps)
-				_box(foot+Vector3.UP*0.45,Vector3(0.13,0.95,0.13),STEEL)
-		for j in range(1,ceili(minf(first.x,last.x)/1.21)):
-			var x := side*j*1.21
-			_face(Vector3(x-0.04,first.y+0.04,first.z),Vector3(x-0.04,last.y+0.04,last.z),
-				Vector3(x+0.04,last.y+0.04,last.z),Vector3(x+0.04,first.y+0.04,first.z),tint)
+		_rod(a,b,0.127,RIM,5)
+		_detail = true
+		for h:float in [0.46,0.92]:
+			var up:=Vector3.UP*h
+			_rod(a+up,b+up,0.034 if h<0.7 else 0.049,STEEL,4)
+		for j in steps:
+			var foot := a.lerp(b,float(j)/steps)
+			_box(foot+Vector3.UP*0.45,Vector3(0.085,0.95,0.085),LIGHT)
+			if j==0:
+				_rod(foot.lerp(b,0.69/first.distance_to(last)),foot+Vector3.UP*0.78,0.043,STEEL,4)
+		_detail = false
 		if idx in [3,5,6,9,11,12]:
 			var mooring := a.lerp(b,0.56)
 			mooring.x -= side*1.24
 			_box(mooring+Vector3.UP*0.18,Vector3(0.94,0.36,2.33),RIM)
 			for s: float in SIDES:
-				_drum(mooring+Vector3(0,0.31,s*0.65),0.28,0.64,DARK,6)
-				_drum(mooring+Vector3(0,0.93,s*0.65),0.39,0.1,LIGHT,6)
+				_drum(mooring+Vector3(0,0.31,s*0.65),0.28,0.64,DARK,12)
+				_drum(mooring+Vector3(0,0.93,s*0.65),0.39,0.1,LIGHT,12)
+
+# UVs follow the raised bow. The entire timber pattern is mipmapped so
+# caulking seams and plate joints disappear gracefully at grazing angles.
+func _weather_deck(verts: PackedVector3Array) -> void:
+	var key := _timber.to_html()
+	if not _deck_materials.has(key):
+		var steel := _style == "destroyer"
+		var img := Image.create(512,1024,false,Image.FORMAT_RGB8)
+		var rand := RandomNumberGenerator.new()
+		rand.seed = 6046
+		img.fill(_timber)
+		var plank := 64 if steel else 10
+		for x in range(0,512,plank):
+			var z:=0
+			while z<1024:
+				var end:=mini(1024,z+rand.randi_range(132,342))
+				var col:=_timber.darkened(rand.randf_range(0,0.068)).lightened(rand.randf_range(0,0.052))
+				var w:=mini(plank,512-x)
+				img.fill_rect(Rect2i(x,z,w,end-z),col)
+				img.fill_rect(Rect2i(x,z,1,end-z),col.darkened(0.105))
+				img.fill_rect(Rect2i(x,z,w,1),col.darkened(0.13))
+				for i in 12:
+					var f:=rand.randi_range(z,end-1)
+					img.fill_rect(Rect2i(x+rand.randi_range(1,w-1),f,1,mini(end-f,rand.randi_range(3,68))),col.darkened(rand.randf_range(0.01,0.052)))
+				z=end
+		img.generate_mipmaps()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = ImageTexture.create_from_image(img)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		mat.roughness=0.93
+		_deck_materials[key]=mat
+	var uv:=PackedVector2Array()
+	var normals:=PackedVector3Array()
+	var indices:=PackedInt32Array()
+	for i in range(0,verts.size(),4):
+		var normal:=(verts[i+1]-verts[i]).cross(verts[i+2]-verts[i]).normalized()
+		for j in 4:
+			var v:=verts[i+j]
+			uv.append(Vector2(v.x/13.6,v.z/27.2))
+			normals.append(normal)
+		indices.append_array(PackedInt32Array([i,i+2,i+1,i,i+3,i+2]))
+	var surface:=[]
+	surface.resize(Mesh.ARRAY_MAX)
+	surface[Mesh.ARRAY_VERTEX]=verts
+	surface[Mesh.ARRAY_NORMAL]=normals
+	surface[Mesh.ARRAY_TEX_UV]=uv
+	surface[Mesh.ARRAY_INDEX]=indices
+	var mesh:=ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,surface)
+	mesh.surface_set_material(0,_deck_materials[key])
+	_buffers.append([mesh,Vector3.ZERO,"weather_deck",0.0])
 
 # A 16 texels/m painted flight deck. Bake joints, elevator recesses and worn
 # paint once, then mipmap to keep the view stable during a low pass.
@@ -615,35 +706,32 @@ func _carrier() -> void:
 		for z in [-93,-44,42,91]:
 			_box(Vector3(side*18.34,13.23,z),Vector3(4.4,1.86,9.4), _tint)
 			_box(Vector3(side*18.64,14.25,z),Vector3(4.8,0.41,9.78), RIM)
-	for z in [99,89,79,69,59]:
+	for z: float in Flight.WIRES:
 		for side: float in SIDES:
-			_box(Vector3(side*15.6,16.13,z),Vector3(1.57,0.35,0.71),DARK)
-			_box(Vector3(side*15.6,16.33,z),Vector3(1.15,0.07,0.39),COPPER)
+			var seat := Vector3(side*Flight.PURCHASE_X,16.0,z)
+			_box(seat+Vector3(side*0.49,0.014,0),Vector3(1.42,0.083,0.59),RIM)
+			for offset: float in SIDES:
+				_box(seat+Vector3(side*0.4,0.091,offset*0.172),Vector3(0.98,0.165,0.057),STEEL)
+			for x: float in [0.0,0.61]:
+				var axle := seat+Vector3(side*x,0.102,0)
+				_rod(axle-Vector3.BACK*0.153,axle+Vector3.BACK*0.153,0.096,DARK,12)
+				_rod(axle-Vector3.BACK*0.21,axle+Vector3.BACK*0.21,0.043,COPPER,8)
 	for z in [-126.5,126.5]:
 		for j in range(-7,8):
 			_box(Vector3(j*2.1,15.32,z+signf(z)*0.55),Vector3(1.06,0.83,0.17),BONE)
 	for side: float in SIDES:
 		_box(Vector3(side*15.26,15.66,127.21),Vector3(1.81,0.42,0.27), Color("f0422d"))
-	for omitted in range(-1,5):
+	for omitted in range(-1,Flight.WIRES.size()):
 		_begin("wires",Vector3.ZERO)
-		for index in 5:
+		for index in Flight.WIRES.size():
 			if index != omitted:
-				var z := 99.0-index*10.0
-				_rod(Vector3(-15.21,16.13,z), Vector3(15.21,16.13,z),0.085,BLACK,6)
+				var p := Vector3(Flight.PURCHASE_X, Flight.WIRE_Y, Flight.WIRES[index])
+				_rod(p*Vector3(-1,1,1),p,Flight.WIRE_RADIUS,Flight.WIRE_PAINT,8)
 	# Starboard island, high bridge, angled stack and radar.
 	var c := Vector3(15.6,16,-8.0)
 	_begin("bridge", c)
 	_zone("bridge", c+Vector3(0,7.7,0), Vector3(7.2,15.4,31.0))
-	# Recess the bridge footing into the slab instead of sharing deck depth.
-	_box(c+Vector3(0,2.84,0),Vector3(6.9,6.32,31),_tint)
-	for level in 3:
-		_windows(c+Vector3(0,7.0+level*2.3,-8.1+level*1.1), 7.1-level*0.43,2.21,14.1-level*1.76)
-	_box(c+Vector3(0,8.18,12),Vector3(6.3,4.35,6.3),STEEL)
-	_rangefinder(c+Vector3(0,10.4,12),0.73)
-	_rangefinder(c+Vector3(0,12.87,-9.39),0.74)
-	_mast(c+Vector3(0,11,-2.0),1.0)
-	_begin("engine", c+Vector3(0,5,5))
-	_stack(c+Vector3(0,5,5), 3.3, 11.0)
+	_island(c)
 	_begin("aa",Vector3(0,14.45,0))
 	for side: float in SIDES:
 		for z in [-93,-44,42,91]:
@@ -657,78 +745,847 @@ func _carrier() -> void:
 			_secondary(p,1.0,side)
 	_scar(Vector3(0,16.05,14),1.0)
 
-func _windows(p: Vector3, w: float, h: float, d: float) -> void:
-	_box(p, Vector3(w, h, d), STEEL)
-	_box(p+Vector3.UP*h*0.16, Vector3(w+0.12,h*0.34,d+0.12), GLASS)
-	_box(p+Vector3.UP*h*0.47, Vector3(w+0.45,h*0.12,d+0.45), LIGHT)
-	for s: float in SIDES:
-		for i in range(-3,4):
-			_box(p+Vector3(i*w*0.146,h*0.16,s*(d+0.15)*0.5),Vector3(0.13,h*0.52,0.2), LIGHT)
-			_box(p+Vector3(s*(w+0.15)*0.5,h*0.16,i*d*0.146),Vector3(0.2,h*0.52,0.13), LIGHT)
+# Offset courses of plate, joined along shared edges. A broad faceted pilot
+# house and a round-fronted one have different window, sill and wing plans.
+func _tower_ring(p: Vector3, w: float, d: float) -> PackedVector3Array:
+	var pts := PackedVector3Array()
+	var shape := [Vector2(-0.56,-1),Vector2(0.56,-1),Vector2(0.88,-0.79),Vector2(1,-0.52),
+		Vector2(1,0.68),Vector2(0.72,1),Vector2(-0.72,1),Vector2(-1,0.68),Vector2(-1,-0.52),Vector2(-0.88,-0.79)]
+	if not _ally:
+		shape = [Vector2(-0.21,-1),Vector2(0.21,-1),Vector2(0.65,-0.87),Vector2(0.92,-0.62),
+			Vector2(1,-0.31),Vector2(1,0.47),Vector2(0.83,0.84),Vector2(0.52,1),
+			Vector2(-0.52,1),Vector2(-0.83,0.84),Vector2(-1,0.47),Vector2(-1,-0.31),Vector2(-0.92,-0.62),Vector2(-0.65,-0.87)]
+	for uv: Vector2 in shape:
+		pts.append(p + Vector3(uv.x*w*0.5,0,uv.y*d*0.5))
+	return pts
 
-func _rangefinder(p: Vector3, s: float) -> void:
-	_drum(p,1.7*s,2.45*s, RIM)
-	_drum(p+Vector3.UP*2.18*s,2.04*s,1.31*s, STEEL,10,1.6*s)
-	_box(p+Vector3.UP*2.7*s, Vector3(10.67,1.16,1.46)*s, LIGHT)
+func _tower_skin(a: PackedVector3Array, b: PackedVector3Array, paint: Color) -> void:
+	for i in a.size():
+		var j := (i+1)%a.size()
+		_face(a[i],b[i],b[j],a[j],paint)
+
+func _tower_cap(loop: PackedVector3Array, paint: Color, upper: bool) -> void:
+	for i in range(1,loop.size()-1):
+		if upper: _tri(loop[0],loop[i+1],loop[i],paint)
+		else: _tri(loop[0],loop[i],loop[i+1],paint)
+
+func _tower_body(p: Vector3, w: float, d: float, h: float, paint: Color, taper := 1.0, rake := 0.0) -> void:
+	var a:=_tower_ring(p,w,d)
+	var b:=_tower_ring(p+Vector3(0,h,rake),w*taper,d*taper)
+	_tower_skin(a,b,paint)
+	_tower_cap(a,paint.darkened(0.35),false)
+	_tower_cap(b,paint.lightened(0.05),true)
+
+# The wing deck carries an armour lip even when the stanchions and lower
+# handrail drop out. Brackets run from the outer soffit back to the bulkhead.
+func _tower_walk(p: Vector3, w: float, d: float, s: float, wall: float, braces := true) -> void:
+	_tower_body(p-Vector3.UP*0.27*s,w,d,0.29*s,RIM,1.015)
+	var edge:=_tower_ring(p,w*0.997,d*0.997)
+	var top:=_tower_ring(p+Vector3.UP*wall*s,w,d)
+	var lip:=_tower_ring(p+Vector3.UP*wall*s,w-0.18*s,d-0.18*s)
+	_tower_skin(edge,top,_tint.lightened(0.07))
+	_tower_skin(top,lip,STEEL)
+	_tower_skin(lip,_tower_ring(p,w-0.2*s,d-0.2*s),DARK)
+	_detail=true
+	for i in edge.size():
+		var a:=edge[i]
+		var b:=edge[(i+1)%edge.size()]
+		var n:=maxi(1,ceili(a.distance_to(b)/(2.15*s)))
+		for j in n:
+			var foot:=a.lerp(b,float(j)/n)
+			_rod(foot+Vector3.UP*(wall-0.09)*s,foot+Vector3.UP*0.99*s,0.046*s,STEEL,4)
+		_rod(a+Vector3.UP*0.99*s,b+Vector3.UP*0.99*s,0.047*s,LIGHT,4)
+		if wall<0.44:
+			_rod(a+Vector3.UP*0.59*s,b+Vector3.UP*0.59*s,0.033*s,DARK,4)
+		if braces and i%2==0:
+			_rod(p.lerp(a,0.55)-Vector3.UP*1.48*s,a.lerp(b,0.08)-Vector3.UP*0.12*s,0.125*s,_tint,4,0.082*s)
+	_detail=false
+
+# Continuously glazed strip on canted facets. Glazing is an actual section
+# of the wall, so a moving camera never sees coplanar window decals.
+func _tower_house(p: Vector3, w: float, d: float, s: float) -> void:
+	var sill:=p+Vector3.UP*1.09*s
+	var brow:=p+Vector3.UP*2.15*s
+	var a:=_tower_ring(p-Vector3.UP*0.11*s,w,d)
+	var b:=_tower_ring(sill,w*0.963,d*0.963)
+	var c:=_tower_ring(brow,w,d)
+	_tower_skin(a,b,STEEL)
+	_tower_skin(b,c,GLASS)
+	_tower_body(brow-Vector3.UP*0.025*s,w+0.29*s,d+0.29*s,0.21*s,LIGHT,1.026)
+	_tower_body(brow+Vector3.UP*0.16*s,w+0.52*s,d+0.52*s,0.185*s,_tint,0.98)
+	_detail=true
+	for i in b.size():
+		var j:=(i+1)%b.size()
+		var panes:=maxi(1,roundi(c[i].distance_to(c[j])/(0.92*s)))
+		_rod(b[i],b[j],0.083*s,RIM,4)
+		for n in panes:
+			var u:=float(n)/panes
+			var foot:=b[i].lerp(b[j],u)
+			var head:=c[i].lerp(c[j],u)
+			_rod(foot,head,0.11*s if n==0 else 0.073*s,LIGHT,4)
+	_detail=false
+
+func _tower_ladder(a: Vector3, b: Vector3, side: Vector3, s: float) -> void:
+	_detail=true
+	var half:=side*0.32*s
+	var back:=side.cross(b-a).normalized()*0.39*s
 	for sign_: float in SIDES:
-		_box(p+Vector3(4.86*sign_,2.73,-0.48)*s,Vector3(1.48,1.55,1.97)*s, STEEL)
-		_box(p+Vector3(4.86*sign_,2.73,-1.5)*s,Vector3(0.94,0.55,0.19)*s, GLASS)
+		_rod(a+half*sign_,b+half*sign_,0.053*s,LIGHT,4)
+		for f: float in [0.09,0.87]:
+			var lug:=a.lerp(b,f)+half*sign_
+			_rod(lug,lug+back,0.05*s,RIM,4)
+	var steps:=maxi(2,roundi(a.distance_to(b)/(0.383*s)))
+	for i in steps:
+		var p:=a.lerp(b,(i+0.49)/steps)
+		_rod(p-half,p+half,0.036*s,STEEL,4)
+	_detail=false
 
-func _mast(p: Vector3, s: float) -> void:
-	var head := p + Vector3.UP*11.3*s
-	_rod(p,p+Vector3.UP*12.5*s,0.47*s,RIM,6,0.18*s)
+# A trained optical director with its geared base, hinged end hoods and
+# blue-black glass ports. It also seats on the after control position.
+func _rangefinder(p: Vector3, s: float) -> void:
+	_drum(p-Vector3.UP*0.15*s,1.81*s,0.73*s,DARK,14,1.68*s)
+	_drum(p+Vector3.UP*0.54*s,1.76*s,0.24*s,LIGHT,14)
+	_drum(p+Vector3.UP*0.75*s,1.58*s,1.35*s,_tint,14,1.32*s)
+	_tower_body(p+Vector3.UP*1.94*s,3.98*s,3.25*s,1.65*s,STEEL,0.77)
+	var axis:=p+Vector3.UP*2.73*s
 	for side: float in SIDES:
-		_rod(p+Vector3(side*2,-1.3,0)*s,head,0.17*s,STEEL,5)
-		_rod(p+Vector3(side*4.8,5,0)*s,head,0.047*s,DARK,4)
-		_rod(p+Vector3(side*2,-1.3,0)*s,p+Vector3(side*7,7,0)*s,0.04*s,BLACK,4)
-	for j in 3:
-		_box(p+Vector3.UP*(5+j*2.16)*s,Vector3(10-j*1.65,0.21,0.31)*s,LIGHT)
-	_box(head,Vector3(1.95,0.29,1.95)*s,STEEL)
-	var top := head + Vector3.UP*1.15*s
-	_begin("radar",top)
-	for i in range(-4,5):
-		_box(top+Vector3(i*0.67,0,0)*s,Vector3(0.13,2.03,0.19)*s,DARK)
-	for i in range(-1,2):
-		_box(top+Vector3(0,i*0.94,0)*s,Vector3(5.49,0.13,0.23)*s,LIGHT)
+		var unit:=Vector3.RIGHT*side*s
+		var pod:=axis+unit*4.68
+		_rod(axis+unit*1.05,axis+unit*4.6,0.54*s,LIGHT,10,0.43*s)
+		_tower_body(pod+Vector3(0,-0.73,-0.28)*s,1.38*s,1.93*s,1.48*s,RIM,0.91)
+		_detail=true
+		_rod(axis+unit*3.47,axis+unit*3.72,0.55*s,_tint,10)
+		var port:=pod+Vector3.FORWARD*s
+		_rod(port,port+Vector3.FORWARD*0.43*s,0.47*s,BLACK,10)
+		_rod(port+Vector3.FORWARD*0.40*s,port+Vector3.FORWARD*0.49*s,0.337*s,Color("285061"),10)
+		_rod(axis+unit*1.03-Vector3.UP*1.14*s,axis+unit*3.02,0.106*s,DARK,5)
+		_detail=false
+	_box(axis+Vector3(0,-0.14,-1.47)*s,Vector3(1.59,0.41,0.28)*s,GLASS)
+	_drum(p+Vector3.UP*3.54*s,0.79*s,0.23*s,RIM,12)
+
+func _tower_lamp(p: Vector3, s: float, side: float) -> void:
+	_drum(p,0.42*s,0.78*s,DARK,8,0.29*s)
+	var head:=p+Vector3.UP*1.19*s
+	var dir:=Vector3(side*0.73,0.14,-0.81).normalized()*s
+	_rod(head-dir*0.52,head+dir*0.47,0.48*s,STEEL,10)
+	_rod(head+dir*0.44,head+dir*0.58,0.43*s,BLACK,10)
+	_rod(head+dir*0.55,head+dir*0.63,0.37*s,Color("aec3be"),10)
+	_detail=true
+	for sign_: float in SIDES:
+		var hinge:=head+Vector3.UP.cross(dir)*sign_*0.47
+		_rod(p+Vector3.UP*0.52*s,hinge,0.084*s,RIM,4)
+	_detail=false
+
+# Three converging columns carry the masthead. The yards, stays and signal
+# halyards belong to the bridge. Only the aerial rotates about the spindle.
+func _mast(p: Vector3, s: float) -> void:
+	var head:=p+Vector3(0,10.36,0.65)*s
+	var front:=p+Vector3(0,-0.36,-1.05)*s
+	var spread:=1.52 if _ally else 1.94
+	_rod(front,head,0.39*s,RIM,8,0.187*s)
+	for side: float in SIDES:
+		var foot:=p+Vector3(side*spread,-0.36,0.84)*s
+		_rod(foot,head,0.24*s,STEEL,6,0.127*s)
+		_detail=true
+		for i in 6:
+			var a:=i/6.5
+			var b:=(i+1)/6.5
+			_rod(foot.lerp(head,a),front.lerp(head,b),0.065*s,RIM,4)
+			_rod(front.lerp(head,a),foot.lerp(head,b),0.057*s,STEEL,4)
+			_rod(front.lerp(head,b),foot.lerp(head,b),0.062*s,LIGHT,4)
+		_detail=false
+	for i in 2:
+		var yard:=p+Vector3(0,4.3+i*3.23,0.2+i*0.24)*s
+		var reach:=(5.18-1.27*i) if _ally else (5.7-1.87*i)
+		_drum(yard-Vector3.UP*0.17*s,(1.39-i*0.47)*s,0.33*s,DARK,10)
+		for side: float in SIDES:
+			var tip:=yard+Vector3(side*reach,0.36 if _ally else -0.07,0)*s
+			_rod(yard,tip,0.16*s,LIGHT,5,0.085*s)
+			_rod(tip,head,0.044*s,DARK,4)
+			_rod(tip,front.lerp(head,0.23+i*0.32),0.063*s,RIM,4)
+			_detail=true
+			var anchor:=p+Vector3(side*spread,0,0.84)*s
+			for r: float in [0.65,0.86,1.0]:
+				_rod(anchor,yard.lerp(tip,r),0.027*s,BLACK,4)
+			_drum(tip,0.104*s,0.25*s,RED if side<0 else Color("75aaa3"),6)
+			_detail=false
+	_drum(head-Vector3.UP*0.09*s,0.87*s,0.32*s,STEEL,10)
+	_drum(head+Vector3.UP*0.19*s,0.31*s,1.61*s,DARK,8)
+	var rotor:=head+Vector3.UP*1.78*s
+	_begin("radar",rotor)
+	# Curved broadside search array, or rectangular paired dipole banks.
+	var hw:=2.46 if _ally else 2.91
+	var hh:=1.14 if _ally else 0.87
+	var count:=12 if _ally else 8
+	var rib:=Vector3.ZERO
+	for i in count+1:
+		var u:=i*2.0/count-1.0
+		var point:=rotor+Vector3(hw*u,0,-0.63*u*u if _ally else 0.0)*s
+		_rod(point-Vector3.UP*hh*s,point+Vector3.UP*hh*s,0.058*s,DARK,4)
+		if i>0:
+			for j in range(-2,3):
+				_detail=absi(j)==1
+				var offset:=Vector3.UP*hh*s*j*0.5
+				_rod(rib+offset,point+offset,0.041*s if _detail else 0.065*s,STEEL,4)
+			_detail=false
+		if not _ally and i%2==0:
+			for y: float in SIDES:
+				var root:=point+Vector3.UP*y*0.55*s
+				_rod(root,root+Vector3.FORWARD*0.71*s,0.052*s,DARK,4)
+		rib=point
+	for side: float in SIDES:
+		var r:=rotor+Vector3(side*hw,0,-0.63 if _ally else 0.0)*s
+		_rod(rotor-Vector3.UP*1.36*s,r,0.079*s,RIM,4)
+		if _ally:
+			_rod(r,rotor+Vector3.FORWARD*1.44*s,0.051*s,BLACK,4)
+
+# Oval exhaust casings use rings normal to the bent centreline. The dark
+# bore continues below the rolled lip; its cross-grate is inside the rim.
+func _tower_oval(p: Vector3, u: Vector3, v: Vector3) -> PackedVector3Array:
+	var ring:=PackedVector3Array()
+	for i in 20:
+		var angle:=TAU*i/20.0
+		ring.append(p+u*cos(angle)+v*sin(angle))
+	return ring
+
+func _tower_uptake(p: Vector3, u: Vector3, v: Vector3, axis: Vector3, r: float, base: PackedVector3Array) -> void:
+	var mouth:=_tower_oval(p,u,v)
+	var lip:=_tower_oval(p,u*0.87,v*0.87)
+	var inner:=_tower_oval(p-axis*0.39*r,u*0.835,v*0.835)
+	_tower_skin(base,mouth,BLACK)
+	_tower_skin(mouth,lip,RIM)
+	_tower_skin(lip,inner,Color("28292a"))
+	_tower_cap(inner,Color("0c1317"),true)
+	_detail=true
+	var inset:=p-axis*0.082*r
+	for i in range(-3,4):
+		var line:=inset+u*(0.2*i)
+		var bar:=v*sqrt(0.82-0.04*i*i)
+		_rod(line-bar,line+bar,r*0.022,DARK,4)
+	_rod(inset-u*0.90,inset+u*0.90,r*0.028,DARK,4)
+	_detail=false
 
 func _stack(p: Vector3, r: float, h: float) -> void:
-	var top := p+Vector3(0,h,h*0.14)
-	_rod(p,top,r,_tint,12,r*0.92)
-	for f: float in [0.21,0.61,0.78]:
-		var q := p.lerp(top,f)
-		_drum(q,r*(1.06-f*0.071),0.21,LIGHT,12)
-	_rod(p.lerp(top,0.81),top+Vector3.UP*0.16,r*0.971,BLACK,12,r*0.95)
-	_drum(top+Vector3.UP*0.12,r*0.75,0.22,Color("131619"))
+	var rake:=0.115 if _ally else 0.195
+	var a:=p-Vector3.UP*h*0.045
+	var u:=Vector3.RIGHT*r*(0.84 if _ally else 0.78)
+	var v:=Vector3.BACK*r*(1.09 if _ally else 1.17)
+	var b:=p+Vector3(0,h,h*rake)
+	var root:=_tower_oval(a,u,v)
+	var shoulder:=_tower_oval(a.lerp(b,0.81),u*0.91,v*0.91)
+	_tower_skin(root,shoulder,_tint.lightened(0.08))
+	_tower_uptake(b,u*0.94,v*0.94,Vector3.UP,r,shoulder)
+	for f: float in [0.18,0.53,0.78]:
+		var radius:=1.057-0.107*f
+		var seat:=a.lerp(b,f)
+		var edge:=_tower_oval(seat,u*radius,v*radius)
+		var rim:=_tower_oval(seat+Vector3.UP*0.064*r,u*radius,v*radius)
+		_tower_skin(edge,rim,STEEL)
+		_tower_skin(rim,_tower_oval(seat+Vector3.UP*0.064*r,u*(radius-0.08),v*(radius-0.08)),RIM)
 	for side: float in SIDES:
-		_rod(p+Vector3(side*r,0,0),top+Vector3(side*r,0,0),r*0.084,STEEL,5)
+		var foot:=a+u*side
+		var crown:=a.lerp(b,0.88)+u*0.93*side
+		_rod(foot,crown,r*0.096,RIM,8)
+		_detail=true
+		for f: float in [0.25,0.52,0.76,0.95]:
+			var point:=foot.lerp(crown,f)
+			_rod(point,point+Vector3.UP*r*0.054,r*0.118,LIGHT,8)
+		_detail=false
+	_tower_ladder(p-v*1.035,a.lerp(b,0.795)-v*0.96,Vector3.RIGHT,h/14.0)
+
+# Low outboard uptakes clear the apron and turn downward past the catwalk.
+func _island_bend(p: Vector3, r: float) -> void:
+	var v:=Vector3.BACK*1.48*r
+	var path:=[Vector3.ZERO,Vector3(1.7,0.84,0),Vector3(3.21,0.75,0.16),Vector3(4.53,0.04,0.37),Vector3(5.18,-0.83,0.52)]
+	var angles:=[0.89,1.29,1.86,2.25,2.58]
+	var loop:=_tower_oval(p,Vector3(cos(angles[0]),-sin(angles[0]),0)*r,v)
+	for i in range(1,5):
+		var axis:=Vector3(sin(angles[i]),cos(angles[i]),0)
+		var u:=Vector3(axis.y,-axis.x,0)*r
+		var q:Vector3=p+path[i]
+		if i==4:
+			_tower_uptake(q,u*0.90,v*0.90,axis,r,loop)
+		else:
+			var next:=_tower_oval(q,u,v)
+			_tower_skin(loop,next,_tint if i<3 else RIM)
+			_detail=true
+			_tower_skin(_tower_oval(q-axis*0.08,u*1.06,v*1.06),_tower_oval(q+axis*0.08,u*1.06,v*1.06),STEEL)
+			_detail=false
+			loop=next
+
+# Recessed weather doors, scuttles and the machinery ventilation bank on the
+# long flat faces. The outboard side is as visible to a low pass as the deck.
+func _island_fittings(p: Vector3, width: float, length: float) -> void:
+	_detail=true
+	for side: float in SIDES:
+		var x:=Vector3.RIGHT*side
+		var wall:=p+x*width*0.5
+		for i in 7:
+			var port:=wall+Vector3(0,3.54,(i-3)*length*0.055)
+			_rod(port-x*0.05,port+x*0.093,0.241,RIM,10)
+			_rod(port+x*0.091,port+x*0.123,0.183,GLASS,10)
+		var door:=wall+Vector3(0,1.31,-length*0.127)
+		_box(door,Vector3(0.18,2.4,1.07),DARK)
+		_box(door+x*0.107,Vector3(0.076,2.2,0.90),STEEL)
+		_rod(door+x*0.145,door+x*0.252,0.141,RIM,8)
+		var vent:=wall+Vector3(0,1.67,length*0.084)
+		_box(vent,Vector3(0.16,1.58,3.1),BLACK)
+		for j in 6:
+			_box(vent+Vector3(0.125*side,0.22*j-0.58,0),Vector3(0.19,0.091,2.94),RIM)
+	_detail=false
+
+func _island(c: Vector3) -> void:
+	# Common armoured foundation is seated below the timber surface.
+	var lower:=c-Vector3.UP*0.31
+	if _ally:
+		_tower_body(lower,6.63,30.5,5.75,_tint)
+		_island_fittings(c,6.63,30.5)
+		_tower_walk(c+Vector3.UP*5.48,8.35,30.5,1.0,0.35)
+		_tower_house(c+Vector3(0,5.51,-7.03),7.32,14.18,1.0)
+		_tower_walk(c+Vector3(0,8.03,-7.41),9.33,14.98,1.0,0.72)
+		_tower_body(c+Vector3(0,7.99,-7.4),6.57,11.86,2.53,STEEL,0.88,0.53)
+		_tower_walk(c+Vector3(0,10.48,-7.64),8.43,12.25,1.0,0.38)
+		_tower_house(c+Vector3(0,10.49,-7.43),6.25,9.52,1.0)
+		_rangefinder(c+Vector3(0,12.88,-9.41),0.73)
+		for side: float in SIDES:
+			_tower_lamp(c+Vector3(side*3.97,8.03,-6.18),0.94,side)
+		# Aft flying control overlooks aircraft on their final approach.
+		_tower_body(c+Vector3(0,5.37,11.91),4.97,5.23,2.15,_tint,0.92)
+		_tower_walk(c+Vector3(0,7.51,11.84),7.94,7.3,1.0,0.34)
+		_tower_house(c+Vector3(0,7.56,11.88),6.02,5.67,1.0)
+		_rangefinder(c+Vector3(0,9.92,11.92),0.68)
+		_tower_ladder(c+Vector3(-3.53,0.1,-3.66),c+Vector3(-3.53,5.5,-3.66),Vector3.FORWARD,1.0)
+		_mast(c+Vector3(0.22,12.93,-5.27),1.0)
+		var foot:=c+Vector3(0,5.28,3.30)
+		_begin("engine",foot)
+		_stack(foot,3.32,10.87)
+	else:
+		var house:=lower+Vector3.FORWARD*5.17
+		_tower_body(house,5.95,19.65,4.87,_tint)
+		_island_fittings(house+Vector3.UP*0.31,5.95,19.65)
+		_tower_walk(c+Vector3(0,4.61,-6.65),8.78,17,1.0,0.49)
+		_tower_house(c+Vector3(0,4.66,-7.07),6.55,13.07,1.0)
+		_tower_walk(c+Vector3(0,7.16,-7.16),9.32,14.56,1.0,0.57)
+		_tower_house(c+Vector3(0,7.18,-7.65),5.92,9.97,1.0)
+		_tower_walk(c+Vector3(0,9.61,-7.27),7.57,10.86,0.91,0.35)
+		_rangefinder(c+Vector3(0,9.62,-9.48),0.64)
+		for side: float in SIDES:
+			_tower_lamp(c+Vector3(side*3.76,7.2,-6.48),0.93,side)
+			_rod(c+Vector3(side*2.19,6.91,-2.61),c+Vector3(0.17+side*1.34,11.27,-4.36),0.14,RIM,5)
+		# The low after signal station leaves room for the bent exhausts.
+		var aft:=c+Vector3(0,0,11.38)
+		_tower_body(aft-Vector3.UP*0.26,4.57,6.43,3.71,_tint,0.79)
+		_tower_walk(aft+Vector3.UP*3.43,5.88,6.44,0.95,0.67)
+		_rangefinder(aft+Vector3.UP*3.47,0.63)
+		_tower_ladder(c+Vector3(-3.19,0.08,-7.9),c+Vector3(-3.19,4.66,-7.9),Vector3.FORWARD,0.95)
+		_mast(c+Vector3(0.17,9.66,-5.06),0.87)
+		var foot:=c+Vector3(0.18,0.42,3.35)
+		_begin("engine",foot)
+		_tower_body(foot-Vector3.UP*0.72,4.54,10.33,3.31,_tint,0.87)
+		_island_bend(foot+Vector3(-0.15,0.98,-2.12),1.38)
+		_island_bend(foot+Vector3(-0.15,0.98,2.48),1.18)
+
+func _tower(bridge: Vector3, k: float, floors: int) -> void:
+	# Offset each tier aft. The first gallery overhangs the splinter belt.
+	var base:=bridge+Vector3.UP*4.37*k
+	_tower_body(bridge-Vector3.UP*0.18*k,11.6*k,12.76*k,4.63*k,_tint,0.84)
+	_tower_body(bridge+Vector3.UP*0.18*k,12.4*k,13.27*k,0.47*k,DARK,0.94)
+	for side: float in SIDES:
+		_tower_ladder(bridge+Vector3(side*5.98,0.3,0.26)*k,base+Vector3(side*5.11,0,0.26)*k,Vector3.BACK*side,k)
+		_detail=true
+		for i in 4:
+			var p:=bridge+Vector3(side*5.12,2.57,i*0.89-1.42)*k
+			_rod(p,p+Vector3.RIGHT*side*0.33*k,0.214*k,DARK,8)
+		_detail=false
+	var crown:Vector3
+	if _ally:
+		# Broad flag bridge, continuous sloped armour trunk, higher pilot house.
+		_tower_walk(base,14.09*k,13.07*k,k,0.76)
+		_tower_house(base,11.15*k,10.67*k,k)
+		var upper:=base+Vector3(0,2.52,0.27)*k
+		var trunk_height:=(floors-2)*2.52*k
+		var setback:=(floors-2)*0.43*k
+		if floors>2:
+			_tower_body(upper-Vector3.UP*0.13*k,9.86*k,9.93*k,trunk_height+0.15*k,STEEL,0.69,setback)
+			for side: float in SIDES:
+				var p:=upper+Vector3(side*4.95,0,0.72)*k
+				var q:=upper+Vector3(side*3.41,0,0.72)*k+Vector3(0,trunk_height,setback)
+				_tower_ladder(p+Vector3.RIGHT*side*0.18*k,q+Vector3.RIGHT*side*0.18*k,Vector3.BACK*side,k)
+				for j in 2:
+					var v:=Vector3.BACK*(j*0.53-1.49)*k
+					_rod(p+v,q+v,0.18*k,RIM,6)
+			if floors==6:
+				var station:=upper+Vector3(0,trunk_height,setback)*0.5
+				_tower_walk(station,12.29*k,11.33*k,k,0.59)
+				for side: float in SIDES:
+					_tower_lamp(station+Vector3(side*5.14,0.03,0.2)*k,k,side)
+		var pilot:=upper+Vector3(0,trunk_height,setback)
+		_tower_walk(pilot,11.76*k,10.31*k,k,0.38)
+		_tower_house(pilot,9.27*k,8.8*k,k)
+		crown=pilot+Vector3.UP*2.49*k
+	else:
+		# Open pagoda levels around a narrow conning core. The outer inclined
+		# struts run through the balconies and meet under the control crown.
+		crown=base+Vector3(0,floors*2.52,(floors-1)*0.48)*k
+		for side: float in SIDES:
+			for z: float in [-2.81,2.08]:
+				var foot:=base+Vector3(side*5.43,-0.23,z)*k
+				var peak:=crown+Vector3(side*2.29,-0.15,z*0.61)*k
+				_rod(foot,peak,0.284*k,RIM,8,0.17*k)
+		for i in floors:
+			var p:=base+Vector3(0,i*2.52,i*0.48)*k
+			var w:=14.0-i*0.96
+			var d:=12.5-i*0.96
+			var glass:=i==0 or i==floors-1 or (i==3 and floors==6)
+			_tower_walk(p,(w if glass else w-0.67)*k,d*k,k,0.55 if glass else 0.3)
+			if glass:
+				_tower_house(p,(w-2.65)*k,(d-2.06)*k,k)
+			else:
+				_tower_body(p-Vector3.UP*0.1*k,(w-4.77)*k,(d-3.85)*k,2.61*k,_tint,0.86,0.32*k)
+				for side: float in SIDES:
+					var point:=p+Vector3(side*(w*0.5-1.17),0.04,-0.45)*k
+					if i==1: _tower_lamp(point,0.91*k,side)
+					_rod(point+Vector3.BACK*2*k,point+Vector3(-side*1.12,2.47,-1.47)*k,0.13*k,STEEL,5)
+	_tower_body(crown-Vector3.UP*0.18*k,8.8*k,8.04*k,0.33*k,DARK,1.04)
+	_rangefinder(crown+Vector3(0,0.12,-1.23)*k,k)
+	_mast(crown+Vector3(0,0.12,2.39)*k,k)
+
+# Fixed breastwork below a superfiring mount. Trunk and access steps stay
+# with the ship when the armoured hood trains or is knocked out.
+func _barbette(z:float, s:float) -> void:
+	var p:=Vector3(0,_height,z)
+	var aft:=-signf(z)
+	var toward:=Vector3.BACK*aft
+	var r:=6.35*s
+	var h:=5.4*s
+	var length:=absf(z)-0.165*_length
+	var paint:=_tint.lightened(0.06)
+	_drum(p-Vector3.UP*0.064,r,h*0.91,paint,36,6.17*s)
+	_drum(p+Vector3.UP*h*0.85,r,0.27*s,DARK,36)
+	_drum(p,r+0.29*s,0.42*s,RIM,36,r)
+	_drum(p+Vector3.UP*(2.25*s),6.47*s,0.115*s,STEEL,36)
+	# Armoured ammunition trunk blends into the deckhouse.
+	var tail:=p+toward*(length*0.5+0.55*s)
+	_box(tail+Vector3.UP*1.95*s,Vector3(9.92*s,4.0*s,length),paint)
+	_box(tail+Vector3.UP*3.97*s,Vector3(10.24*s,0.18*s,length),RIM)
+	_detail=true
+	for i in 12:
+		var ray:=Vector3.BACK.rotated(Vector3.UP,TAU*i/12.0)
+		_rod(p+(ray*6.37+Vector3.UP*0.31)*s,p+(ray*6.17+Vector3.UP*4.68)*s,0.055*s,RIM,4)
+	for side:float in SIDES:
+		var x:=Vector3.RIGHT*side*s
+		var point:=p+toward*(length*0.57)+x*5.0
+		_box(point+Vector3.UP*1.49*s,Vector3(0.11,2.77,1.71)*s,BLACK)
+		_box(point+Vector3.UP*1.49*s+x*0.08,Vector3(0.14,2.57,1.53)*s,STEEL)
+		for y:float in [0.61,1.49,2.35]:
+			_box(point+Vector3.UP*y*s+x*0.18+toward*0.68*s,Vector3(0.12,0.14,0.32)*s,DARK)
+		for i in 5:
+			var toe:=p+x*6.14+toward*(4+i*0.78)*s
+			_rod(toe,toe+(x*0.92+Vector3.UP*0.74*s),0.11*s,RIM,5)
+	_detail=false
+
+func _deckhouse(deck:Vector3, k:float, s:float, length:float) -> void:
+	# Two swept shoulders, a narrow foot and a continuous armoured ledge.
+	var top:=deck+Vector3.UP*4.41*k
+	var ext:=length*0.5
+	var lower:=PackedVector3Array()
+	var upper:=PackedVector3Array()
+	var rim:=PackedVector3Array()
+	for plan:Vector2 in [Vector2(-5.3,-1),Vector2(5.3,-1),Vector2(8.7,-0.942),Vector2(9.71,-0.78),
+			Vector2(9.71,0.70),Vector2(8.81,0.89),Vector2(6.7,1),Vector2(-6.7,1),Vector2(-8.81,0.89),
+			Vector2(-9.71,0.70),Vector2(-9.71,-0.78),Vector2(-8.7,-0.942)]:
+		var edge:=Vector3(plan.x*s,0,plan.y*ext)
+		lower.append(deck+edge*1.032-Vector3.UP*0.12)
+		upper.append(top+edge-Vector3.UP*0.15*k)
+		rim.append(top+edge*1.021+Vector3.UP*0.19*k)
+	_tower_skin(lower,upper,_tint)
+	_tower_skin(upper,rim,LIGHT)
+	_tower_cap(rim,RIM,true)
+	for side:float in SIDES:
+		var right:=Vector3.RIGHT*side
+		# Inclined ladders under the forward corners of the gallery.
+		var stair:=top+Vector3(side*6.85*s,0.13*k,-ext*0.959)
+		var end:=stair+Vector3(0,-4.43,-4.81)*k
+		_rod(stair,end,0.55*k,RIM,4)
+		_detail=true
+		for i in 11:
+			_box(stair.lerp(end,(i+0.55)/11.0)+Vector3.UP*0.34*k,Vector3(1.59,0.11,0.54)*k,STEEL)
+		for sign_:float in SIDES:
+			var a:=stair+right*(0.78*sign_)*k
+			var b:=end+right*(0.78*sign_)*k
+			_rod(a,b,0.095*k,DARK,5)
+			_rod(a+Vector3.UP*1.21*k,b+Vector3.UP*1.21*k,0.059*k,LIGHT,4)
+			for i in 4:
+				var foot:=a.lerp(b,i/3.0)
+				_rod(foot,foot+Vector3.UP*1.23*k,0.059*k,STEEL,4)
+		for i in range(-4,5):
+			var p:=deck+Vector3(side*9.88*s,0,i*length*0.082)
+			if i in [-2,1,3]:
+				_box(p+Vector3.UP*1.49*k,Vector3(0.33,2.74,1.62)*k,DARK)
+				_box(p+Vector3.UP*1.49*k+right*0.18*k,Vector3(0.13,2.49,1.44)*k,STEEL)
+				for y:float in [0.66,1.49,2.32]:
+					_box(p+Vector3(0,y,-0.62)*k+right*0.26*k,Vector3(0.13,0.12,0.34)*k,RIM)
+			else:
+				for j in [-1,0,1]:
+					var glass:=p+Vector3(0,2.83,j*0.92)*k
+					_rod(glass-right*0.23*k,glass+right*0.07*k,0.311*k,RIM,10)
+					_rod(glass+right*0.06*k,glass+right*0.11*k,0.243*k,BLACK,10)
+			_rod(p+Vector3(0,3.54,1.43)*k,p+Vector3(side*0.53,4.32,1.43)*k,0.13*k,STEEL,4)
+		_rod(top+Vector3(side*9.83*s,-0.46*k,-ext*0.755),top+Vector3(side*9.83*s,-0.46*k,ext*0.68),0.096*k,DARK,6)
+		_detail=false
 
 func _boat(p: Vector3, s: float) -> void:
-	_box(p,Vector3(1.94,0.98,6.96)*s,BONE)
-	_box(p+Vector3.UP*0.54*s, Vector3(1.69,0.34,6.3)*s, Color("776958"))
+	# Tapered tender on cradles, with an open interior and wooden thwarts.
+	var keel:=_tower_ring(p-Vector3.UP*0.49*s,0.56*s,5.83*s)
+	var chine:=_tower_ring(p-Vector3.UP*0.15*s,1.85*s,7.24*s)
+	var lip:=_tower_ring(p+Vector3.UP*0.46*s,2.08*s,7.74*s)
+	_tower_skin(keel,chine,Color("58473a"))
+	_tower_skin(chine,lip,BONE)
+	_tower_skin(lip,chine,RIM)
+	_tower_cap(chine,DARK,true)
+	_tower_cap(keel,DARK,false)
 	for i in range(-2,3):
-		_box(p+Vector3(0,0.73,i*1.22)*s,Vector3(1.88,0.15,0.37)*s,BONE)
+		_box(p+Vector3(0,0.32,i*1.22)*s,Vector3(1.94,0.12,0.35)*s,Color("977453"))
 	for side: float in SIDES:
-		_box(p+Vector3(0,0.11,side*3.87)*s,Vector3(1.17,0.76,1.09)*s,BONE)
-		_rod(p+Vector3(0,-1.9,side*2.2)*s,p+Vector3(0,-0.39,side*2.2)*s,0.21*s,DARK)
+		var cradle:=p+Vector3(0,-0.34,side*2.15)*s
+		_rod(cradle-Vector3.UP*1.71*s,cradle,0.16*s,DARK)
+		_box(cradle,Vector3(1.54,0.19,0.31)*s,STEEL)
+		_detail=true
+		for j:float in SIDES:
+			_rod(cradle-Vector3.UP*0.77*s,cradle+Vector3.RIGHT*j*0.73*s,0.077*s,RIM,4)
+		_detail=false
 
-func _aa_mount(p: Vector3, s: float, side: float) -> void:
-	_zone("aa",p+Vector3.UP*1.14*s, Vector3(4.44,2.44,4.38)*s)
-	_drum(p,2.05*s,0.47*s, STEEL,8)
-	_drum(p+Vector3.UP*0.45*s,1.82*s,0.15*s, DARK,8)
-	_box(p+Vector3.UP*1.21*s, Vector3(1.9,1.32,1.52)*s,RIM)
-	_box(p+Vector3(side*0.72,1.34,0)*s, Vector3(0.31,1.63,2.87)*s,LIGHT)
-	for j in [-1,0,1]:
-		var a := p+Vector3(side*0.4,1.68,j*0.46)*s
-		_rod(a,a+Vector3(side*2.45,1.45,0)*s,0.13*s,BLACK,4)
+# Revolve a continuous section. Each station gives its fraction along the
+# axis, scaled radius and the finish of the segment that ends here. Turning
+# back inside the last ring models the lip, bore and dark recessed throat.
+func _gun_turn(start: Vector3, end: Vector3, s: float, rows: Array, steps: int, cap := false) -> void:
+	var axis := (end-start).normalized()
+	var u := Vector3.RIGHT.cross(axis).normalized() if absf(axis.y)>0.99 else Vector3.UP.cross(axis).normalized()
+	var v := axis.cross(u)
+	var radial := PackedVector3Array()
+	for i in steps:
+		var phase := TAU*i/steps
+		radial.append(u*cos(phase)+v*sin(phase))
+	var a := start.lerp(end,rows[0][0])
+	var r: float = rows[0][1]*s
+	for j in range(1,rows.size()):
+		var b := start.lerp(end,rows[j][0])
+		var t: float = rows[j][1]*s
+		var paint: Color = rows[j][2]
+		# Share normals around the circumference while retaining sharp
+		# machining steps, a beveled crown and the reversed inner surface.
+		var rise := (b-a).dot(axis)
+		var first := _vertices.size()
+		for i in steps:
+			var ray := radial[i]
+			var n := (ray*rise+axis*(r-t)).normalized()
+			_vertex(a+ray*r,n,paint)
+			_vertex(b+ray*t,n,paint)
+			var m := first+2*i
+			var k := first+2*((i+1)%steps)
+			_indices.append_array(PackedInt32Array([m,k+1,k,m,m+1,k+1]))
+		a = b
+		r = t
+	if cap:
+		for i in steps:
+			_tri(a,a+radial[i]*r,a+radial[(i+1)%steps]*r,Color("080b0f"))
+
+# Chamfered armour courses. Coordinates are local to the mount, +Z forward.
+# Each course specifies height, half-beam, front and rear reach, corner cut
+# and the exposed plate colour. The top and underside close the shell.
+func _gun_casemate(p: Vector3, frame: Basis, s: float, rows: Array) -> void:
+	var last := PackedVector3Array()
+	for j in rows.size():
+		var row: Array = rows[j]
+		var h: float = row[0]
+		var w: float = row[1]
+		var f: float = row[2]
+		var b: float = row[3]
+		var c: float = row[4]
+		var rear := c*(0.68 if _ally else 1.27)
+		var outline := PackedVector3Array([
+			Vector3(-w+c,h,f),Vector3(w-c,h,f),Vector3(w,h,f-c),
+			Vector3(w,h,-b+rear),Vector3(w-rear,h,-b),Vector3(-w+rear,h,-b),
+			Vector3(-w,h,-b+rear),Vector3(-w,h,f-c)])
+		for i in 8:
+			outline[i] = p+frame*outline[i]*s
+		var centre := p+Vector3.UP*h*s
+		for i in 8:
+			var k := (i+1)%8
+			if j==0:
+				_tri(centre,outline[k],outline[i],DARK)
+			else:
+				var steel: Color = row[5]
+				_face(last[i],last[k],outline[k],outline[i],steel.darkened(0.055) if i%2 else steel)
+			if j==rows.size()-1:
+				_tri(centre,outline[i],outline[k],row[5])
+		last = outline
+
+# Folded canvas is gathered on the jacket at the forward end. A low belly,
+# irregular vertical seams and alternating crests keep it distinct from steel.
+func _gun_bag(root: Vector3, side: float, s: float) -> void:
+	var frame := Basis(Vector3.UP,0 if side>0 else PI)
+	var cloth := Color("949088") if _ally else Color("ccc6af")
+	var rings := [[-0.99,1.12],[-0.06,1.18],[0.44,1.09],[0.72,1.14],
+		[1.02,0.96],[1.30,1.02],[1.59,0.87],[1.84,0.92],[2.12,0.72],[2.36,0.67]]
+	var previous := PackedVector3Array()
+	for j in rings.size():
+		var offset: float = rings[j][0]
+		var radius: float = rings[j][1]
+		var ring := PackedVector3Array()
+		for i in 16:
+			var phase := TAU*i/16.0
+			var sag := sin(PI*j/(rings.size()-1))
+			var radius_in_fold := radius*(1.0+0.086*sag*sin(5*phase+j*0.74))
+			var x := radius_in_fold*cos(phase)
+			var y := 0.152*offset+1.06*radius_in_fold*sin(phase)-0.125*sag
+			var z := offset+0.094*sag*cos(3*phase+j)
+			ring.append(root+frame*Vector3(x,y,z)*s)
+		if j>0:
+			for i in 16:
+				var k := (i+1)%16
+				var shade := (0.13 if j%2==0 else 0.0)+(0.14 if i>=8 else 0.0)
+				_face(previous[i],previous[k],ring[k],ring[i],cloth.darkened(shade))
+		previous = ring
+
+func _gun_barrel(root: Vector3, tip: Vector3, side: float, s: float) -> void:
+	var jacket := Color("596873") if _ally else Color("515a61")
+	var steel := Color("465059")
+	var hot := Color("343a3d")
+	_gun_bag(root,side,s)
+	_gun_turn(root,tip,s,[
+		[0.118,0.657],[0.142,0.659,jacket],[0.144,0.706,DARK],
+		[0.161,0.704,RIM],[0.163,0.631,DARK],[0.31,0.585,jacket],
+		[0.316,0.538,steel],[0.391,0.526,jacket],[0.395,0.484,steel],
+		[0.619,0.435,steel],[0.626,0.4,DARK],[0.905,0.355,steel],
+		[0.977,0.35,hot],[0.98,0.375,DARK],[0.996,0.373,hot],
+		[1.0,0.345,RIM],[1.0,0.218,steel],[0.996,0.205,BLACK],
+		[0.965,0.205,Color("171b20")],[0.88,0.205,Color("0c1015")]],24,true)
+
+# Paired optical hoods extend beyond the rear cheeks of the turret.
+func _gun_optics(base: Vector3, frame: Basis, s: float) -> void:
+	var y := 3.06 if _ally else 3.67
+	var z := -3.27 if _ally else -2.72
+	for j: float in SIDES:
+		var ear := base+frame*Vector3(j*5.79,y,z)*s
+		var brow := ear+frame.z*1.01*s
+		if _ally:
+			_box(ear,Vector3(1.69,1.54,2.1)*s,RIM)
+			_box(ear+Vector3.UP*0.79*s,Vector3(1.8,0.16,2.23)*s,STEEL)
+		else:
+			_rod(ear-frame.x*j*1.34*s,ear+frame.x*j*0.77*s,0.88*s,RIM,12)
+			_box(ear+frame.z*0.39*s,Vector3(1.48,1.16,1.37)*s,STEEL)
+		_box(brow+frame.x*j*0.28*s,Vector3(0.86,0.66,0.28)*s,BLACK)
+		_detail = true
+		var lens := brow+frame.x*j*0.28*s+frame.z*0.13*s
+		_rod(lens,lens+frame.z*0.12*s,0.244*s,DARK,10)
+		_rod(lens+frame.z*0.116*s,lens+frame.z*0.138*s,0.186*s,GLASS,10)
+		_box(lens+Vector3.UP*0.31*s,Vector3(0.91,0.09,0.57)*s,LIGHT)
+		_box(ear+frame.x*j*0.83*s,Vector3(0.13,0.87,1.18)*s,STEEL)
+		_detail = false
+
+func _gun_roof(roof: Vector3, frame: Basis, s: float) -> void:
+	# Raised sighting hoods, two armoured access covers and a rear handrail.
+	for j: float in SIDES:
+		var station := roof+frame*Vector3(j*(3.52 if _ally else 2.92),0,-1.62)*s
+		if _ally:
+			_gun_casemate(station,frame,s,[[-0.07,0.8,0.96,1.12,0.23],
+				[0.64,0.65,0.69,1.02,0.18,STEEL],[0.78,0.57,0.63,0.93,0.16,LIGHT]])
+			_box(station+frame*Vector3(0,0.47,0.75)*s,Vector3(0.91,0.17,0.16)*s,GLASS)
+		else:
+			_drum(station-Vector3.UP*0.04*s,0.84*s,0.55*s,STEEL,14,0.73*s)
+			_drum(station+Vector3.UP*0.49*s,0.69*s,0.19*s,BLACK,14)
+			_drum(station+Vector3.UP*0.67*s,0.81*s,0.19*s,LIGHT,14,0.68*s)
+		_detail = true
+		var hatch := roof+frame*Vector3(j*1.18,0.049,-3.65)*s
+		_box(hatch,Vector3(1.59,0.137,1.49)*s,DARK)
+		_box(hatch+Vector3.UP*0.106*s,Vector3(1.39,0.11,1.29)*s,STEEL)
+		for k: float in SIDES:
+			_box(hatch+frame*Vector3(k*0.41,0.17,-0.65)*s,Vector3(0.32,0.14,0.18)*s,LIGHT)
+		_box(hatch+frame*Vector3(0,0.218,0.33)*s,Vector3(0.46,0.12,0.086)*s,DARK)
+		var panel := roof+frame*Vector3(j*3.23,0.06,1.48)*s
+		_box(panel,Vector3(1.32,0.16,1.75)*s,RIM)
+		for i in 7:
+			_box(panel+frame*Vector3(0,0.105,0.21*(i-3))*s,Vector3(1.18,0.105,0.105)*s,STEEL)
+		var rail := roof+frame*Vector3(j*4.25,0,-1.28)*s
+		for i in 5:
+			var post := rail+frame.z*(1.58*i-3.16)*s
+			_rod(post-Vector3.UP*0.02*s,post+Vector3.UP*0.67*s,0.043*s,RIM,5)
+		for h: float in [0.35,0.65]:
+			var bar := rail+Vector3.UP*h*s
+			_rod(bar-frame.z*3.2*s,bar+frame.z*3.2*s,0.04*s,LIGHT,5)
+		_detail = false
+
+func _turret(z: float, raised: bool, s: float, count: int) -> void:
+	var side := signf(z)
+	var p := Vector3(0,_height,z)
+	var h := 5.4*s if raised else 0.0
+	_begin("guns", p, PI if side > 0 else 0.0)
+	_zone("guns",p+Vector3.UP*(h+5.82*s)*0.5, Vector3(12.53*s,h+5.82*s,13.5*s))
+	var base := p+Vector3.UP*(h+s)
+	var frame := Basis(Vector3.UP,0 if side>0 else PI)
+	var plate := Color("637888") if _ally else Color("697178")
+	# Barbette, narrow dark race, stepped rotating skirt and armoured floor.
+	_gun_turn(p-Vector3.UP*0.15,base,s,[[0,6.11],[0.92,6.07,plate],[1.0,6.12,RIM]],36)
+	_gun_turn(base-Vector3.UP*0.033*s,base+Vector3.UP*0.82*s,s,[
+		[0,6.12],[0.17,6.32,LIGHT],[0.26,6.32,RIM],[0.27,5.89,DARK],[0.45,5.89,BLACK],
+		[0.5,6.39,DARK],[0.84,6.39,plate],[1.0,6.05,STEEL]],36,true)
+	# The broad flat hood has deeply chamfered cheeks and a swept glacis.
+	# The higher alternative carries the optics near the roof shoulder.
+	var roof := 4.25 if _ally else 4.49
+	var top := 3.88 if _ally else 4.04
+	var reach := 4.04 if _ally else 4.73
+	var cut := 1.52 if _ally else 0.91
+	var width := 5.53 if _ally else 5.08
+	_gun_casemate(base,frame,s,[
+		[0.47,5.52,6.12,5.8,cut],
+		[0.78,5.93,6.47,6.05,cut,DARK],
+		[top,width,reach,5.71,cut*0.86,plate],
+		[top+0.07,width-0.02,reach-0.05,5.69,cut*0.86,DARK],
+		[top+0.14,width+0.01,reach,5.72,cut*0.86,STEEL],
+		[roof,width-0.22,reach-0.25,5.52,cut*0.81,plate.lightened(0.13)]])
+	_gun_optics(base,frame,s)
+	_gun_roof(base+Vector3.UP*roof*s,frame,s)
+	_detail = true
+	# Facings follow the actual slope of the glacis and rear bulkhead.
+	var rake := atan2(reach-6.47,top-0.78)
+	var slope := frame*Basis(Vector3.RIGHT,rake)
+	var centre := base+frame*Vector3(0,(top+0.78)*0.5,(reach+6.47)*0.5)*s
+	var span := (top-0.78)/cos(rake)
+	for i in count+1:
+		var x := (i-count*0.5)*2.93
+		if absf(x)>4.12: x = signf(x)*4.12
+		var seam := centre+(slope.x*x+slope.z*0.017)*s
+		_box(seam,Vector3(0.065,span*0.98,0.057)*s,DARK,slope)
+		for j in 5:
+			var bolt := seam+slope*Vector3(0.105,span*0.213*(j-2),0.012)*s
+			_rod(bolt-slope.z*0.043*s,bolt+slope.z*0.077*s,0.069*s,STEEL,6)
+	var aft := frame*Basis(Vector3.RIGHT,atan2(0.34,top-0.78))
+	var entry := base+frame*Vector3(0,(top+0.78)*0.5,-5.88)*s
+	_box(entry,Vector3(1.84,2.38,0.13)*s,BLACK,aft)
+	_box(entry-aft.z*0.093*s,Vector3(1.62,2.16,0.12)*s,STEEL,aft)
+	for j: float in SIDES:
+		_box(entry+aft*Vector3(-0.74,j*0.64,-0.16)*s,Vector3(0.31,0.19,0.2)*s,RIM,aft)
+		var ladder := entry+aft.x*j*3.25*s
+		for k: float in SIDES:
+			_box(ladder+aft*Vector3(k*0.42,0,-0.17)*s,Vector3(0.08,3.55,0.11)*s,RIM,aft)
+		for i in 8:
+			_box(ladder+aft*Vector3(0,(i-3.5)*0.43,-0.22)*s,Vector3(0.94,0.078,0.085)*s,LIGHT,aft)
+		for i in 3:
+			var seam := base+frame*Vector3(j*(width-0.22)*0.5,roof+0.014,-3.04+i*2.39)*s
+			_box(seam,Vector3(width-0.5,0.039,0.046)*s,RIM)
+	for i in 24:
+		var axis := Vector3.BACK.rotated(Vector3.UP,TAU*i/24.0)
+		var pin := base+(axis*6.37+Vector3.UP*0.54)*s
+		_rod(pin-axis*0.05*s,pin+axis*0.063*s,0.073*s,LIGHT,6)
+	_detail = false
+	for i in count:
+		var root := base + Vector3((i - (count-1)*0.5)*2.93,2.01,5.34*side)*s
+		var muzzle := root + Vector3(0,2.51,16.48*side)*s
+		var tip := muzzle+Vector3(0,0,side*0.13)*s
+		_gun_barrel(root,tip,side,s)
+		_muzzle_offset += (tip-p)/count
 
 func _secondary(p: Vector3, s: float, side: float) -> void:
 	_zone("guns",p+Vector3.UP*1.63*s,Vector3(4.8,3.36,5.07)*s)
-	_drum(p,2.41*s,0.68*s,DARK)
-	_box(p+Vector3.UP*1.67*s,Vector3(4.23,2.11,4.34)*s,STEEL)
-	_box(p+Vector3.UP*2.92*s,Vector3(3.56,0.5,3.88)*s,LIGHT)
+	var frame := Basis(Vector3.UP,PI*0.5*side)
+	var reach := 1.24 if _ally else 1.61
+	var top := 3.04 if _ally else 3.24
+	_gun_turn(p,p+Vector3.UP*0.73*s,s,[
+		[0,2.4],[0.48,2.34,RIM],[0.54,2.17,DARK],[0.73,2.17,BLACK],[0.81,2.4,RIM],[1.0,2.37,STEEL]],12)
+	_gun_casemate(p,frame,s,[
+		[0.59,2.04,2.06,2.02,0.54],[0.79,2.22,2.24,2.22,0.56,RIM],
+		[top-0.21,1.98,reach,2.04,0.52,STEEL],[top-0.15,1.95,reach-0.03,2.01,0.5,DARK],
+		[top,1.81,reach-0.12,1.9,0.48,LIGHT]])
 	for j: float in SIDES:
 		var a := p + Vector3(1.87*side,1.78,j*0.7)*s
-		_rod(a, a+Vector3(5.31*side,1.41,0)*s,0.2*s,DARK,6,0.12*s)
+		var tip := a+Vector3(5.31*side,1.41,0)*s
+		_gun_turn(a.lerp(tip,-0.10),tip,s,[
+			[0,0.49],[0.14,0.51,RIM],[0.25,0.31,BONE if not _ally else STEEL],
+			[0.26,0.24,DARK],[0.45,0.214,RIM],[0.47,0.17,DARK],
+			[0.956,0.123,DARK],[0.965,0.145,RIM],[1.0,0.14,DARK],
+			[1.0,0.081,STEEL],[0.92,0.081,BLACK]],10,true)
+		_detail = true
+		var sight := p+frame*Vector3(1.37*j,top+0.12,-0.55)*s
+		_box(sight,Vector3(0.52,0.35,0.84)*s,RIM,frame)
+		_box(sight+frame.z*0.42*s,Vector3(0.38,0.16,0.098)*s,GLASS,frame)
+		var rack := p+frame*Vector3(j*2.17,1.87,-0.64)*s
+		_box(rack,Vector3(0.34,0.91,1.05)*s,RIM,frame)
+		for i in 3:
+			_box(rack+frame*Vector3(j*0.18,(i-1)*0.245,0)*s,Vector3(0.08,0.097,0.87)*s,LIGHT,frame)
+		_detail = false
+	_detail = true
+	_drum(p+Vector3.UP*(top-0.03)*s,0.69*s,0.12*s,RIM,10)
+	_drum(p+Vector3.UP*(top+0.075)*s,0.58*s,0.087*s,STEEL,10)
+	_detail = false
+
+func _aa_mount(p: Vector3, s: float, side: float) -> void:
+	_zone("aa",p+Vector3.UP*1.14*s, Vector3(4.44,2.44,4.38)*s)
+	var frame := Basis(Vector3.UP,PI*0.5*side)
+	var base := p+Vector3.UP*0.56*s
+	_drum(p,2.05*s,0.39*s,RIM,12)
+	_drum(base-Vector3.UP*0.18*s,1.92*s,0.2*s,DARK,12)
+	# Curved splinter shield with an open rear and a rolled upper lip.
+	var width := 1.85 if _ally else 1.56
+	var height := 1.16 if _ally else 0.94
+	for i in 10:
+		var a := frame*Vector3.BACK.rotated(Vector3.UP,width*(0.2*i-1.0))
+		var b := frame*Vector3.BACK.rotated(Vector3.UP,width*(0.2*(i+1)-1.0))
+		var y := Vector3.UP*height
+		_face(base+a*2.04*s,base+b*2.04*s,base+(y+b*2.04)*s,base+(y+a*2.04)*s,STEEL)
+		_face(base+b*1.94*s,base+a*1.94*s,base+(y+a*1.94)*s,base+(y+b*1.94)*s,RIM)
+		_face(base+(y+a*2.04)*s,base+(y+b*2.04)*s,base+(y+b*1.94)*s,base+(y+a*1.94)*s,LIGHT)
+		if i==0: _face(base+a*1.94*s,base+a*2.04*s,base+(y+a*2.04)*s,base+(y+a*1.94)*s,RIM)
+		if i==9: _face(base+b*2.04*s,base+b*1.94*s,base+(y+b*1.94)*s,base+(y+b*2.04)*s,RIM)
+	_box(p+Vector3.UP*1.07*s,Vector3(1.7,1.07,1.37)*s,RIM,frame)
+	for j in [-1,0,1]:
+		var a := p+Vector3(side*0.4,1.68,j*0.46)*s
+		var tip := a+Vector3(side*2.45,1.45,0)*s
+		_gun_turn(a,tip,s,[
+			[0,0.175],[0.25,0.171,BLACK],[0.27,0.125,RIM],[0.54,0.116,STEEL],
+			[0.57,0.083,RIM],[0.88,0.071,DARK],[1.0,0.11,BLACK],
+			[1.0,0.068,RIM],[0.91,0.053,BLACK]],8,true)
+		_box(a-frame.z*0.42*s,Vector3(0.39,0.45,1.37)*s,DARK,frame*Basis(Vector3.RIGHT,-0.35))
+		_detail = true
+		_box(a+frame*Vector3(0,0.21,-0.68)*s,Vector3(0.28,0.47,0.58)*s,STEEL,frame)
+		_detail = false
+	for j: float in SIDES:
+		var cheek := p+frame*Vector3(j*1.05,1.46,0.39)*s
+		_box(cheek,Vector3(0.36,1.43,0.84)*s,STEEL,frame)
+		_detail = true
+		_rod(cheek+frame.x*j*0.14*s,cheek+frame.x*j*0.25*s,0.33*s,DARK,8)
+		var locker := base+frame*Vector3(j*1.18,0.42,-0.67)*s
+		_box(locker,Vector3(0.58,0.91,0.77)*s,RIM,frame)
+		_box(locker+Vector3.UP*0.47*s,Vector3(0.65,0.11,0.85)*s,LIGHT,frame)
+		_box(cheek+frame*Vector3(0,0.61,0.44)*s,Vector3(0.25,0.17,0.14)*s,GLASS,frame)
+		_detail = false
+
+func _torpedo_bank(side: float) -> void:
+	# Triple launch tubes under the aft director, above the outboard rail.
+	var seat := Vector3(side*_beam*0.398,_height+1.0,_length*0.145)
+	var across := Vector3.RIGHT*side*_beam
+	var metal := Color("637785") if _ally else Color("4a5358")
+	_drum(seat-Vector3.UP*1.04,1.25,1.03,DARK,12,1.17)
+	_box(seat,Vector3(_beam*0.227,0.28,2.9),RIM)
+	for i in range(-1,2):
+		var tube := seat+Vector3(0,0.51,i*0.89)
+		_gun_turn(tube-across*0.107,tube+across*0.123,1.0,[
+			[0,0.384],[0.07,0.384,RIM],[0.09,0.353,DARK],[0.79,0.35,metal],
+			[0.82,0.37,STEEL],[0.938,0.37,metal],[0.94,0.402,LIGHT],
+			[1.0,0.4,RIM],[1.0,0.301,STEEL],[0.92,0.301,BLACK],[0.59,0.3,Color("11181c")]],10,true)
+		_detail = true
+		_rod(tube-across*0.11,tube-across*0.102,0.34,BLACK,8)
+		_detail = false
+	for t: float in [-0.05,0.06]:
+		var clamp_base := seat+across*t
+		_box(clamp_base+Vector3.UP*0.91,Vector3(0.16,0.16,2.81),LIGHT)
+		for j: float in SIDES:
+			_box(clamp_base+Vector3(0,0.51,j*1.36),Vector3(0.16,0.84,0.102),STEEL)
+	_detail = true
+	var cylinder := seat+Vector3(0,1.16,0)
+	_rod(cylinder-across*0.078,cylinder+across*0.075,0.194,DARK,10)
+	_rod(cylinder+across*0.069,cylinder+across*0.082,0.147,COPPER,6)
+	_detail = false
 
 func _scar(p: Vector3, s: float) -> void:
 	_begin("scar",p)
@@ -758,45 +1615,6 @@ func _scar(p: Vector3, s: float) -> void:
 		var dims:=Vector3(rng.randf_range(0.14,0.72),0.15,rng.randf_range(0.58,2.24))*s
 		_box(point,dims,Color("362e28"),rot*Basis(Vector3.RIGHT,rng.randf_range(-0.74,0.74)))
 
-func _turret(z: float, raised: bool, s: float, count: int) -> void:
-	var side := signf(z)
-	var p := Vector3(0,_height,z)
-	var h := 5.4*s if raised else 0.0
-	_begin("guns", p, PI if side > 0 else 0.0)
-	_zone("guns",p+Vector3.UP*(h+5.82*s)*0.5, Vector3(12.53*s,h+5.82*s,13.5*s))
-	_drum(p+Vector3.DOWN*0.15,6.16*s,h+1.26*s,RIM,12)
-	var base := p+Vector3.UP*(h+s)
-	_drum(base,6.32*s,0.67*s,DARK,12)
-	_drum(base+Vector3.UP*0.58*s,6.61*s,3.52*s,STEEL,8,5.92*s)
-	_box(base+Vector3(0,2.3,0.6*side)*s, Vector3(10.63,3.61,10.5)*s, STEEL)
-	_box(base+Vector3(0,4.17,0.61*side)*s, Vector3(10.21,0.29,10.13)*s,LIGHT)
-	_box(base+Vector3(0,2.51,-3.18*side)*s,Vector3(13.11,1.55,2.22)*s, RIM)
-	for j: float in SIDES:
-		_box(base+Vector3(j*5.98,2.72,-2.01*side)*s,Vector3(0.83,0.67,0.4)*s,GLASS)
-		_drum(base+Vector3(j*2.9,4.25,-2.63*side)*s,0.84*s,0.45*s, STEEL,6)
-	for i in count:
-		var root := base + Vector3((i - (count-1)*0.5)*2.93,2.01,5.34*side)*s
-		var muzzle := root + Vector3(0,2.51,16.48*side)*s
-		_rod(root,muzzle,0.58*s,DARK,7,0.36*s)
-		_rod(root,root.lerp(muzzle,0.14),1.07*s,Color("b4ad99"),7,0.67*s)
-		_rod(root.lerp(muzzle,0.12),root.lerp(muzzle,0.37),0.68*s,RIM,7,0.61*s)
-		var tip := muzzle+Vector3(0,0,side*0.13)*s
-		_rod(root.lerp(muzzle,0.96),tip,0.39*s,BLACK,7)
-		_muzzle_offset += (tip-p)/count
-
-func _torpedo_bank(side: float) -> void:
-	# Triple tubes under the aft director, clear of the swivel guns.
-	var seat := Vector3(side*_beam*0.398,_height+1.0,_length*0.145)
-	var across := Vector3.RIGHT*side*_beam
-	_box(seat,Vector3(_beam*0.227,0.28,2.9),RIM)
-	for i in range(-1,2):
-		var tube := seat+Vector3(0,0.51,i*0.89)
-		_rod(tube-across*0.107,tube+across*0.118,0.365,STEEL,8)
-		_rod(tube+across*0.114,tube+across*0.122,0.397,DARK,8)
-		_rod(tube+across*0.122,tube+across*0.123,0.308,BLACK,8)
-	for t in [-0.05,0.06]:
-		_box(seat+across*t+Vector3.UP*0.93,Vector3(0.16,0.16,2.71),LIGHT)
-
 func _surface_ship() -> void:
 	var bb := _style == "battleship"
 	var dd := _style == "destroyer"
@@ -806,29 +1624,26 @@ func _surface_ship() -> void:
 	var top := deck + Vector3.UP*4.41*k
 	var super_len := _length*0.339
 	_after_deck(deck,k,dd)
-	_box(deck+Vector3.UP*2.18*k,Vector3(19.42*s,4.4*k,super_len), _tint)
-	_box(top,Vector3(20.22*s,0.37*k,super_len+0.64),RIM)
+	_deckhouse(deck,k,s,super_len)
+	if bb:
+		_barbette(-0.244*_length,1.0)
+	elif dd:
+		_barbette(0.223*_length,0.344)
+	else:
+		for sign_:float in SIDES: _barbette(sign_*0.225*_length,0.644)
 	_zone("engine",deck+Vector3.UP*2.15*k,Vector3(19.42*s,4.4*k,super_len))
 	for side: float in SIDES:
-		_box(Vector3(side*_beam*0.477,_height+0.13,0), Vector3(0.18,0.34,_length*0.46), LIGHT)
-		_box(Vector3(side*_beam*0.477,_height+0.94,0), Vector3(0.095,0.075,_length*0.46), STEEL)
-		for i in range(-7,8):
-			_box(Vector3(side*_beam*0.477,_height+0.5,i*_length*0.0325),Vector3(0.13,0.96,0.13), STEEL)
 		for z: float in [-0.415,0.395]:
 			var p := Vector3(side*_beam*0.137,_height,z*_length)
-			_drum(p,1.1*k,1.12*k,RIM,7)
-			_drum(p+Vector3.UP*1.09*k,1.25*k,0.26*k,DARK,7)
+			_drum(p,1.31*k,0.39*k,DARK,20)
+			_drum(p+Vector3.UP*0.3*k,1.06*k,0.88*k,STEEL,20,0.79*k)
+			_drum(p+Vector3.UP*1.09*k,1.17*k,0.22*k,RIM,20)
+			_drum(p+Vector3.UP*1.29*k,0.86*k,0.14*k,STEEL,16,0.65*k)
 			if z < 0:
 				_rod(p+Vector3.UP*0.27,p+Vector3(-side*_beam*0.093,1.27,-_length*0.063),0.15*k,BLACK)
 		if not dd:
 			_boat(deck+Vector3(11.87*s,2.41*k,3.5)*Vector3(side,1,1),k)
 			_boat(deck+Vector3(side*11.87*s,2.41*k,15.2*k),k)
-		# Splinter shields and the inclined transition into the upper deck.
-		var shoulder := top+Vector3(side*7.1*s,0,-super_len*0.5)
-		_rod(shoulder,shoulder+Vector3(0,-3.71,-6.11)*k,0.94*k,STEEL,4)
-		for i in range(-4,5):
-			var point := deck+Vector3(side*9.74*s,2.72*k,i*super_len*0.104)
-			_box(point,Vector3(0.15,0.58,1.77)*k,GLASS)
 		for z: float in [-0.28,-0.189,0.189,0.272]:
 			var point := deck+Vector3(side*8.82*s,0.0,z*_length)
 			_box(point+Vector3.UP*0.45*k,Vector3(2.27,0.87,4.16)*k,RIM)
@@ -837,7 +1652,8 @@ func _surface_ship() -> void:
 				_box(point+Vector3(0,1.08,m*0.68)*k,Vector3(1.81,0.11,0.35)*k,DARK)
 	# Sloping after mast, boat derricks and secondary director.
 	var rear := top+Vector3.BACK*_length*0.123
-	_box(rear+Vector3.UP*1.65*k,Vector3(10,3.41,8.4)*k,STEEL)
+	_tower_body(rear,10.6*k,9.42*k,3.28*k,_tint,0.8,0.29*k)
+	_tower_walk(rear+Vector3.UP*3.34*k,11.31*k,9.06*k,k,0.63)
 	_rangefinder(rear+Vector3.UP*3.32*k,0.95*k)
 	for side: float in SIDES:
 		_rod(rear+Vector3(side*3.14,0,0)*k,rear+Vector3(0,17.6,-1.23)*k,0.25*k,STEEL)
@@ -849,18 +1665,7 @@ func _surface_ship() -> void:
 	var floors := 6 if bb else (2 if dd else 4)
 	var tower_height := (floors*2.52+6.61)*k
 	_zone("bridge", bridge+Vector3.UP*tower_height*0.5,Vector3(14.23*k,tower_height,14.57*k))
-	_drum(bridge,6.0*k,5.96*k,_tint,10,5.1*k)
-	for i in floors:
-		var point := bridge + Vector3(0,5.6+2.52*i,i*0.55)*k
-		var extent := 13.07-i*0.82
-		if i == 0 or i == floors-1 or (bb and i==3):
-			_windows(point,extent*k,2.48*k,extent*0.78*k)
-		else:
-			_box(point, Vector3(extent*0.85,2.48,extent*0.73)*k, STEEL)
-		_box(point+Vector3.UP*1.17*k, Vector3(extent+1.81,0.31,extent*0.9)*k,RIM)
-	var high := bridge + Vector3(0,4.37+2.52*floors,(floors-1)*0.55)*k
-	_rangefinder(high, k)
-	_mast(high+Vector3(0,1.1,2.78)*k, k)
+	_tower(bridge,k,floors)
 	_begin("engine",top)
 	for i in range(1 if bb else 2):
 		var pos := top+Vector3.BACK*_length*(-0.027+0.075*i)
@@ -899,9 +1704,20 @@ func _surface_ship() -> void:
 func _after_deck(deck: Vector3, k: float, dd: bool) -> void:
 	var pole := deck+Vector3.BACK*_length*0.485
 	_rod(pole,pole+Vector3.UP*6.6*k,0.144*k,LIGHT,5,0.09*k)
-	var pennant := pole+Vector3(0,5.4,1.77)*k
-	_box(pennant,Vector3(0.08,2.1,3.54)*k,BONE)
-	_rod(pennant-Vector3.RIGHT*0.073,pennant+Vector3.RIGHT*0.073,0.65*k,RED,12)
+	# Small identification ensign with a cambered flying edge.
+	for i in 17:
+		for j in 13:
+			var paint:=BONE
+			if _ally:
+				if j<7 and i<7: paint=Color("2a4669") if i%2==0 or j%2==0 else BONE
+				elif j%2==0: paint=RED
+			elif Vector2((i-8)*0.20,(j-6)*0.157).length()<0.63:
+				paint=RED
+			var a:=pole+Vector3(0.167*sin(i*0.61),6.47-j*0.157-0.017*i,i*0.2)*k
+			var b:=pole+Vector3(0.167*sin((i+1)*0.61),6.47-j*0.157-0.017*(i+1),(i+1)*0.2)*k
+			var down:=Vector3.DOWN*0.157*k
+			_face(a,b,b+down,a+down,paint)
+			_face(b,a,a+down,b+down,paint)
 	if dd:
 		for side: float in SIDES:
 			var base := deck+Vector3(side*1.39,0.46,_length*0.451)

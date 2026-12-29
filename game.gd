@@ -169,7 +169,10 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	cable_geo=ImmediateMesh.new()
 	cable_mesh.mesh=cable_geo
 	cable_mat=StandardMaterial3D.new()
-	cable_mat.albedo_color=Color("302a22")
+	cable_mat.albedo_color=Flight.WIRE_PAINT
+	cable_mat.roughness=0.67
+	cable_mat.metallic=0.14
+	cable_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	world.add_child(cable_mesh)
 	sync_model()
 	look(0.0)
@@ -531,18 +534,42 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 func sync_model():
 	aircraft.transform=Transform3D(f.body,f.p)
 	aircraft.pose(t,f.rpm,f.gear,f.hook,f.flaps,f.roll_cmd,f.pitch_cmd,f.ammo,f.hp)
-	home.model.set_wire(f.cable if f.state in ["wire","parked"] else -1)
+	_sync_wires()
+
+func _sync_wires():
+	var lift:=0.0
+	var pull:=0.0
+	match f.state:
+		"air":
+			# Raise on an approach from astern, even if the pilot forgot the hook.
+			lift=smoothstep(0.0,100.0,f.p.z-home.pos.z)
+		"rollout": lift=1.0
+		"wire","parked":
+			lift=1.0
+			pull=1.0
+		"service":
+			pull=smoothstep(8.5,10.0,f.timer)
+			lift=smoothstep(7.5,8.5,f.timer)
+	var engaged:int=f.cable if pull>0.0 else -1
+	home.model.set_wire(engaged,lift)
 	cable_geo.clear_surfaces()
-	if f.state=="wire" or f.state=="parked":
-		var tip:Vector3 = f.p+f.body*Vector3(0,-1.7,5.85)
-		tip.y=maxf(16.12,tip.y)
-		for side in [-1,1]:
-			var base:Vector3 = home.pos + Vector3(15.9*side,16.12,Flight.WIRES[f.cable])
-			cable_geo.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP,cable_mat)
+	if engaged<0: return
+	var center:Vector3=home.pos+Vector3(0,Flight.WIRE_Y,Flight.WIRES[engaged])
+	var tip:Vector3=center.lerp(f.p+f.hook_eye(),pull)
+	tip.y=maxf(center.y,tip.y)
+	for side in [-1,1]:
+		var base:Vector3=center+Vector3.RIGHT*Flight.PURCHASE_X*side
+		var axis:Vector3=(tip-base).normalized()
+		var lateral:=axis.cross(Vector3.UP).normalized()
+		var up:=lateral.cross(axis)
+		cable_geo.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP,cable_mat)
+		for i in 9:
+			var angle:=TAU*i/8.0
+			var normal:=up*cos(angle)+lateral*sin(angle)
 			for p in [base,tip]:
-				cable_geo.surface_add_vertex(p+Vector3(0.082,0.06,0))
-				cable_geo.surface_add_vertex(p-Vector3(0.082,0.06,0))
-			cable_geo.surface_end()
+				cable_geo.surface_set_normal(normal)
+				cable_geo.surface_add_vertex(p+normal*Flight.WIRE_RADIUS)
+		cable_geo.surface_end()
 
 func _process(d:float):
 	if sim_only: return

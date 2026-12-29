@@ -2,6 +2,14 @@ extends RefCounted
 # SI units, positive heading and bank to starboard. Pitch here is the path angle.
 const HEIGHT = 17.55
 const WIRES = [99.0, 89.0, 79.0, 69.0, 59.0]
+const PURCHASE_X := 15.26
+const WIRE_Y := 16.12
+const WIRE_RADIUS := 0.024
+const WIRE_PAINT := Color("30383b")
+const HOOK_HINGE := Vector3(0,-0.174,4.104)
+const HOOK_EYE := Vector3(0,-0.17,2.035)
+# 0.044 rad ground incidence + hinge offset place the jaw at WIRE_Y.
+const HOOK_DOWN := 0.42741684
 const HEALTH = {"engine":1.0, "left":1.0, "right":1.0, "tail":1.0, "gear":1.0, "hook":1.0, "fuel":1.0, "guns":1.0}
 const FULL = {"gun": 480, "rocket":8, "bomb":2, "torpedo":1}
 var p := Vector3.ZERO
@@ -160,6 +168,11 @@ func point(dx:float, dy:float):
 	target_p = clampf(target_p - dy * 0.00133, -1.16, 1.16)
 	target_p = clampf(target_p, pitch - 0.47, pitch + 0.47)
 
+func hook_eye() -> Vector3:
+	# Both the visible cable and the sweep test use the animated hook jaw.
+	var angle := lerpf(-0.175, HOOK_DOWN, hook)
+	return body * (HOOK_HINGE + HOOK_EYE.rotated(Vector3.RIGHT,angle))
+
 func attitude():
 	var incidence := (0.018 + 0.068 * flaps) * clampf(58.0 / maxf(speed, 35), 0.25, 1.0)
 	# Lift acts normal to the wings. Under load the nose leads the flight
@@ -257,8 +270,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			p.z -= ground_v*d
 			var z:float = p.z - home.pos.z
 			if state == "rollout" and hook>0.92 and hp.hook>0.12 and speed<=65.0:
+				var jaw_z := hook_eye().z
 				for i in WIRES.size():
-					if z0+5.85 >= WIRES[i] and z+5.85 <= WIRES[i]:
+					if z0+jaw_z >= WIRES[i] and z+jaw_z <= WIRES[i]:
 						cable = i
 						state = "wire"
 						notify("挂住第 %d 道阻拦索" % (i+1))

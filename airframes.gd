@@ -1,4 +1,5 @@
 extends Node3D
+const Flight = preload("res://flight.gd")
 ## Original carrier aircraft. SI dimensions, -Z forward. The airfoil tables
 ## control both the external skin and the position of markings on the wings.
 ## All fixed parts share a single draw call. Repeated aircraft reuse meshes.
@@ -107,7 +108,7 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 	for leg in _gear:
 		leg.visible = gear_pos > 0.02
 		leg.rotation.x = -(1.0 - gear_pos) * 1.53
-	_hook.rotation.x = lerpf(-0.175,0.466,hook) if damaged.get("hook", 1.0) > 0 else -0.175
+	_hook.rotation.x = lerpf(-0.175,Flight.HOOK_DOWN,hook) if damaged.get("hook", 1.0) > 0 else -0.175
 	for side in 2:
 		var health: float = damaged.get("left" if side == 0 else "right", 1.0)
 		var deflect := 0.36 * roll_input * (1.0 if side == 0 else -1.0)
@@ -715,7 +716,7 @@ func _landing_gear() -> void:
 		_rod(Vector3(0,0,2.06),Vector3(0,-0.104,2.154),0.052,BLACK)
 		_rod(Vector3(0,-0.104,2.154),Vector3(0,-0.185,2.014),0.057,STEEL)
 		_rod(Vector3(0,-0.185,2.014),Vector3(0,-0.14,1.978),0.044,STEEL)
-	_hook = _part("hook",Vector3(0,-0.174,4.104))
+	_hook = _part("hook",Flight.HOOK_HINGE)
 
 func _stores() -> void:
 	for i in 4:
