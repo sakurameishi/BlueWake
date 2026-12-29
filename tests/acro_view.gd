@@ -133,7 +133,7 @@ func normal_sortie():
 	f.point(60,-30)
 	check(f.stick.x>0 and f.stick.y>0,"mouse displacement on two axes")
 	key(KEY_X)
-	check(f.stick==Vector2.ZERO and f.bank>0.6,"recentre without auto-level")
+	check(f.stick==Vector2.ZERO and f.bank>0.6 and g.drive.leveling,"start gradual leveling without snapping")
 	key(KEY_L)
 	check(not g.guidance,"manual flight blocks landing guidance")
 	f.track=Basis(Vector3.BACK,PI)

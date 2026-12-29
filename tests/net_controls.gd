@@ -49,15 +49,17 @@ func run():
 		var samples:=0
 		var mismatch:=0
 		var held:=false
+		var recover:=false
 		var bank:=0.0
 		var last:=-1
-		while Time.get_ticks_msec()-begin<42200:
+		while Time.get_ticks_msec()-begin<48500:
 			await physics_frame
 			net.poll()
 			watch.poll()
 			if not watch.reason.is_empty() or net.link.peer==null:break
 			if not net.active or watch.slot<=0:continue
 			var f=g.f
+			if g.frames%720==0:print(kind," ",g.frames," ",f.state," height=",roundi(f.p.y)," kmh=",roundi(f.speed*3.6)," pit=",roundi(rad_to_deg(f.pitch))," fuel=",f.power," bank=",roundi(rad_to_deg(f.bank))," stall=",snappedf(f.stall,0.1))
 			var other:=false
 			for plane in net.state.planes:
 				if not plane.bot and not int(plane.id) in [watch.slot,net.link.slot]:other=true
@@ -69,12 +71,20 @@ func run():
 			if f.state=="air" and not active:
 				if f.gear_cmd>0:g.flight_key(KEY_G)
 				if f.flap_cmd>0:g.flight_key(KEY_F)
-				f.target_p=0.31 if f.p.y<325 else 0.0
-				held=f.p.y>320 and f.speed>93 and absf(f.pitch)<0.09
-			if active and (j==0 or down and absf(f.bank)<0.5): held=false
-			key(KEY_5 if j==0 else KEY_A,held)
+				key(KEY_W,f.p.y<242 and f.speed>74 and f.pitch<0.18)
+				held=f.p.y>240 and f.speed>79
+				if held:
+					active=true
+					key(KEY_W,false)
+			if active and down and absf(f.bank)<1.25 and not recover:
+				held=false
+				recover=true
+				var ev:=InputEventKey.new()
+				ev.keycode=KEY_X
+				ev.pressed=true
+				g.pilot.event(ev)
+			key(KEY_E if j==0 else KEY_Q,held)
 			g.pilot.tick(1.0/60)
-			if g.pointer.active or g.maneuver.running:active=true
 			var views:Array=[]
 			if net.state.tick!=last:
 				views.append([0,net.state])
@@ -98,17 +108,18 @@ func run():
 				bank=maxf(bank,absf(plane.b*0.0001))
 				if attitude.y.y< -0.90:down=true
 				if down and attitude.y.y>0.95:level=true
-			if active and not f.manual_flight and not net.local.manual and net.mode_seq<0:
+			if recover and level and not g.drive.leveling and f.manual_flight and net.local.manual and net.mode_seq<0 and absf(f.bank)<0.06 and absf(f.pitch)<0.05:
 				verified=down and level and samples>20 and mismatch==0
 				break
 		key(KEY_SHIFT,false)
-		key(KEY_A,false)
-		key(KEY_5,false)
+		key(KEY_W,false)
+		key(KEY_E,false)
+		key(KEY_Q,false)
 		print(kind," samples=",samples," mismatch=",mismatch," inverted=",down," level=",level," peak=",roundi(rad_to_deg(bank))," confirmed=",verified," ms=",Time.get_ticks_msec()-begin)
 		count+=int(verified)
 		watch.close()
 		net.leave()
 		await process_frame
 	g.free()
-	print("NET ASSIST ",count," / 2")
+	print("NET CONTROLS ",count," / 2")
 	quit(int(count!=2))

@@ -149,7 +149,7 @@ func _heading(ui,mouse:Vector2,focus):
 	var hover:=CLOSE.has_point(mouse)
 	ui.draw_rect(CLOSE,Color("ffdc95") if hover else ui.GOLD)
 	ui.txt(1211,65,"返回飞行",19,ui.INK,ui.bold)
-	ui.txt(1381,64,"O / Esc",16,ui.INK,ui.digits,2)
+	if g.hints.visible:ui.fit(1381,64,88,ui.pair("chart","back"),16,ui.INK,ui.digits,2)
 
 func _arrow(ui,pos:Vector2,angle:float,r:float,c:Color):
 	var tip:=Vector2.UP.rotated(angle)*r
@@ -187,7 +187,7 @@ func _legend(ui):
 	_hull(ui,Vector2(557,135),0,11,ui.ALERT)
 	ui.txt(575,141,"敌舰",15,ui.IVORY)
 	var hint:="悬停查看交战方向  ·  点击敌方目标锁定" if g.ops.id=="fleet" else "悬停查看情报  ·  点击敌方目标锁定"
-	ui.txt(959,141,hint,15,ui.DIM,ui.regular,2)
+	if g.hints.visible:ui.fit(959,141,310,hint,15,ui.DIM,ui.regular,2)
 
 func _paper(ui):
 	ui.draw_rect(MAP,SEA)
@@ -396,7 +396,7 @@ func _readout(ui,obj):
 func _radio(ui):
 	ui.plaque(40,659,938,115,PANE)
 	ui.txt(59,690,"无线电",18,ui.BLUE,ui.bold)
-	ui.txt(59,761,"滚轮翻阅",13,ui.DIM)
+	if g.hints.visible:ui.fit(59,761,78,ui.pair("scroll_up","scroll_down"),13,ui.DIM)
 	for i in 9:
 		var y:float=absf(sin(i*2.1))*11+3
 		ui.line(64+i*6,727-y,64+i*6,727+y,ui.BLUE,2)
@@ -435,14 +435,19 @@ func _orders(ui,mouse:Vector2):
 		var d:Color=ui.INK if active else ui.DIM
 		ui.draw_rect(r,ui.GOLD if active else PANE)
 		ui.draw_rect(r,ui.GOLD if active else ui.GRID,false,1)
-		ui.box(1019,y+16,34,34,ui.INK if active else Color("1e4155"))
-		ui.txt(1036,y+40,str(i+1),20,ui.GOLD if active else ui.BLUE,ui.digits,1)
-		ui.txt(1070,y+27,TITLES[i],18,c,ui.bold)
+		var cap:String=g.hints.key("order"+str(i+1))
+		var left:=1020
+		if not cap.is_empty():
+			var extent:=clampi(ceili(ui.digits.get_string_size(cap,HORIZONTAL_ALIGNMENT_LEFT,-1,15).x)+16,34,93)
+			ui.box(1019,y+16,extent,34,ui.INK if active else Color("1e4155"))
+			ui.fit(1019+extent*0.5,y+40,extent-5,cap,20,ui.GOLD if active else ui.BLUE,ui.digits,1)
+			left=1036+extent
+		ui.txt(left,y+27,TITLES[i],18,c,ui.bold)
 		var hint:String=HINTS[i]
 		if i==2 and g.ops.contact: hint="敌舰位置已确认"
 		elif i==3 and not g.ops.contact: hint="需先侦察，确认敌舰位置"
 		elif i==4: hint="召回空中友机并取消待飞任务"
-		ui.txt(1070,y+51,hint,14,d)
+		ui.fit(left,y+51,1357-left,hint,14,d)
 		ui.line(1369,y+27,1375,y+33,d,1.6)
 		ui.line(1375,y+33,1369,y+39,d,1.6)
 	var goal:="等待侦察"
@@ -454,8 +459,9 @@ func _orders(ui,mouse:Vector2):
 	ui.txt(1020,692,"打击目标",15,ui.DIM)
 	ui.txt(1380,692,goal,17,ui.GOLD,ui.bold,2)
 	ui.line(1020,706,1380,706,ui.GRID)
-	ui.txt(1020,733,"↑↓ 选命令   ←→ 切目标   A 下达   B 返回" if g.pilot.menu_active else "点击敌舰可指定目标，数字键 1–5 下达命令。",15,ui.IVORY)
-	ui.txt(1020,757,"在空 %d 架    /    回收 %d 架次    /    航弹 %d 枚"%[g.airborne_allies(),g.wing.recoveries,g.wing.bombs] if g.combat else "本机离舰后，待命编队开始行动。",15,ui.DIM)
+	if g.hints.visible:
+		ui.fit(1020,733,360,"%s 选令   %s 切目标   %s 下达"%[ui.pair("up","down"),ui.pair("prev_target","next_target"),ui.key("accept")],15,ui.IVORY)
+	ui.txt(1020,757 if g.hints.visible else 749,"在空 %d 架    /    回收 %d 架次    /    航弹 %d 枚"%[g.airborne_allies(),g.wing.recoveries,g.wing.bombs] if g.combat else "编队待命，等待本机离舰。",15,ui.DIM)
 
 func draw(ui) -> void:
 	_fit()

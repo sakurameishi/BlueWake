@@ -89,7 +89,7 @@ func _begin(f):
 	if not f.set_manual(true):return
 	active=true
 	_pitch=aim
-	f.notify("指向横滚  /  松杆收平，R 接管手飞",2.2)
+	f.notify("指向横滚"+("  /  松杆收平，"+f.tips.prefix("mode")+"切换直操" if f.tips!=null and f.tips.visible else ""),2.2)
 
 func _lift(f,rolling:bool)->float:
 	# Project the requested climb onto the current wing normal. As the

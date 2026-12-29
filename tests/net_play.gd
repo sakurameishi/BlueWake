@@ -57,6 +57,7 @@ func run():
 			g.ambience.step(g,1.0/60)
 			if not fired or g.f.state!="air" or net.local.s!="air" or g.f.p.y<30: continue
 			if stage==0:
+				g.drive.reset(false) # Start the explicit transition test in pointer mode.
 				g.flight_key(KEY_R)
 				net._player(net.local)
 				check(g.f.manual_flight and net.mode_seq>net.link.last_input,"pre-send snapshot preserves entry")

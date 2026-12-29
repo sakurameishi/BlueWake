@@ -93,7 +93,7 @@ func deploy(game,scenario:String):
 
 func _brief():
 	var order:="守住" if g.japanese else "攻占"
-	g.ops.radio(order+sector()+"  /  请打击本区敌军，或按 O 调动地面部队、舰炮或空袭。")
+	g.ops.radio(order+sector()+"  /  地面部队与火力支援待命。")
 
 func _commit(at:Vector3,method:String):
 	if committed or phase>=zones.size(): return
@@ -223,7 +223,7 @@ func objective()->String:
 	var action:String=("守住" if g.japanese else "攻占")+sector()
 	var progress:="登陆中"
 	if not committed:
-		progress="打击敌军或 O 下令"
+		progress="打击敌军或"+g.hints.prefix("chart")+"下令"
 	elif wave_ready:
 		var wave:="第 %d/4 波"%push
 		if g.japanese:

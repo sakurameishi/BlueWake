@@ -12,10 +12,12 @@ const DETAILS := ["指向灵敏度","转向灵敏度","飞行灵敏度","过滤�
 const RESET := Rect2(872,674,206,52)
 const CLOSE := Rect2(1093,674,226,52)
 const INVERT := Rect2(119,554,687,72)
+const REBIND := Rect2(872,570,447,56)
 const PANE := Color("0d2839")
 const ACTIVE := Color("15394c")
 
 var g
+var editor
 var mouse_gain := 0.80
 var key_gain := 0.80
 var pad_gain := 0.80
@@ -28,6 +30,7 @@ var _save_error := false
 
 func _init(game):
 	g=game
+	editor=preload("res://binding_editor.gd").new(g)
 	if g.headless: return
 	var cfg:=ConfigFile.new()
 	if cfg.load(CONFIG_PATH)!=OK: return
@@ -99,8 +102,10 @@ func _nudge(direction:int) -> void:
 	elif _focus==4:
 		invert_y=direction>0
 		_pending=true
+	elif _focus==5:
+		_focus=6
 	else:
-		_focus=6 if direction>0 else 5
+		_focus=7 if direction>0 else 6
 
 func _leave() -> void:
 	_save()
@@ -113,88 +118,75 @@ func _confirm() -> void:
 		4:
 			invert_y=not invert_y
 			_pending=true
-		5: restore_defaults()
-		6: _leave()
+		5: editor.open()
+		6: restore_defaults()
+		7: _leave()
 		_: _focus+=1
 
-func _mouse(ev:InputEventMouseButton) -> void:
+func _mouse(ev:InputEventMouseButton) -> bool:
+	if ev.button_index!=MOUSE_BUTTON_LEFT:return false
 	var p:=ev.position
-	if ev.button_index==MOUSE_BUTTON_LEFT:
-		if not ev.pressed:
-			if _drag>=0: _slide(_drag,p.x)
-			_drag=-1
-			_save()
-			return
+	if not ev.pressed:
+		if _drag>=0: _slide(_drag,p.x)
 		_drag=-1
-		if CLOSE.has_point(p):
-			_leave()
-			return
-		if RESET.has_point(p):
-			_focus=5
-			restore_defaults()
-			return
-		if INVERT.has_point(p):
-			_focus=4
-			_confirm()
-			_save()
-			return
+		_save()
+		return true
+	_drag=-1
+	if CLOSE.has_point(p):_focus=7
+	elif RESET.has_point(p):_focus=6
+	elif REBIND.has_point(p):_focus=5
+	elif INVERT.has_point(p):_focus=4
+	else:
 		for i in 4:
 			if not _row(i).has_point(p): continue
 			_focus=i
 			if slider_rect(i).grow(6).has_point(p):
 				_drag=i
 				_slide(i,p.x)
-				return
+				return true
 			for side in [-1,1]:
 				if _step_button(i,side).has_point(p):
 					_nudge(side)
 					_save()
-			return
-	elif ev.pressed and ev.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-		for i in 4:
-			if not _row(i).has_point(p): continue
-			_focus=i
-			_nudge(1 if ev.button_index==MOUSE_BUTTON_WHEEL_UP else -1)
-			_save()
-			return
+			return true
+		return false
+	_confirm()
+	_save()
+	return true
 
 func handle(ev) -> void:
+	if editor.active:
+		editor.handle(ev)
+		return
 	if ev is InputEventMouseMotion:
 		if _drag>=0: _slide(_drag,ev.position.x)
 		return
-	if ev is InputEventMouseButton:
-		_mouse(ev)
-		return
-	if ev is InputEventKey:
-		if not ev.pressed:
-			if _drag<0: _save()
-			return
-		var code:Key=ev.keycode if ev.keycode!=KEY_NONE else ev.physical_keycode
-		if ev.echo and code not in [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT]: return
-		_drag=-1
-		match code:
-			KEY_ESCAPE,KEY_F2: _leave(); return
-			KEY_UP: _focus=posmod(_focus-1,7)
-			KEY_DOWN: _focus=posmod(_focus+1,7)
-			KEY_TAB: _focus=posmod(_focus+(-1 if ev.shift_pressed else 1),7)
-			KEY_LEFT: _nudge(-1)
-			KEY_RIGHT: _nudge(1)
-			KEY_HOME: if _focus<4: _change(_focus,MINIMUM[_focus])
-			KEY_END: if _focus<4: _change(_focus,MAXIMUM[_focus])
-			KEY_R: restore_defaults()
-			KEY_SPACE,KEY_ENTER,KEY_KP_ENTER: _confirm()
-		if not ev.echo: _save()
-	elif ev is InputEventJoypadButton and ev.pressed:
-		_drag=-1
-		match ev.button_index:
-			JOY_BUTTON_B,JOY_BUTTON_START: _leave(); return
-			JOY_BUTTON_DPAD_UP: _focus=posmod(_focus-1,7)
-			JOY_BUTTON_DPAD_DOWN: _focus=posmod(_focus+1,7)
-			JOY_BUTTON_DPAD_LEFT: _nudge(-1)
-			JOY_BUTTON_DPAD_RIGHT: _nudge(1)
-			JOY_BUTTON_A: _confirm()
-			JOY_BUTTON_Y: restore_defaults()
-		_save()
+	# Keep the GUI clickable even when every shortcut has been cleared.
+	if ev is InputEventMouseButton and _mouse(ev):return
+	var action:String=g.keys.action(ev,"settings")
+	if action.is_empty():return
+	_drag=-1
+	match action:
+		"back","settings","resume": _leave(); return
+		"edit_keys": editor.open()
+		"up": _focus=posmod(_focus-1,8)
+		"down": _focus=posmod(_focus+1,8)
+		"tab": _focus=posmod(_focus+(-1 if ev is InputEventKey and ev.shift_pressed else 1),8)
+		"left": _nudge(-1)
+		"right": _nudge(1)
+		"first": if _focus<4: _change(_focus,MINIMUM[_focus])
+		"last": if _focus<4: _change(_focus,MAXIMUM[_focus])
+		"reset": restore_defaults()
+		"accept": _confirm()
+		"scroll_up","scroll_down":
+			if ev is InputEventMouseButton:
+				var target:=-1
+				for i in 4:
+					if _row(i).has_point(ev.position):target=i
+				if target<0:return
+				_focus=target
+			if _focus<4:_nudge(1 if action=="scroll_up" else -1)
+	_save()
 
 func _value(i:int,v:float) -> String:
 	return "%d%%" % roundi(v*100) if i==3 else "%.2f×" % v
@@ -285,23 +277,24 @@ func _pad_monitor(ui) -> void:
 	ui.txt(1314,267,"%d%%" % roundi(filtered.length()*100.0),17,ui.BLUE,ui.digits,2)
 	ui.txt(1046,297,"松开摇杆后，白圈应落在金色死区内。",14,ui.DIM)
 
-func _bindings(ui) -> void:
+func _bindings(ui,mouse:Vector2) -> void:
 	ui.line(872,326,1319,326,ui.GRID)
-	ui.txt(873,358,"飞行按键",19,ui.IVORY,ui.bold)
+	ui.txt(873,358,"常用按键",19,ui.IVORY,ui.bold)
+	ui.txt(1319,357,editor.profile(),15,ui.BLUE,ui.bold,2)
 	var rows:=[
-		["左摇杆","操纵 / 空中按下切换手飞"],
-		["右摇杆  横 / 纵","方向舵 / 油门"],
-		["RT / LT","机炮 / 投放挂载"],
-		["LB / RB","切换挂载"],
-		["A","轮刹、减速 / 跑道落地后按住"],
-		["B / X / Y","改平或回杆 / 轮 / 钩"],
-		["十字键  ↑ / ↓","襟翼 / 下一目标"],
-		["十字键  ← / →","返航导航 / 进场辅助"],
-		["Start / Back","暂停 / 战术图"]]
+		["拉起 / 压低","pitch_up","pitch_down"],
+		["左倾 / 右倾","roll_left","roll_right"],
+		["左舵 / 右舵","yaw_left","yaw_right"],
+		["上一武器 / 下一武器","prev_weapon","next_weapon"],
+		["自动改平 / 切换操纵","level","mode"]]
 	for i in rows.size():
-		var y:=389+i*29
-		ui.txt(873,y,rows[i][0],16,ui.BLUE,ui.bold)
-		ui.txt(1054,y,rows[i][1],16,ui.IVORY)
+		var y:=398+i*35
+		ui.txt(873,y,rows[i][0],16,ui.DIM)
+		for j in 2:
+			var cell:=Rect2(1070+j*128,y-21,121,28)
+			ui.draw_rect(cell,PANE)
+			editor.fit(ui,cell,g.keys.hint(rows[i][j+1]),16,ui.IVORY)
+	_button(ui,mouse,REBIND,5,"自定义键位",g.keys.hint("edit_keys"))
 
 func _button(ui,p:Vector2,r:Rect2,i:int,title:String,keys:String):
 	var focus:=i==_focus
@@ -310,9 +303,12 @@ func _button(ui,p:Vector2,r:Rect2,i:int,title:String,keys:String):
 	ui.draw_rect(r,Color("ffdb8f") if hover else (ui.GOLD if focus else ACTIVE))
 	if not hover and not focus: ui.draw_rect(r,ui.GRID,false,1)
 	ui.txt(r.position.x+18,r.position.y+33,title,18,color,ui.bold)
-	ui.txt(r.end.x-18,r.position.y+32,keys,16,color,ui.digits,2)
+	editor.fit(ui,Rect2(r.end.x-92,r.position.y,82,r.size.y),keys,16,color)
 
 func draw(ui) -> void:
+	if editor.active:
+		editor.draw(ui)
+		return
 	var mouse:Vector2=ui.get_local_mouse_position()
 	ui.box(0,0,1440,810,Color("031525ba"))
 	ui.plaque(74,47,1292,717,Color("081d2bfb"))
@@ -326,9 +322,9 @@ func draw(ui) -> void:
 	for i in 4: _slider(ui,i,mouse)
 	_toggle(ui,mouse)
 	_pad_monitor(ui)
-	_bindings(ui)
+	_bindings(ui,mouse)
 	ui.line(119,651,1319,651,ui.GRID)
-	ui.txt(120,689,"拖动滑块或滚动滚轮调节。键盘与手柄十字键上下选择，左右调节。",16,ui.IVORY)
-	ui.txt(120,718,"Enter / A  确认        R / Y  恢复默认        Esc / B  返回",15,ui.DIM)
-	_button(ui,mouse,RESET,5,"恢复默认","R / Y")
-	_button(ui,mouse,CLOSE,6,"保存并返回","F2 / B")
+	ui.txt(120,689,"拖动滑块微调灵敏度。要更改操纵方式或取消某个按键，选择「自定义键位」。",16,ui.IVORY)
+	ui.fit(120,718,705,"%s  确认        %s  重置本页        %s  返回"%[g.keys.hint("accept"),g.keys.hint("reset"),g.keys.hint("back")],15,ui.DIM)
+	_button(ui,mouse,RESET,6,"重置本页",g.keys.hint("reset"))
+	_button(ui,mouse,CLOSE,7,"保存并返回",g.keys.hint("back"))

@@ -74,7 +74,6 @@ func _line(id:String,hint:String,y:float,secret:=false)->LineEdit:
 	edit.add_theme_stylebox_override("normal",_box(FIELD))
 	edit.add_theme_stylebox_override("read_only",_box(FIELD))
 	edit.add_theme_stylebox_override("focus",_box(Color.TRANSPARENT,GOLD,2))
-	edit.text_submitted.connect(_submitted)
 	add_child(edit)
 	return edit
 
@@ -107,7 +106,7 @@ func setup(game):
 	add_child(_notice)
 	_connect=_button("Connect","加入战斗",Rect2(82,658,516,64),true)
 	_connect.pressed.connect(_request)
-	_back=_button("Back","返回机库      Esc",Rect2(1164,49,204,52))
+	_back=_button("Back","返回机库",Rect2(1164,49,204,52))
 	_back.pressed.connect(func(): back_requested.emit())
 	hide_panel()
 
@@ -147,12 +146,9 @@ func status(message:String,waiting:bool):
 		b.disabled=waiting
 	_connect.disabled=waiting
 	_connect.text="正在连接…" if waiting else "加入战斗"
-	_back.text="取消连接      Esc" if waiting else "返回机库      Esc"
+	_back.text=("取消连接" if waiting else "返回机库")+"    "+_game.keys.hint("back")
 	if waiting: _clear_password()
 	elif not message.is_empty() and is_visible_in_tree(): _secret.grab_focus()
-
-func _submitted(_value:String):
-	_request()
 
 func _request():
 	if not is_visible_in_tree() or _waiting: return
@@ -168,11 +164,23 @@ func _request():
 	status("正在等待服务器响应…",true)
 	connect_requested.emit(address,password,KINDS[_kind],_team)
 
-func _unhandled_key_input(event):
-	if not is_visible_in_tree() or _waiting: return
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
-		get_viewport().set_input_as_handled()
-		_request()
+func route(ev):
+	var act:String=_game.keys.action(ev,"connect")
+	var editing:bool=_address.has_focus() or _secret.has_focus()
+	# While entering a password, printable characters belong to the field.
+	if editing and ev is InputEventKey and ev.unicode>=32 and not ev.ctrl_pressed and not ev.alt_pressed:return
+	if editing and ev is InputEventMouseButton and (act=="back" or act=="accept"):
+		if _secret.get_global_rect().has_point(ev.position) or _address.get_global_rect().has_point(ev.position):return
+	match act:
+		"back":back_requested.emit()
+		"accept":_request()
+		"tab":
+			if not _waiting:
+				if _address.has_focus():_secret.grab_focus()
+				else:_address.grab_focus()
+		_:
+			if not (ev is InputEventKey and ev.keycode in [KEY_ENTER,KEY_KP_ENTER,KEY_TAB,KEY_ESCAPE]):return
+	get_viewport().set_input_as_handled()
 
 func _label(x:float,y:float,value:String,sz:int,color:Color,font:Font,right:=false):
 	if right: x-=font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x
@@ -196,7 +204,7 @@ func _draw():
 	_row(291,"服务器密码","6–80 个字符    /    不保存密码")
 	_row(397,"对战模式","与好友选择相同模式")
 	_row(503,"阵营偏好","服务器将自动平衡人数")
-	_label(82,764,"Tab 切换输入框      /      Enter 连接      /      Esc 返回",16,DIM,_ui.regular)
+	_label(82,764,"%s 切换输入框   /   %s 连接   /   %s 返回"%[_game.keys.hint("tab"),_game.keys.hint("accept"),_game.keys.hint("back")],16,DIM,_ui.regular)
 	_brief()
 
 func _brief():
@@ -205,7 +213,7 @@ func _brief():
 	draw_rect(Rect2(722,474,4,274),GOLD)
 	_label(963,515,"任务简报    /    "+("机场空战" if air else "航母决战"),19,GOLD,_ui.bold)
 	_label(963,560,"击落敌机得 1 分，先到 20 分获胜。" if air else "从己方航母起飞，击沉敌方航母。",19,IVORY,_ui.bold)
-	var rows:=["10 分钟到时，得分高的一方获胜。","跑道接地后按住 B 制动，停稳换机。"] if air else ["掩护本舰，拦截来袭的攻击机。","返舰时放下起落架、襟翼和尾钩并挂索。"]
+	var rows:=["10 分钟到时，得分高的一方获胜。","接地后按住 %s 制动，停稳换机。"%_game.keys.hint("brake") if _game.keys.hint("brake")!="未绑定" else "接地后制动，停稳换机。"] if air else ["掩护本舰，拦截来袭的攻击机。","返舰时放下起落架、襟翼和尾钩并挂索。"]
 	for i in 2: _label(963,599+i*31,rows[i],17,DIM,_ui.regular)
 	draw_line(Vector2(751,666),Vector2(1338,666),GRID)
 	_label(753,714,"安全降落停稳",17,DIM,_ui.regular)

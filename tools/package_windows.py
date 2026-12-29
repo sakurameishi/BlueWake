@@ -48,13 +48,13 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.10.0-test.1")
+    cli.add_argument("--version", default="0.11.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
     exe = options.godot.resolve(strict=True)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9a-zA-Z.-]+)?", options.version):
-        cli.error("Expected a version such as 0.10.0-test.1")
+        cli.error("Expected a version such as 0.11.0-test.1")
     if exe.stem.endswith("_console") or exe.with_suffix(".pck").exists():
         cli.error("Provide a standalone Godot Windows x64 editor executable without a companion PCK")
     dest = options.output.resolve()
@@ -102,7 +102,9 @@ def main():
                               ("sortie_state", "SORTIE STATE "), ("wing_ai", "WING AI "),
                               ("handling", "HANDLING "), ("rudder", "RUDDER "),
                               ("acro", "ACRO "), ("acro_view", "ACRO VIEW "), ("acro_demo", "ACRO DEMO "),
-                              ("pointer_roll", "POINTER ROLL "), ("acro_assist", "ACRO ASSIST "), ("sea_campaign", "SEA CAMPAIGN "),
+                              ("bindings", "BINDINGS "), ("binding_editor", "BINDING EDITOR "),
+                              ("direct_flight", "DIRECT FLIGHT "), ("hint_policy", "HINT POLICY "),
+                              ("pointer_roll", "POINTER ROLL "), ("sea_campaign", "SEA CAMPAIGN "),
                               ("flight_surfaces", "FLIGHT SURFACES "), ("crash", "CRASH "), ("naval", "NAVAL "),
                               ("audio", "AUDIO "), ("engine", "ENGINE "), ("ambience", "AMBIENCE "),
                               ("surface", "SURFACE "), ("fleet", "FLEET PASS"),

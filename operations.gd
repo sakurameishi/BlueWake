@@ -14,14 +14,14 @@ const BRIEF := {
 	"training":"修正航迹，挂住阻拦索并停稳"
 }
 const HINT := {
-	"iwo":"O 打开陆战图，指挥装甲推进，呼叫舰炮开辟通道。",
+	"iwo":"打开陆战图指挥装甲推进，呼叫舰炮开路。",
 	"okinawa":"房屋和石墙会阻挡射击。炸开缺口，改变地面交火。",
-	"strike":"击沉航母后拦截反击。按 O 再按 4 派机接力轰炸。",
-	"defend":"亲自击中敌机，或按 O 再按 1 调度截击。注意低空雷击机。",
-	"escort":"跟紧蓝色双菱形，或按 O 再按 2 派护航队领航。",
-	"recon":"飞入搜索区或按 O 再按 3 引导侦察。发现航母后可派机攻击。",
+	"strike":"击沉航母后拦截反击，可派机接力轰炸。",
+	"defend":"亲自截击或派遣巡逻队，注意低空雷击机。",
+	"escort":"跟紧蓝色双菱形，或派护航队领航。",
+	"recon":"飞入搜索区或派侦察机，确认航母后再攻击。",
 	"fleet":"可直袭每支编队的旗舰。先命中或下令，舰炮将协同攻击。",
-	"training":"按 H 放尾钩，可用 L 修正下滑线。挂索停稳即评分。"
+	"training":"放下尾钩，沿下滑线进场。挂索停稳即评分。"
 }
 const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"六架轰炸机全部撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
 var g
@@ -78,6 +78,17 @@ func _init(game, code:String):
 	if g.headless: _rng.seed=194508
 	else: _rng.randomize()
 
+func briefing_hint(code:String)->String:
+	if code=="training":
+		return "%s 放尾钩，%s 接通进场辅助。挂索停稳即评分。"%[g.keys.hint("hook"),g.keys.hint("ils")]
+	var order:int={"strike":4,"defend":1,"escort":2,"recon":3}.get(code,0)
+	var cap:String=g.hints.command(order) if order>0 else (g.hints.key("chart") if code=="iwo" else "")
+	return HINT[code]+("   "+cap if not cap.is_empty() else "")
+
+func _order_hint(order:int)->String:
+	var cap:String=g.hints.command(order)
+	return "" if cap.is_empty() else "  ·  "+cap
+
 func radio(text:String):
 	if g.mode=="flying": g.ambience.radio(g.sound)
 	if messages.size()>=40: messages.pop_front()
@@ -128,7 +139,7 @@ func deploy():
 		g.new_enemy("fighter",Vector3(890,510,-4780),PI,-1)
 		g.wing.launch_escort_mission()
 		survivors=2
-		radio("远征队  /  三批双机，跟队领航或按 O 再按 2 指派护航。")
+		radio("远征队  /  三批双机待命，跟队领航或指派护航。")
 	else:
 		g.add_ship("battleship",false,origin+Vector3(-1010,0,400),-0.09)
 		g.add_ship("cruiser",false,origin+Vector3(970,0,450),-0.12)
@@ -173,19 +184,19 @@ func objective()->String:
 	var count:="%d/%d"%[stage,STAGES]
 	match id:
 		"defend":
-			if _awaiting_patrol: return "低飞越舰确认安全或 O → 1"
+			if _awaiting_patrol: return "低飞越舰或派机巡逻"+_order_hint(1)
 			if wave==0: return BRIEF[id]
-			if not engaged: return "第 %d/8 波  ·  截击敌机或 O → 1"%wave
+			if not engaged: return "第 %d/8 波  ·  截击或派机"%wave+_order_hint(1)
 			if threat_count>0: return "第 %d/8 波  ·  来袭 %d 架"%[wave,threat_count]
 			if wave<RAID_TIMES.size(): return "防空巡逻  ·  下波约 %d 秒"%ceili(RAID_TIMES[wave]-run_time)
 			return "守住母舰  ·  来袭弹药尚未解除"
 		"escort":
-			if not escort_released: return "第 %s 批  ·  跟队领航或 O → 2"%count
+			if not escort_released: return "第 %s 批  ·  领航或派机"%count+_order_hint(2)
 			if dropped==0 and not g.flagship.sinking: return "第 %s 批  ·  掩护轰炸机 %d/2"%[count,survivors]
 			return "第 %s 批  ·  护回至少一架"%count
 		"recon":
-			if not contact: return "第 %s 区  ·  抵近侦察或 O → 3"%count
-	return "%s  ·  击沉%s航母  ·  可 O → 4"%[count,GROUP_NAMES[stage-1]]
+			if not contact: return "第 %s 区  ·  侦察敌舰"%count+_order_hint(3)
+	return "%s  ·  击沉%s航母"%[count,GROUP_NAMES[stage-1]]+_order_hint(4)
 
 func direct(order:String,target):
 	# Only accepted player orders reach here. A cancelled airborne attack
@@ -260,7 +271,7 @@ func _relief():
 			g.raids._patrol(g,origin,i)
 	if not g.navigate:g.selected=recommended()
 	if id=="recon":
-		radio("情报组  /  新搜索区已标出。飞近确认或按 O 再按 3 引导侦察机。")
+		radio("情报组  /  新搜索区已标出，等待目视确认。")
 	elif id!="escort":
 		radio("指挥舰  /  "+GROUP_NAMES[stage-1]+"编队抵达。预备机已补充，可返舰换机或派出攻击队。")
 	g.f.notify(objective(),5)
@@ -372,7 +383,7 @@ func _escort():
 			survivors=2
 			_relief()
 			g.wing.launch_escort_mission()
-			radio("远征队  /  第 %d 批就绪。跟队领航或 O → 2 派机护送。"%stage)
+			radio("远征队  /  第 %d 批就绪，等待领航或护送。"%stage)
 	elif survivors==0:
 		g.f.fail("远征队的两架轰炸机均已损失")
 	elif survivors<2 and not _handed_over:
@@ -394,7 +405,7 @@ func _recon():
 				observed=true
 			elif not _contacted_by_scout:
 				_contacted_by_scout=true
-				radio("信天翁  /  发现疑似编队。按 O 再按 3 指示辨认，或亲自飞近至 1,800 米。")
+				radio("信天翁  /  发现疑似编队，请派机辨认或抵近至 1,800 米。")
 	if not observed: return
 	contact=true
 	if g.flagship.sinking:
@@ -403,7 +414,7 @@ func _recon():
 		return
 	if not g.navigate: g.selected=g.flagship
 	radio(("长机" if spotted_self else "侦察队")+"  /  发现敌航母，目标坐标已传送。")
-	g.f.notify("敌舰队已定位  /  按 O 派遣攻击队",6)
+	g.f.notify("敌舰队已定位"+_order_hint(4),6)
 
 func tick(d:float):
 	radio_left=maxf(0,radio_left-d)

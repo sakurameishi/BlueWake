@@ -12,8 +12,18 @@ const EPS:=0.004
 class TestControls:
 	extends "res://controls.gd"
 	var pad:=Vector2.ZERO
-	func joy_id()->int: return -1
-	func read_pad()->Vector2: return stick(pad)
+	func joy_id()->int: return 0
+
+class TestBindings:
+	extends "res://bindings.gd"
+	func pad(id:String,_device:int)->float:
+		var raw:Vector2=g.controls.pad
+		match slot(id,2):
+			-200:return maxf(0,-raw.x)
+			-201:return maxf(0,raw.x)
+			-202:return maxf(0,-raw.y)
+			-203:return maxf(0,raw.y)
+		return 0.0
 
 var g
 var checks:=0
@@ -239,6 +249,8 @@ func run():
 	g.sim_only=true
 	root.add_child(g)
 	g.controls=TestControls.new(g)
+	g.keys=TestBindings.new(g)
+	g.keys.preset(true) # This suite exercises pointer deflections on the classic layout.
 	for jp in [false,true]:
 		g.japanese=jp
 		nation="JP" if jp else "US"

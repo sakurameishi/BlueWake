@@ -1,14 +1,15 @@
 extends RefCounted
-# Paused menus use edge-triggered button events. Analogue axes are sampled
-# once per physics step, so key repeat and frame rate cannot change response.
-const BUTTONS = {
-	JOY_BUTTON_START:KEY_ESCAPE, JOY_BUTTON_BACK:KEY_O,
-	JOY_BUTTON_B:KEY_X, JOY_BUTTON_X:KEY_G, JOY_BUTTON_Y:KEY_H,
-	JOY_BUTTON_DPAD_UP:KEY_F, JOY_BUTTON_DPAD_DOWN:KEY_TAB,
-	JOY_BUTTON_DPAD_LEFT:KEY_N, JOY_BUTTON_DPAD_RIGHT:KEY_L,
-	JOY_BUTTON_LEFT_STICK:KEY_J, JOY_BUTTON_RIGHT_STICK:KEY_V
+# These codes address the simulator's internal command handlers. Physical
+# inputs are resolved only by bindings.gd, including all held controls.
+const COMMAND={
+	"brake":KEY_B,"gear":KEY_G,"flaps":KEY_F,"hook":KEY_H,"mode":KEY_R,
+	"level":KEY_X,"gunsight":KEY_0,"rocket":KEY_1,"bomb":KEY_2,"torpedo":KEY_3,
+	"view":KEY_V,"zoom":KEY_C,"nav":KEY_N,"ils":KEY_L,"assist":KEY_Y,
+	"sight_minus":KEY_BRACKETLEFT,"sight_plus":KEY_BRACKETRIGHT,"target":KEY_TAB,
+	"loadout":KEY_J,"deck_loadout":KEY_J,"info":KEY_I,"chart":KEY_O,"pause":KEY_F1,"leave_flight":KEY_ESCAPE,
+	"lesson_exit":KEY_ESCAPE,"lesson_pause":KEY_F1,"lesson1":KEY_1,"lesson2":KEY_2,"lesson3":KEY_3,"demo":KEY_P,"demo_pause":KEY_SPACE,"retry":KEY_T
 }
-const WEAPONS = ["rocket","bomb","torpedo"]
+const WEAPONS:=["rocket","bomb","torpedo"]
 var g
 var cursor:=0
 var menu_active:=false
@@ -17,70 +18,153 @@ func _init(game):
 	g=game
 
 func press(code:int):
-	var up:=code==JOY_BUTTON_DPAD_UP
-	var down:=code==JOY_BUTTON_DPAD_DOWN
-	var confirm:=code==JOY_BUTTON_A
-	menu_active=true
-	if g.mode=="chart":
-		if g.land!=null:
-			if code==JOY_BUTTON_RIGHT_STICK:
-				g.chart.key(KEY_V)
-				return
-			if g.chart.inspect_site:
-				g.chart.reset_view()
-				return
-		if code in [JOY_BUTTON_BACK,JOY_BUTTON_START,JOY_BUTTON_B]:
-			g.close_chart()
-		elif up or down: cursor=posmod(cursor+(-1 if up else 1),6 if g.land!=null else 5)
-		elif confirm: g.chart.key(KEY_1+cursor)
-		elif code in [JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
-			if g.land!=null: g.chart.cycle(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
-			else: g.pick(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)
-		elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
-			g.chart.scroll=clampi(g.chart.scroll+(1 if code==JOY_BUTTON_LEFT_SHOULDER else -1),0,maxi(0,g.ops.messages.size()-3))
+	var ev:=InputEventJoypadButton.new()
+	ev.button_index=code
+	ev.pressed=true
+	if g.mode=="controls":g.controls.handle(ev)
+	else:event(ev)
+
+func context()->String:
+	if g.mode=="chart":return "inspect" if g.land!=null and g.chart.inspect_site else "chart"
+	if g.mode=="flying":
+		if g.online!=null and g.online.active:return "leaving" if g.online.leaving else "online"
+		if g.school.active:return "demo" if g.school.demo.playing else "lesson"
+		return "flying"
+	if g.mode=="victory":return "result"
+	if g.mode in ["hangar","crash","pause"]:return g.mode
+	return "menu"
+
+func event(ev):
+	var ctx:=context()
+	var net=g.online
+	if ev is InputEventMouseMotion or ev is InputEventMouseButton:menu_active=false
+	elif ev is InputEventJoypadButton:menu_active=true
+	if ev is InputEventMouseMotion:
+		if ctx=="inspect":
+			if g.keys.down("chart_select",g.controls.joy_id()):
+				var drag=ev.duplicate()
+				drag.button_mask=MOUSE_BUTTON_MASK_LEFT
+				g.chart.orbit_event(drag)
+		elif ctx in ["flying","online","lesson"] and not g.drive.active and not g.guidance and not g.rear:
+			var sensitivity:float=g.controls.mouse_gain*(0.42 if g.zoom else 1.0)
+			g.pointer.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if g.controls.invert_y else 1))
 		return
-	if g.mode=="crash":
-		if confirm or code==JOY_BUTTON_START: g.crash.skip()
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index==MOUSE_BUTTON_LEFT and ctx in ["hangar","pause","menu","result"]:
+		var button:int=g.ui.button_at(ev.position)
+		if button>=0:
+			g.choose(button)
+			return
+	var route:String=("online_deck" if ctx=="online" else "deck") if ctx in ["flying","online"] and g.f.state=="deck" else ctx
+	var act:String=g.keys.action(ev,route)
+	if act.is_empty():return
+	if ctx=="leaving":
+		if act=="back":net.leaving=false
+		elif act=="accept":net.leave()
+		return
+	if ctx=="online":
+		if act in ["leave_flight","pause"]:
+			net.leaving=true
+			net.roster=false
+			return
+		if act=="chart":
+			net.roster=not net.roster
+			return
+		if act=="flight_settings":
+			g.f.notify("联机对局持续进行，请回机库调整操纵设置")
+			return
+		if g.f.state in ["dead","queued"] or net.state.winner>=0:return
+	if ctx=="crash":
+		if act in ["back","accept"]:g.crash.skip()
+		return
+	if g.mode=="flying" and g.f.state=="service":return
+	match act:
+		"settings","flight_settings":
+			g.open_controls()
+			return
+		"sound":
+			g.sound.toggle()
+			g.ambience.reset()
+			return
+		"quality":
+			g.low_spec=not g.low_spec
+			g.get_viewport().msaa_3d=Viewport.MSAA_DISABLED if g.low_spec else Viewport.MSAA_2X
+			for child in g.sky.get_children():
+				if child is DirectionalLight3D:child.shadow_enabled=not g.low_spec
+			g.f.notify("轻量画质" if g.low_spec else "标准画质")
+			return
+	if g.mode=="chart":
+		_chart(act,ev,ctx=="inspect")
 		return
 	if g.mode!="flying":
-		var slots:Array=[0,1,2,3,4,9,10,11,12,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
-		if up or down: cursor=slots[posmod(slots.find(cursor)+(-1 if up else 1),slots.size())]
-		elif code==JOY_BUTTON_Y: g.open_controls()
-		elif g.mode=="hangar" and code in [JOY_BUTTON_X,JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]: g.flip_side()
-		elif confirm: g.choose(cursor)
-		elif code in [JOY_BUTTON_B,JOY_BUTTON_START]:
-			if g.mode=="pause": g.resume_game()
-			elif g.mode=="victory": g.choose(0)
-			elif g.mode in ["lost","clear","reserve"]: g.restart(false,true)
+		_menu(act)
 		return
-	if g.school!=null and g.school.active:
-		match code:
-			JOY_BUTTON_START: g.flight_key(KEY_ESCAPE)
-			JOY_BUTTON_BACK: g.school.retry()
-			JOY_BUTTON_Y: g.school.watch()
-			JOY_BUTTON_A: g.school.pause_demo()
-			JOY_BUTTON_LEFT_SHOULDER: g.school.switch_lesson(posmod(g.school.number-2,3)+1)
-			JOY_BUTTON_RIGHT_SHOULDER: g.school.switch_lesson(g.school.number%3+1)
-			JOY_BUTTON_B: g.f.operate(KEY_X,g.home)
-			JOY_BUTTON_RIGHT_STICK: g.flight_key(KEY_V)
-		return
-	if code==JOY_BUTTON_B and (g.pointer.active or g.maneuver.running):
-		g.flight_key(KEY_X)
-		return
-	if code==JOY_BUTTON_LEFT_STICK and g.f.state=="air":
-		g.flight_key(KEY_R)
-		return
-	if confirm:
-		g.f.operate(KEY_B,g.home)
-	elif code in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
-		if g.f.runway: return
-		g.cockpit.sight.gun=false
-		var i:=WEAPONS.find(g.war.weapon)
-		g.war.weapon=WEAPONS[posmod(i+(1 if code==JOY_BUTTON_RIGHT_SHOULDER else -1),3)]
-	elif code in BUTTONS: g.flight_key(BUTTONS[code])
+	match act:
+		"wheel_up","wheel_down": g.f.power=clampf(g.f.power+(0.05 if act=="wheel_up" else -0.05),0,1)
+		"next_weapon","prev_weapon":cycle_weapon(1 if act=="next_weapon" else -1)
+		"next_lesson","prev_lesson":g.school.switch_lesson(posmod(g.school.number+(-2 if act=="prev_lesson" else 0),3)+1)
+		_:
+			if act in COMMAND:g.flight_key(COMMAND[act])
 
-# Throttle and pedals share the right stick. A tiny horizontal drift
-# while at full throttle should not displace a mouse heading command.
+func _menu(act:String):
+	var slots:Array=[0,1,2,3,4,9,10,11,12,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
+	if act.begins_with("mission"):
+		g.choose(slots[int(act.right(1))-1])
+		return
+	match act:
+		"up","down":
+			menu_active=true
+			cursor=slots[posmod(slots.find(cursor)+(-1 if act=="up" else 1),slots.size())]
+		"accept": g.choose(cursor if cursor in slots else 0)
+		"side":g.flip_side()
+		"online":g.choose(11)
+		"school":g.choose(12)
+		"training":g.choose(5)
+		"exit":g.choose(6)
+		"restart":g.choose(1)
+		"hangar":g.restart(false,true)
+		"resume","back":
+			if g.mode=="pause":g.resume_game()
+			elif g.mode=="victory":g.choose(0)
+			elif g.mode!="hangar":g.restart(false,true)
+
+func _chart(act:String,ev,inspecting:bool):
+	if act in ["back","exit_inspect"] and inspecting:
+		g.chart.reset_view()
+	elif act in ["chart","back","resume"]:g.close_chart()
+	elif act=="inspect":g.chart.key(KEY_V)
+	elif act in ["scroll_up","scroll_down"]:
+		var up:=act=="scroll_up"
+		if inspecting:
+			var wheel:=InputEventMouseButton.new()
+			wheel.pressed=true
+			wheel.button_index=MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
+			g.chart.orbit_event(wheel)
+		else:g.chart.scroll=clampi(g.chart.scroll+(1 if up else -1),0,maxi(0,g.ops.messages.size()-3))
+	elif not inspecting:
+		if act.begins_with("order"):g.chart.key(KEY_1+int(act.right(1))-1)
+		elif act=="chart_select":g.chart.click(ev.position if ev is InputEventMouseButton else g.ui.get_local_mouse_position())
+		elif act=="reset_target":g.chart.key(KEY_R)
+		elif act in ["up","down"]:
+			menu_active=true
+			cursor=posmod(cursor+(-1 if act=="up" else 1),6 if g.land!=null else 5)
+		elif act=="accept":g.chart.key(KEY_1+cursor)
+		elif act in ["prev_target","next_target"]:
+			var direction:=-1 if act=="prev_target" else 1
+			if g.land!=null:g.chart.cycle(direction)
+			else:g.pick(direction)
+
+func cycle_weapon(step:int):
+	var i:=WEAPONS.find(g.war.weapon)
+	for n in range(1,WEAPONS.size()+1):
+		var w:String=WEAPONS[posmod(i+step*n,WEAPONS.size())]
+		if g.f.runway and w!="rocket" or g.land!=null and w=="torpedo":continue
+		if g.f.ammo[w]>0:
+			g.cockpit.sight.gun=false
+			g.war.weapon=w
+			return
+	g.f.notify("挂载已用尽",1.2)
+
+# Preserve the radial response for both physical sticks after rebinding.
 func right_axes(raw:Vector2)->Vector2:
 	return Vector2(g.controls.stick(Vector2(raw.x,0)).x,g.controls.stick(Vector2(0,raw.y)).y)
 
@@ -88,55 +172,39 @@ func pedal_axis(left:bool,right:bool,stick:float)->float:
 	return clampf((float(right)-float(left))*g.controls.key_gain+stick*g.controls.pad_gain,-1.6,1.6)
 
 func tick(d:float):
-	if g.school!=null and g.school.active and g.school.demo.playing:
+	if g.school.active and g.school.demo.playing:
 		g.school.demo.advance(g,d)
 		return
+	var k=g.keys
 	var id:int=g.controls.joy_id()
 	var right:=Vector2.ZERO
-	var brake:=Input.is_key_pressed(KEY_B)
-	var shoot:=Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-	var drop:=Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_key_pressed(KEY_SPACE)
+	var stick:=Vector2.ZERO
 	if id>=0:
-		right=right_axes(Vector2(Input.get_joy_axis(id,JOY_AXIS_RIGHT_X),Input.get_joy_axis(id,JOY_AXIS_RIGHT_Y)))
-		shoot=shoot or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT)>0.38
-		drop=drop or Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT)>0.38
-		brake=brake or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
-	var boost:=Input.is_key_pressed(KEY_SHIFT) or right.y< -0.95
-	if g.guidance and boost: g.wave_off()
-	var throttle:=clampf(float(Input.is_key_pressed(KEY_W))-float(Input.is_key_pressed(KEY_S))-right.y,-1,1)
-	var keys:=Vector2(float(Input.is_key_pressed(KEY_D))-float(Input.is_key_pressed(KEY_A)),float(Input.is_key_pressed(KEY_DOWN))-float(Input.is_key_pressed(KEY_UP)))
-	var axes:Vector2=g.steering(keys,g.controls.read_pad())
-	var rudder:=pedal_axis(Input.is_key_pressed(KEY_Q),Input.is_key_pressed(KEY_E),right.x)
-	g.rear=Input.is_key_pressed(KEY_Z)
-	if g.school!=null and g.school.active:
-		shoot=false
-		drop=false
-	if g.school==null or not g.school.active:
-		var special:=0
-		if Input.is_key_pressed(KEY_4):special=1
-		elif Input.is_key_pressed(KEY_5):special=2
-		elif Input.is_key_pressed(KEY_6):special=3
-		var disabled:bool=g.online!=null and g.online.active and (g.online.leaving or g.online.state.winner>=0 or (not g.headless and not g.get_window().has_focus()))
-		if disabled:
-			special=0
-			if g.maneuver.running:g.maneuver.cancel()
-		if g.maneuver.update(d,special,axes.x):
-			axes=g.maneuver.axes
-			boost=g.maneuver.boost
-			brake=false
-			rudder=0
-			throttle=0
-			shoot=false
-			drop=false
-		elif g.maneuver.charge>0:
-			axes=Vector2.ZERO
-			rudder=0
-		else:
-			axes=g.pointer.step(d,axes,rudder)
-	if g.f.manual_flight and not g.maneuver.running and not g.pointer.active:
-		# Moving an axis on a physical control takes that axis back from the mouse.
-		if absf(axes.x)>0.01: g.f.stick.x=0
-		if absf(axes.y)>0.01: g.f.stick.y=0
+		right=right_axes(Vector2(k.pad("yaw_right",id)-k.pad("yaw_left",id),k.pad("throttle_down",id)-k.pad("throttle_up",id)))
+		stick=g.controls.stick(Vector2(k.pad("roll_right",id)-k.pad("roll_left",id),k.pad("pitch_down",id)-k.pad("pitch_up",id)))
+	var brake:bool=k.down("brake",id)
+	var shoot:bool=not g.school.active and k.down("shoot",id)
+	var drop:bool=not g.school.active and k.down("drop",id)
+	var boost:bool=k.down("boost",id)
+	var throttle:=clampf(float(k.held("throttle_up"))-float(k.held("throttle_down"))-right.y,-1,1)
+	if g.guidance and (boost or throttle>0.9):g.wave_off()
+	var axes:Vector2=g.steering(Vector2(float(k.held("roll_right"))-float(k.held("roll_left")),float(k.held("pitch_down"))-float(k.held("pitch_up"))),stick)
+	var rudder:=pedal_axis(k.held("yaw_left"),k.held("yaw_right"),right.x)
+	g.rear=k.down("rear",id)
+	if not g.school.active:
+		# At rotation a digital pull would ask for several times the lift
+		# available. Ease the first few seconds of elevator travel according
+		# to airspeed, with full travel restored as the aircraft departs.
+		var f=g.f
+		if g.drive.active and f.state=="air" and f.since_launch<12.0 and f.p.y<170.0 and axes.y<0.0:
+			var margin:=pow(f.speed/f._one_g_speed(),2)-1.0
+			var authority:=clampf(margin*0.26,0.035,1.0)
+			axes.y*=lerpf(authority,1.0,maxf(smoothstep(8.0,12.0,f.since_launch),smoothstep(95.0,170.0,f.p.y)))
+		axes=g.drive.step(d,axes,rudder)
+		if not g.drive.active:axes=g.pointer.step(d,axes,rudder)
+	if g.f.manual_flight and not g.pointer.active and not g.drive.active:
+		if absf(axes.x)>0.01:g.f.stick.x=0
+		if absf(axes.y)>0.01:g.f.stick.y=0
 		axes=Vector2(axes.x+g.f.stick.x,axes.y-g.f.stick.y).clamp(Vector2(-1,-1),Vector2.ONE)
 	if g.guidance:
 		axes=Vector2.ZERO
@@ -145,9 +213,8 @@ func tick(d:float):
 	if g.online!=null and g.online.active:
 		g.online.tick(d,throttle,axes.x,rudder,-axes.y,boost,brake,shoot,drop)
 		return
-	if g.guns_safe:
-		g.guns_safe=shoot or drop
+	if g.guns_safe:g.guns_safe=shoot or drop
 	else:
-		if shoot: g.war.shoot()
-		if drop: g.war.drop()
+		if shoot:g.war.shoot()
+		if drop:g.war.drop()
 	g.simulate(d,throttle,axes.x,rudder,-axes.y,boost,brake)

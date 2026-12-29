@@ -27,7 +27,6 @@ var controls
 var pilot
 var school
 var pointer
-var maneuver
 var previous_mode:="hangar"
 var japanese:=false
 var wreckage
@@ -79,6 +78,9 @@ var smoke_t := 0.0
 var low_spec := false
 var rear := false
 var show_info := true
+var keys
+var drive
+var hints
 var headless := DisplayServer.get_name()=="headless"
 var cable_mesh:MeshInstance3D
 var cable_geo:ImmediateMesh
@@ -86,11 +88,13 @@ var cable_mat:StandardMaterial3D
 
 func _ready():
 	seed(194503)
+	hints=preload("res://hint_policy.gd").new(self)
+	drive=preload("res://direct_flight.gd").new(self)
+	keys=preload("res://bindings.gd").new(self)
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
 	school=preload("res://acro_school.gd").new(self)
 	pointer=preload("res://pointer_roll.gd").new(self)
-	maneuver=preload("res://acro_assist.gd").new(self)
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
@@ -135,7 +139,8 @@ func flip_side():
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
 	pointer.reset()
-	maneuver.reset()
+	drive.reset(not keys.classic and not drill and not menu)
+	if not menu:hints.begin(drill)
 	school.active=false
 	school.demo.playing=false
 	_level_return=false
@@ -180,6 +185,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	home=add_ship("carrier",true,Vector3.ZERO,0)
 	flagship=null
 	f=Flight.new()
+	f.tips=hints
 	f.japanese=japanese
 	if online!=null and online.active: online.prepare()
 	f.respot(home,drill)
@@ -197,7 +203,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 		f.p += Vector3(44,12,0)
 		f.hook=0
 		f.hook_cmd=0
-		f.notify("训练  /  先按 H 放尾钩，再向左修正，或按 L 接通进场辅助",8)
+		f.notify("训练  /  "+hints.prefix("hook")+"放尾钩，向左修正或用 "+hints.prefix("ils")+"进场辅助",8)
 	aircraft=Frame.new()
 	world.add_child(aircraft)
 	aircraft.build("player",japanese)
@@ -391,9 +397,9 @@ func finish_crash():
 
 func replace_aircraft():
 	pointer.reset()
-	maneuver.reset()
 	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
 	reserves-=1
+	drive.reset(not keys.classic)
 	# Keep the pilot object (AI targets refer to it), battle clocks, ordnance,
 	# unit damage, existing wrecks, capture progress and all combat credits.
 	sound.reset_scene()
@@ -418,10 +424,12 @@ func replace_aircraft():
 	resume_game()
 	sync_model()
 	look(0)
-	f.notify("替补机已就位  /  B 松开轮刹，Shift 全油门起飞",5)
+	f.notify("替补机已就位"+("  /  "+hints.prefix("brake")+"松开轮刹，"+hints.prefix("throttle_up")+"加油门起飞" if hints.visible else ""),5)
 	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else "战斗继续，另有一架备用。"))
 
 func _finish_service():
+	pointer.reset()
+	drive.reset(not keys.classic)
 	# Keep the battle, pilot credit, remaining lives and old projectiles.
 	# AI targeting the pilot retains its Flight reference.
 	apply_loadout()
@@ -437,7 +445,7 @@ func _finish_service():
 	guidance=false
 	navigate=false
 	selected=ops.recommended()
-	f.notify("新机就位  /  满油满弹，按 B 松开轮刹",4)
+	f.notify("新机就位  /  满油满弹"+("  ·  "+hints.prefix("brake")+"松开轮刹" if hints.visible else ""),4)
 
 func _resolve_sortie(old:Vector3,d:float,contact:Array):
 	if f.state=="dead":
@@ -496,7 +504,7 @@ func choose(i:int):
 		elif i==1:
 			pilot.cursor=0
 			resume_game()
-			f.notify("胜利已记录  /  返舰挂索，按 Esc 可直接结算",6)
+			f.notify("胜利已记录  /  自选返舰",4)
 	elif mode=="reserve":
 		if i==0: replace_aircraft()
 		elif i==1: restart(false,true)
@@ -505,78 +513,14 @@ func choose(i:int):
 		elif i==1: restart(false,true)
 
 func _input(ev):
-	if headless and sim_only: return
-	if online!=null and online.handle(ev): return
-	if mode=="flying" and f.state=="service": return
+	if headless and sim_only:return
 	if mode=="controls":
 		controls.handle(ev)
 		return
-	if mode=="chart" and land!=null and chart.orbit_event(ev): return
-	if ev is InputEventJoypadButton:
-		if ev.pressed and ev.device==controls.joy_id(): pad_button(ev.button_index)
+	if mode=="connect":
+		online.lobby.route(ev)
 		return
-	if mode=="crash":
-		if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode in [KEY_ESCAPE,KEY_ENTER,KEY_KP_ENTER]: crash.skip()
-		return
-	if ev is InputEventMouseMotion or ev is InputEventMouseButton: pilot.menu_active=false
-	if mode=="flying" and (school.active and school.demo.playing or maneuver.running) and (ev is InputEventMouseMotion or ev is InputEventMouseButton):return
-	if ev is InputEventMouseMotion and mode=="flying":
-		if not guidance and not rear:
-			var sensitivity:float=controls.mouse_gain*(0.42 if zoom else 1.0)
-			pointer.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if controls.invert_y else 1))
-	if ev is InputEventMouseButton and ev.pressed:
-		if mode=="chart":
-			if ev.button_index==MOUSE_BUTTON_LEFT: chart.click(ev.position)
-			if ev.button_index==MOUSE_BUTTON_WHEEL_UP: chart.scroll=mini(chart.scroll+1,maxi(0,ops.messages.size()-3))
-			if ev.button_index==MOUSE_BUTTON_WHEEL_DOWN: chart.scroll=maxi(0,chart.scroll-1)
-			return
-		if mode!="flying" and ev.button_index==MOUSE_BUTTON_LEFT:
-			choose(ui.button_at(ev.position))
-		elif mode=="flying":
-			if ev.button_index==MOUSE_BUTTON_WHEEL_UP: f.power=minf(f.power+0.05,1)
-			if ev.button_index==MOUSE_BUTTON_WHEEL_DOWN: f.power=maxf(f.power-0.05,0)
-	if not (ev is InputEventKey and ev.pressed and not ev.echo): return
-	var key=ev.keycode
-	if key==KEY_F2:
-		open_controls()
-		return
-	if key==KEY_P and mode=="hangar":
-		flip_side()
-		return
-	if key==KEY_F3:
-		low_spec=not low_spec
-		get_viewport().msaa_3d=Viewport.MSAA_DISABLED if low_spec else Viewport.MSAA_2X
-		for child in sky.get_children():
-			if child is DirectionalLight3D: child.shadow_enabled=not low_spec
-		f.notify("轻量画质" if low_spec else "标准画质")
-		return
-	if key==KEY_M:
-		sound.toggle()
-		ambience.reset()
-		return
-	if mode=="chart":
-		if land!=null and key==KEY_ESCAPE and chart.inspect_site: chart.reset_view()
-		elif key in [KEY_ESCAPE,KEY_O]: close_chart()
-		else: chart.key(key)
-		return
-	if mode=="hangar" and key in [KEY_6,KEY_7,KEY_8,KEY_9]:
-		choose(9+key-KEY_6)
-		return
-	if mode=="hangar" and key>=KEY_1 and key<=KEY_5:
-		choose(key-KEY_1)
-		return
-	if mode!="flying":
-		match key:
-			KEY_ENTER,KEY_KP_ENTER: choose(0)
-			KEY_T: if mode=="hangar": choose(5)
-			KEY_R: if mode in ["pause","victory"]: choose(1)
-			KEY_ESCAPE:
-				if mode=="pause": resume_game()
-				elif mode=="victory": choose(0)
-				elif mode!="hangar": restart(false,true)
-			KEY_BACKSPACE: if mode=="pause": restart(false,true)
-		return
-	flight_key(key)
+	pilot.event(ev)
 
 func flight_key(key:int):
 	if school.active:
@@ -595,24 +539,22 @@ func flight_key(key:int):
 			KEY_F1: pause_game()
 			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
 		return
-	if maneuver.running and key in [KEY_R,KEY_X]:
-		maneuver.cancel()
+	if key==KEY_R:
+		drive.toggle()
 		return
-	if maneuver.running and key in [KEY_G,KEY_F,KEY_H,KEY_L]:
-		f.notify("按 X 接管飞机后再操作",1.3)
-		return
-	if pointer.active and key in [KEY_R,KEY_X]:
-		if key==KEY_X:pointer.level()
-		else:
-			pointer.reset()
-			f.notify("已接管手飞",1.5)
+	if key==KEY_X and (pointer.active or drive.active):
+		if drive.active:
+			guidance=false
+			f.stick=Vector2.ZERO
+			drive.level()
+		else:pointer.level()
 		return
 	if online!=null and online.active and not (key==KEY_L and f.manual_flight) and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
 		KEY_0:
 			cockpit.sight.gun=true
-			f.notify("机炮瞄具  /  左键开火，挂载选择保持不变",1.9)
+			f.notify("机炮瞄具"+("  /  "+hints.prefix("shoot")+"开火" if hints.visible else ""),1.9)
 		KEY_Y: cockpit.sight.switch_assist(self)
 		KEY_BRACKETLEFT,KEY_BRACKETRIGHT: cockpit.sight.adjust(self,1 if key==KEY_BRACKETRIGHT else -1)
 		KEY_ESCAPE,KEY_F1: pause_game()
@@ -624,8 +566,6 @@ func flight_key(key:int):
 			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
 		KEY_C: zoom=not zoom
-		KEY_R:
-			if f.set_manual(not f.manual_flight): guidance=false
 		KEY_L: toggle_ils()
 		KEY_1: war.weapon="rocket"
 		KEY_2: war.weapon="bomb"
@@ -651,13 +591,13 @@ func toggle_ils():
 		f.notify("进场辅助  /  从舰尾 0.3–2.7 km 向北对正，空速 155–310 km/h",5)
 		return
 	if f.gear_cmd!=1 or f.flap_cmd!=1 or f.hook_cmd!=1:
-		f.notify("进场前请放下起落架 G、襟翼 F 和尾钩 H",4)
+		f.notify("进场前放下 "+hints.prefix("gear")+"起落架、"+hints.prefix("flaps")+"襟翼和 "+hints.prefix("hook")+"尾钩",4)
 		return
 	ops.assisted=true
 	guidance=true
 	navigate=true
 	selected=home
-	f.notify("进场辅助接通  /  L 交还操纵 · Shift 复飞")
+	f.notify("进场辅助接通"+("  /  "+hints.prefix("ils")+"交还操纵 · "+hints.prefix("throttle_up")+"复飞" if hints.visible else ""))
 
 func assist(_d:float):
 	var q:Vector3 = f.p-home.pos

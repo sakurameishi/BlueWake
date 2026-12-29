@@ -106,6 +106,7 @@ var message_time := 0.0
 
 # The velocity frame has no horizon constraint. Its -Z axis follows the
 # flight path. Lift follows the rolled wing normal and gravity stays vertical.
+var tips
 var manual_flight := false
 var track := Basis.IDENTITY
 var stick := Vector2.ZERO
@@ -120,12 +121,12 @@ func _reset_stick():
 func set_manual(enabled:bool)->bool:
 	if enabled==manual_flight: return true
 	if state!="air":
-		notify("离地后按 R 切换手飞")
+		notify("离地后可以切换操纵方式")
 		return false
 	if enabled:
 		track=Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank)
 		load_g=clampf(cos(pitch)/maxf(0.35,cos(bank)),0.0,2.8)
-		notify("手飞  /  A D 压杆   ↑ 拉杆   ↓ 推杆   X 回中",3.0)
+		notify("手动操纵",3.0)
 	else:
 		if absf(pitch)>0.84 or absf(bank)>0.85 or stall>0.15 or absf(roll_rate)>0.7 or speed<_one_g_speed()*1.1:
 			notify("仍在手飞  /  先卸载、加速并将机翼和机头带回水平",2.2)
@@ -609,7 +610,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 					return
 			elif state == "rollout":
 				_sweep_wire(jaw_before,p-_deck_origin+hook_eye())
-			if not runway and state == "rollout" and z < 52 and z0 >= 52: notify("漏索！按住 Shift 全油门复飞",5.0)
+			if not runway and state == "rollout" and z < 52 and z0 >= 52: notify("漏索！立即全油门复飞",5.0)
 			if state in ["deck","rollout"]:
 				var rotate:bool
 				if runway:
@@ -634,7 +635,8 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 					p.y += 0.01
 					vel = forward()*speed
 					since_launch = 0
-					notify(("离地" if runway else "离舰")+"  /  G 收轮   F 收襟翼   X 改平",5)
+					if tips!=null and tips.visible:
+						notify(("离地" if runway else "离舰")+"  /  "+tips.prefix("gear")+"收轮   "+tips.prefix("flaps")+"收襟翼   "+tips.prefix("level")+"改平",5)
 		elif state == "wire":
 			ground_v = move_toward(ground_v,0,19.0*d)
 			p.z -= ground_v*d
@@ -656,7 +658,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				hook_cmd = 0
 			if is_zero_approx(timer):
 				respot(home)
-				notify("新机就位  /  松开轮刹后可再次起飞")
+				notify("新机就位  /  满油满弹")
 				return
 		if not was_rolling and state in ["wire","parked","service"]:
 			_ride(d,ground_v)
@@ -734,6 +736,6 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				brakes = runway and airbrake
 				_ride(elapsed,ground_v)
 				if runway: notify("接地后按住轮刹，停稳换机",5.0)
-				elif hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！按住 Shift 立即复飞",5.0)
+				elif hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！立即全油门复飞",5.0)
 			return
 	if p.y <= 1.35: die("撞入海面")

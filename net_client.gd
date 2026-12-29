@@ -84,35 +84,6 @@ func leave():
 		g.capture()
 	g.pilot.cursor=11
 
-func handle(ev)->bool:
-	if not active and g.mode!="connect": return false
-	var key:=0
-	if ev is InputEventKey and ev.pressed and not ev.echo: key=ev.keycode
-	if ev is InputEventJoypadButton and ev.pressed:
-		if ev.button_index==JOY_BUTTON_START: key=KEY_ESCAPE
-		if ev.button_index==JOY_BUTTON_A: key=KEY_ENTER
-	if not active:
-		if key==KEY_ESCAPE: leave()
-		return true
-	if leaving:
-		if key in [KEY_ENTER,KEY_KP_ENTER]: leave()
-		elif key==KEY_ESCAPE: leaving=false
-		return true
-	if key==KEY_F2:
-		g.f.notify("联机对局持续进行，请回机库调整操纵设置")
-		return true
-	if key==KEY_ESCAPE:
-		leaving=true
-		roster=false
-		return true
-	if key in [KEY_F1,KEY_O]:
-		roster=not roster
-		return true
-	if g.f.state in ["dead","queued"] or state.winner>=0:
-		if ev is InputEventJoypadButton and ev.pressed and ev.button_index==JOY_BUTTON_BACK: roster=not roster
-		return true
-	return false
-
 func command(key:int)->bool:
 	if key==KEY_O or key==KEY_F1:
 		roster=not roster
@@ -311,8 +282,8 @@ func _player(r):
 	if not fresh: _watch_mode()
 	if fresh:
 		generation=int(r.gen)
-		g.maneuver.reset()
 		g.pointer.reset()
+		g.drive.reset(not g.keys.classic)
 		f.respot(g.home)
 		f.message_time=0
 		f.power=r.power*0.001
@@ -330,7 +301,7 @@ func _player(r):
 		tx=0
 		if g.f.runway: g.pick()
 		else: g.selected=g.flagship
-		if r.land>0 and r.s=="deck": f.notify("新机就位  /  满油满弹，按 B 松开轮刹",3)
+		if r.land>0 and r.s=="deck": f.notify("新机就位  /  满油满弹"+("  ·  "+g.hints.prefix("brake")+"松开轮刹" if g.hints.visible else ""),3)
 	var target:=Wire.vec(r.p)
 	var snap:bool=fresh or f.state!=r.s or f.p.distance_to(target)>14 or r.s!="air"
 	if not fresh:
@@ -502,7 +473,10 @@ func draw_status(ui):
 	var detail:String="先得 20 分    %02d  ·  %02d"%[state.score[team],state.score[1-team]]
 	if not air: detail="航母   我方 %d%%    敌方 %d%%"%[ceili(state.ships[team].hp/10.0),ceili(state.ships[1-team].hp/10.0)]
 	ui.txt(52,91,detail,19,ui.IVORY,ui.bold)
-	ui.txt(52,120,"击落 %d   损失 %d     O 战绩    Esc 退出"%[local.k,local.d],15,ui.DIM)
+	var record:="击落 %d   损失 %d"%[local.k,local.d]
+	if not g.hints.key("chart").is_empty():record+="    "+g.hints.prefix("chart")+"战绩"
+	if not g.hints.key("leave_flight").is_empty():record+="    "+g.hints.prefix("leave_flight")+"退出"
+	ui.fit(52,120,300,record,15,ui.DIM)
 
 func draw_overlay(ui):
 	var ended:bool=state.winner>=0
@@ -523,7 +497,8 @@ func draw_overlay(ui):
 	if roster or ended:
 		ui.plaque(268,202,904,381,Color("071d2af5"))
 		ui.txt(307,248,"飞行队战绩   /   第 %d 局"%state.round,24,ui.GOLD,ui.bold)
-		ui.txt(1130,246,"O  收起     /     Esc  退出",16,ui.DIM,ui.regular,2)
+		if g.hints.visible:
+			ui.fit(1130,246,390,g.hints.prefix("chart")+"收起     /     "+g.hints.prefix("leave_flight")+"退出",16,ui.DIM,ui.regular,2)
 		for j in 2:
 			var side:=team if j==0 else 1-team
 			var x:=306+j*446
@@ -540,9 +515,9 @@ func draw_overlay(ui):
 				ui.txt(x+359,y,"%02d   /   %02d"%[a.k,a.d],18,ui.IVORY,ui.digits,2)
 	if leaving:
 		title="退出本局？"
-		prompt="Enter / A 确认退出    ·    Esc / Start 继续飞行"
+		prompt="%s 确认退出    ·    %s 继续飞行"%[g.keys.hint("accept"),g.keys.hint("back")]
 	if not title.is_empty():
 		var y:=608 if roster or ended else 295
 		ui.plaque(444,y,552,126,Color("071d2af2"))
 		ui.txt(720,y+50,title,28,ui.GOLD,ui.bold,1)
-		ui.txt(720,y+93,prompt,18,ui.IVORY,ui.regular,1)
+		ui.fit(720,y+93,510,prompt,18,ui.IVORY,ui.regular,1)

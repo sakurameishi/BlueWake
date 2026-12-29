@@ -146,6 +146,7 @@ func check_controls():
 	menu_button(JOY_BUTTON_B)
 	check(g.mode=="flying","close settings with gamepad")
 	var f=g.f
+	g.drive.reset(false) # Verify the pointer preset independently of direct controls.
 	var up:=Vector2(0.25,-0.5)
 	var pad:Vector2=g.steering(Vector2.ZERO,up)
 	var keys:Vector2=g.steering(up,Vector2.ZERO)

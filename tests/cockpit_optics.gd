@@ -144,10 +144,10 @@ func guns():
 	check(not opt.has_mark,"distant aircraft does not retain previous lead")
 	var housing:Vector3=opt.drum.global_position
 	var eye:Vector3=g.cam.global_position
-	press(KEY_C)
+	press(g.keys.slot("zoom",0))
 	check(g.zoom and g.cam.fov<40 and not opt.active_scope and eye.distance_to(g.cam.global_position)>0.03 and
 			housing.distance_to(opt.drum.global_position)<0.001,"eye moves towards fixed reflector in zoom")
-	press(KEY_C)
+	press(g.keys.slot("zoom",0))
 
 func rockets():
 	g.selected=null
@@ -169,7 +169,7 @@ func bombs():
 	check(g.war.weapon=="bomb" and not opt.active_scope and is_equal_approx(opt.impact.y,g.flagship.height),
 			"selected flight deck sets bomb reference plane")
 	var deck:Vector3=opt.impact
-	press(KEY_C)
+	press(g.keys.slot("zoom",0))
 	check(opt.active_scope and opt.eyepiece.is_visible_in_tree() and not opt.get_node("Combiner").visible,
 			"C selects the downward bomb telescope")
 	var ray:Vector3=(deck-g.cam.position).normalized()
@@ -181,7 +181,7 @@ func bombs():
 	g.look(0)
 	check(absf(opt.impact.y-0.1)<0.01 and opt.impact.z<deck.z,"sea-level solution replaces deck solution")
 	manual(2)
-	press(KEY_C)
+	press(g.keys.slot("zoom",0))
 	check(not opt.active_scope and not opt.eyepiece.visible and opt.get_node("Combiner").visible,
 			"C returns to forward glass")
 
@@ -217,7 +217,7 @@ func torpedoes():
 
 func views():
 	channel(2)
-	press(KEY_C)
+	press(g.keys.slot("zoom",0))
 	g.rear=true
 	g.look(0)
 	check(not g.cockpit.visible and not opt.active_scope and not opt.eyepiece.visible,"rear view closes telescope")

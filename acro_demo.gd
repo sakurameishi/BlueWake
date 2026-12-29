@@ -23,20 +23,27 @@ func setup(number:int,japanese:bool):
 	rows.clear()
 	total=0
 	if number==1:
-		add(360,"Shift  +  ↑","全油门，平稳拉起",true,true,false)
-		add(480,"Shift","松开 ↑，保持油门过顶",true,false,false)
-		add(540,"Shift  +  ↑","再拉起，带回原航向",true,true,false)
+		add(360,"全油门，平稳拉起",true,true,false)
+		add(480,"松开拉杆，保持油门过顶",true,false,false)
+		add(540,"再拉起，带回原航向",true,true,false)
 	else:
-		add(78,"↑","先抬头，留出改平高度",false,true,false)
+		add(78,"先抬头，留出改平高度",false,true,false)
 		if number==2:
-			add(294 if jp else 324,"D","松开 ↑，向右压杆",false,false,true)
+			add(294 if jp else 324,"松开拉杆，向右压杆",false,false,true)
 		else:
-			add(264 if jp else 294,"↑  +  D","保持 ↑，同时向右压杆",false,true,true)
-	add(SETTLE,"全部松开","收平机翼，稳住航向",false,false,false)
+			add(264 if jp else 294,"继续拉杆，同时向右压杆",false,true,true)
+	add(SETTLE,"收平机翼，稳住航向",false,false,false)
 
-func add(ticks:int,keys:String,action:String,boost:bool,pull:bool,roll:bool):
-	rows.append({"start":total,"ticks":ticks,"keys":keys,"action":action,"boost":boost,"pull":pull,"roll":roll})
+func add(ticks:int,action:String,boost:bool,pull:bool,roll:bool):
+	rows.append({"start":total,"ticks":ticks,"action":action,"boost":boost,"pull":pull,"roll":roll})
 	total+=ticks
+
+func chord(keys,row:Dictionary)->String:
+	var parts:=PackedStringArray()
+	if row.boost:parts.append(keys.hint("boost" if keys.classic else "throttle_up"))
+	if row.pull:parts.append(keys.hint("pitch_up"))
+	if row.roll:parts.append(keys.hint("roll_right"))
+	return "全部松开" if parts.is_empty() else "  +  ".join(parts)
 
 func index(at:int)->int:
 	for i in rows.size():
@@ -55,6 +62,7 @@ func advance(game,dt:float):
 		game.school.passed=false
 
 func draw(ui):
+	var keys=ui.g.keys
 	var done:=frame>=total
 	var step:=index(frame)
 	var r:Dictionary=rows[step]
@@ -73,21 +81,24 @@ func draw(ui):
 		var c:Color=ui.GOLD if active else (ui.GOOD if done or i<step else ui.DIM)
 		if active:ui.box(49,y,419,39,Color("a5c4c91f"))
 		ui.txt(60,y+26,"%02d"%(i+1),16,c,ui.digits)
-		ui.txt(100,y+26,v.keys,18,c,ui.bold)
+		ui.fit(100,y+26,252,chord(keys,v),18,c,ui.bold)
 		ui.txt(455,y+26,"%.1f 秒"%(v.ticks/float(HZ)),17,c,ui.bold,2)
 	ui.line(54,265,463,265,ui.GRID)
-	var sub:="看机头越过地平线，留意空速" if lesson==1 else ("向左练习时，把 D 换成 A" if lesson==2 else "和轴滚的区别在于滚转时仍按住 ↑")
-	ui.txt(54,300,sub,17,ui.IVORY)
+	var sub:="看机头越过地平线，留意空速"
+	if lesson==2:sub="向左练习时，把 %s 换成 %s"%[ui.key("roll_right"),ui.key("roll_left")]
+	elif lesson==3:sub="桶滚时继续按住 %s 拉杆"%ui.key("pitch_up")
+	ui.fit(54,300,410,sub,17,ui.IVORY)
 	ui.plaque(195,640,1050,145,Color("061b28ee"))
-	ui.txt(220,680,"按 T 亲自练习" if done else r.keys,26,ui.GOLD,ui.bold)
+	ui.fit(220,680,236,ui.key("retry")+"  亲自练习" if done else chord(keys,r),26,ui.GOLD,ui.bold)
 	ui.txt(472,679,("教练已改平" if observed else "演示结束") if done else r.action,20,ui.IVORY,ui.bold)
 	ui.txt(1218,679,"%.1f / %.1f 秒"%[frame/float(HZ),total/float(HZ)] if done else "还剩 %.1f 秒"%remain,20,ui.BLUE,ui.bold,2)
 	ui.box(220,698,998,8,ui.GRID)
 	ui.box(220,698,998.0*elapsed/r.ticks,8,ui.GOOD if done else ui.GOLD)
-	var next:="T  重置到练习起点"
+	var next:String=ui.key("retry")+"  重置到练习起点"
 	if step+1<rows.size():
 		var v:Dictionary=rows[step+1]
-		next="下一步    %s    /    %.1f 秒"%[v.keys,v.ticks/float(HZ)]
-	ui.txt(220,744,next,17,ui.IVORY,ui.bold)
-	ui.txt(1218,744,"空格  %s      P  重播      T  练习      V  视角"%("继续" if paused else ("重播" if done else "暂停")),16,ui.BLUE,ui.bold,2)
-	ui.txt(720,772,"1 / 2 / 3  切换演示     ·     手柄 A 暂停，Y 重播，Back 练习     ·     Esc 返回机库",15,ui.DIM,ui.regular,1)
+		next="下一步    %s    /    %.1f 秒"%[chord(keys,v),v.ticks/float(HZ)]
+	ui.fit(220,744,420,next,17,ui.IVORY,ui.bold)
+	var caption:="继续" if paused else ("重播" if done else "暂停")
+	ui.fit(1218,744,543,"%s %s      %s 重播      %s 练习      %s 视角"%[ui.key("demo_pause"),caption,ui.key("demo"),ui.key("retry"),ui.key("view")],16,ui.BLUE,ui.bold,2)
+	ui.fit(720,772,976,"%s / %s  切换演示     ·     %s  上一课 / 下一课     ·     %s  返回机库"%[ui.pair("lesson1","lesson2"),ui.key("lesson3"),ui.pair("prev_lesson","next_lesson"),ui.key("lesson_exit")],15,ui.DIM,ui.regular,1)

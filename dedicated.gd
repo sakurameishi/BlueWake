@@ -29,7 +29,7 @@ func _initialize():
 		printerr("UDP bind failed: ",error_string(err))
 		quit(3)
 		return
-	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.10.0-test.1")
+	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.11.0-test.1")
 
 func accept_peer(id:int):
 	var nonce:=rng.generate_random_bytes(24).hex_encode()

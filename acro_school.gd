@@ -72,7 +72,7 @@ func lesson(i:int):
 	f.hook_cmd=0
 	f.ammo=Flight.RUNWAY_AMMO.duplicate()
 	f.speed=140 if number==1 else 122
-	f.power=0.85
+	f.power=1.0 if number==1 else 0.85
 	f.rpm=f.power
 	f.vel=f.forward()*f.speed
 	f.since_launch=20
@@ -111,7 +111,7 @@ func tick(d:float):
 	var f=g.f
 	if f.state!="air":
 		passed=false
-		result="飞行结束，按 T 重新入场"
+		result="飞行结束"
 		return
 	if not result.is_empty(): return
 	if not started:
@@ -160,26 +160,30 @@ func tick(d:float):
 
 func hints()->Array:
 	var f=g.f
-	if not result.is_empty():return [result,"按 T 再试，或按 1 / 2 / 3 切换课目"]
-	if f.p.y<450: return ["高度不足，停止滚转，先收平机翼","留足改出空间，按 T 可回到初始高度"]
+	var caps=g.keys
+	var pull:String=caps.hint("pitch_up")
+	var rolls:String=caps.hint("roll_left")+" 或 "+caps.hint("roll_right")
+	var full:String=caps.hint("boost" if caps.classic else "throttle_up")
+	if not result.is_empty():return [result,"%s 重试，或 %s / %s / %s 换课"%[caps.hint("retry"),caps.hint("lesson1"),caps.hint("lesson2"),caps.hint("lesson3")]]
+	if f.p.y<450: return ["高度不足，停止滚转，先收平机翼","留足改出空间，%s 回到初始高度"%caps.hint("retry")]
 	if f.stall>0.16: return ["接近失速，减小拉杆量","待速度恢复后再逐渐加大杆量"]
 	if number==1:
 		return [
-			["保持机翼水平，按 Shift 加满油门","速度接近 500 km/h，按 ↑ 平顺拉起"],
+			["保持机翼水平，%s 推满油门"%full,"速度接近 500 km/h，按 %s 平顺拉起"%pull],
 			["用升降舵向上拉出垂直弧线","仰角快到 70° 时将拉杆量减至一半"],
-			["倒飞时仍向座舱上方拉，保持正过载","轻拉约三四成，键盘可间歇点按 ↑"],
-			["俯冲可按 S 收油，过垂直后加大拉杆","接近地平线时逐渐松 ↑，别拉过头"],
+			["倒飞时仍向座舱上方拉，保持正过载","轻拉约三四成，可间歇点按 %s"%pull],
+			["俯冲可用 %s 收油，过垂直后拉杆"%caps.hint("throttle_down"),"接近地平线时逐渐松开 %s"%pull],
 			["沿进场方向改出，恢复水平","稳定半秒，坡度和俯仰都要足够小"]][stage]
 	if number==2:
 		return [
-			["约 440 km/h，先点按 ↑ 抬头 10°","松开升降舵，给滚转预留掉高空间"],
-			["按住 A 或 D，沿机身纵轴滚转","保持机头朝前，尽量少带升降舵"],
-			["倒飞时机头会下沉，可轻推 ↓","继续同向压杆，留意机头和地平线"],
-			["距滚平还差约 15° 时松开 A 或 D","有滚转惯性，必要时短按反向键"],
+			["约 440 km/h，点按 %s 抬头 10°"%pull,"松开升降舵，给滚转预留掉高空间"],
+			["按住 %s，沿机身纵轴滚转"%rolls,"保持机头朝前，尽量少带升降舵"],
+			["倒飞时机头会下沉，轻推 %s"%caps.hint("pitch_down"),"继续同向压杆，留意机头和地平线"],
+			["距滚平还差约 15° 时松开 %s"%rolls,"有滚转惯性，必要时短按反向键"],
 			["滚平后修正俯仰，回到原航向","稳住半秒，尽量减小航迹偏移"]][stage]
 	return [
-		["约 440 km/h，按 ↑ 抬头 15° 至 20°","为绕轴飞行建立上升航迹"],
-		["继续拉杆，同时按住 A 或 D 滚转","让机头在侧面划弧，别只转机身"],
+		["约 440 km/h，按 %s 抬头 15° 至 20°"%pull,"为绕轴飞行建立上升航迹"],
+		["继续拉杆，同时按住 %s 滚转"%rolls,"让机头在侧面划弧，别只转机身"],
 		["倒飞过顶仍需带杆，观察侧移","保持同向滚转，机头应绕回原航向"],
 		["沿弧线下降，逐渐松开升降舵","机翼将要滚平前回杆，防止滚过头"],
 		["反向短压副翼收平，修正航向","稳住半秒，检查是否拉出空间弧线"]][stage]
@@ -200,11 +204,11 @@ func draw(ui):
 	ui.txt(441,114,"%03d°"%roundi(absf(rad_to_deg(angle))),22,ui.IVORY,ui.digits,2)
 	for i in 5:
 		ui.box(55+78*i,132,73,5,tint if i<=stage else ui.GRID)
-	ui.txt(54,174,info[0],18,ui.IVORY,ui.bold)
-	ui.txt(54,205,info[1],17,ui.IVORY)
+	ui.fit(54,174,388,info[0],18,ui.IVORY,ui.bold)
+	ui.fit(54,205,388,info[1],17,ui.IVORY)
 	ui.line(55,224,441,224,ui.GRID)
 	ui.txt(54,257,"最大升高 %d m     横向偏移 %d m"%[roundi(high),roundi(side)],16,ui.BLUE)
-	ui.txt(54,293,"1  筋斗       2  轴滚       3  桶滚       T  重试",16,ui.DIM,ui.bold)
+	ui.fit(54,293,388,"%s 筋斗     %s 轴滚     %s 桶滚     %s 重试"%[ui.key("lesson1"),ui.key("lesson2"),ui.key("lesson3"),ui.key("retry")],16,ui.DIM,ui.bold)
 	ui.plaque(250,700,940,76,Color("071d2ae8"))
-	ui.txt(720,730,"↑ 拉杆   ↓ 推杆     A / D 滚转     Q / E 方向舵     鼠标移动后保持杆量，X 只回杆，不改平",17,ui.IVORY,ui.bold,1)
-	ui.txt(720,759,"P / 手柄 Y 看教练演示    ·    LB / RB 换课    ·    Back 重试    ·    V 换视角    ·    Esc 返回机库",16,ui.DIM,ui.regular,1)
+	ui.fit(720,730,900,"%s 拉杆   %s 推杆     %s 滚转     %s 方向舵     鼠标保持杆量，%s 只回杆"%[ui.key("pitch_up"),ui.key("pitch_down"),ui.pair("roll_left","roll_right"),ui.pair("yaw_left","yaw_right"),ui.key("level")],17,ui.IVORY,ui.bold,1)
+	ui.fit(720,759,900,"%s 教练演示    ·    %s 换课    ·    %s 重试    ·    %s 换视角    ·    %s 返回机库"%[ui.key("demo"),ui.pair("prev_lesson","next_lesson"),ui.key("retry"),ui.key("view"),ui.key("lesson_exit")],16,ui.DIM,ui.regular,1)
