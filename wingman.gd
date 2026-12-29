@@ -87,6 +87,10 @@ func hit(point:Vector3, weapon:String, g):
 	elif local.z>1.6: part="tail"
 	elif local.z>-1.2: part="fuel"
 	var force:=0.32 if weapon=="enemy" else (0.21 if weapon=="flak" else 0.41)
+	# The edge of a burst should pepper the formation, not damage every
+	# wing as severely as a direct hit. The player still faces full flak.
+	if weapon=="flak" and bomber and not automatic:
+		force*=lerpf(1.0,0.36,smoothstep(5.0,26.0,point.distance_to(pos)))
 	hp[part]=maxf(0,hp[part]-force)
 	g.fx.flash(point,1.6)
 	var total:float=hp.left+hp.right+hp.engine+hp.fuel+hp.tail
@@ -181,8 +185,8 @@ func _screen(g) -> Array:
 			if not a.bomber or a.dead or a.gone or a.staged: continue
 			if not a.returning or a.pos.distance_to(g.home.pos)>1800:
 				leaders.append(a)
-		var sweep:bool=g.ops.id=="recon"
-		if sweep and leaders.is_empty():
+		var sweep:bool=g.ops.id=="recon" or (g.ops.id=="escort" and not automatic)
+		if g.ops.id=="recon" and leaders.is_empty():
 			for a in g.allies:
 				if a.order=="scout" and not a.dead and not a.gone and not a.returning and not a.staged:
 					leaders.append(a)
@@ -195,7 +199,7 @@ func _screen(g) -> Array:
 				center=leader.pos
 				course=leader.vel
 				if screen and leader.bomber:
-					center+=course.normalized()*(660 if automatic else 350)
+					center+=course.normalized()*(660 if automatic or g.ops.id=="escort" else 350)
 	if scan_t<=0 or intercept_id>=g.planes.size() or (intercept_id>=0 and (g.planes[intercept_id].dead or g.planes[intercept_id].gone)):
 		intercept_id=_pick_threat(g,center,course)
 		scan_t=0.28
@@ -245,15 +249,23 @@ func _fighter(d:float,g):
 	for i in 3: lead=enemy.pos+enemy.vel*pos.distance_to(lead)/608
 	var aim:=lead-pos
 	var alignment:=vel.normalized().dot(aim.normalized())
-	if distance<795 and distance>100 and fire_t<=0 and alignment>0.97 and _clear_shot(g,aim):
+	var assist:bool=automatic and g.land==null
+	# Stay on the intercept, but give a player lined up on a nearby target
+	# room for their own burst. An explicitly ordered sweep retains its aim.
+	var defer:bool=false
+	if assist and g.f.state=="air" and enemy.pos.distance_squared_to(g.f.p)<850*850:
+		defer=(-g.f.body.z).dot(g.f.p.direction_to(enemy.pos))>0.981
+	if not defer and distance<(675 if assist else 795) and distance>100 and fire_t<=0 and alignment>0.97 and _clear_shot(g,aim):
 		# Angular error translates to a smaller shot group as range closes.
 		var spread:=1.4+distance*0.0075+(1.0-alignment)*65.0
+		if assist: spread*=1.55
 		var miss:=Vector3(randf_range(-1,1),randf_range(-0.7,0.7),randf_range(-1,1))*spread
 		var muzzle_offset:Vector3=model.basis*g.war.muzzle(model)
 		var bullet=g.war.spawn("escort",pos+muzzle_offset,(aim+miss-muzzle_offset).normalized()*608,1,1.55)
 		bullet.wingman=true
-		burst=(burst+1)%6
-		fire_t=1.05 if burst==0 else 0.13
+		bullet.support=assist
+		burst=(burst+1)%(5 if assist else 6)
+		fire_t=(1.48 if assist else 1.05) if burst==0 else 0.13
 	# Steer to a cut-off point on a crossing pass. Use the shorter gun lead
 	# only in firing range and slow down when settling behind the target.
 	var pursuit:=maxf(0.0,distance-670.0)
@@ -266,6 +278,14 @@ func _fighter(d:float,g):
 func _strike(d:float,g):
 	if target==null or target.sinking or target.gone:
 		rtb()
+		return
+	if vip and not g.ops.escort_released:
+		# Form up over the outbound rendezvous until the player flies
+		# alongside or assigns cover on the chart. Do not bomb unattended.
+		var hold:Vector3=g.home.pos+Vector3(slot*220,265,-2940)
+		hold+=Vector3(520*sin(age*0.16),slot*22,520*cos(age*0.16))
+		status="等候领航"
+		_fly(d,hold,82,0.24)
 		return
 	var cruise:=82.0 if vip else 94.0
 	var horizontal:Vector3=target.pos-pos
@@ -316,11 +336,16 @@ func _strike(d:float,g):
 	_fly(d,point,cruise,0.25)
 
 func _mission(d:float,g):
-	var endurance:=240.0 if bomber else 137.0
+	var endurance:=INF if vip else (240.0 if bomber else 137.0)
 	if automatic and order in ["cap","escort"]:
 		# Stagger relief instead of withdrawing a complete screen together.
 		endurance=(53.0 if serial<=2 else 83.0)+(16.0 if slot>0 else 0.0)
 		if intercept_id>=0: endurance+=18.0
+	if g.land==null and not automatic and order=="escort":
+		for a in g.allies:
+			if a.bomber and not a.dead and not a.gone and a.pos.distance_to(g.home.pos)>1800:
+				endurance=240.0
+				break
 	if age>endurance+relief_delay and automatic and order in ["cap","escort"] and age<310 and not g.ops.done:
 		# Do not leave an entire screen waiting for the same landing lane.
 		# Damaged aircraft and direct recalls bypass the relief schedule.

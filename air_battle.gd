@@ -55,6 +55,9 @@ func start(g):
 	var center:Vector3=g.ops.search_point if not g.ops.contact else g.flagship.pos
 	for i in maxi(0,initial-count(g)):
 		_patrol(g,center,i)
+	# Preserve the escort mission's one replacement and delayed scramble.
+	# Its later groups each carry a fresh patrol of their own.
+	if g.ops.id=="escort": return
 	g.flagship.reserve=4 if g.low_spec else 8
 	g.flagship.launch_clock=8.5
 

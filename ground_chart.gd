@@ -237,10 +237,10 @@ func draw(ui):
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.txt(1272,625,"V    近看标定点",16,ui.GOLD,ui.bold,1)
 	ui.txt(924,664,land.status_line(),16,ui.IVORY,ui.bold)
-	var rule:="圈内兵力占优 %d 秒可攻占据点，落后时进度回退"%land.CAPTURE
-	if g.japanese: rule="每处坚守 %d 秒，敌军占优 %d 秒则失守"%[land.HOLD,land.BREAKTHROUGH]
-	ui.txt(924,695,rule+"。",15,ui.DIM)
-	ui.txt(924,725,"步兵算 1，坦克算 3。点地图选位置，再下令。",15,ui.DIM)
+	var rule:="先夺点，再扛住反击。圈内兵力占优 %d 秒完成占领。"%land.CAPTURE
+	if g.japanese: rule="每处守 %d 秒，敌军占优 %d 秒则失守。"%[land.HOLD,land.BREAKTHROUGH]
+	ui.txt(924,695,rule,15,ui.DIM)
+	ui.txt(924,725,"步兵 1，坦克 3，断履带 1，主炮损毁 0。每区参战或下令。",15,ui.DIM)
 	ui.txt(924,755,"在空 %d 架 · 回收 %d 架次    /    手柄上下选令，A 确认"%[g.airborne_allies(),g.wing.recoveries],15,ui.DIM)
 	ui.txt(44,741,"蓝色  我军     /     红色  敌军     /     菱形  装甲与登陆艇     /     空心圆  高炮     /     圆点  步兵     /     尖角  近防机枪",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.txt(44,784,g.ops.messages[-1],17,ui.IVORY,ui.bold)

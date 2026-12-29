@@ -20,6 +20,9 @@ func sortie(japanese:bool)->bool:
 	g.japanese=japanese
 	seed(27)
 	g.restart(false)
+	# Isolate the final attack and voluntary carrier recovery. The long
+	# battle, reinforcements and counterstrikes run in sea_campaign.gd.
+	g.ops.stage=g.ops.STAGES
 	var f=g.f
 	# Use the in-game fighter escort along the exposed return leg.
 	g.open_chart()

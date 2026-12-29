@@ -55,6 +55,9 @@ func sortie(jp:bool)->bool:
 	g.japanese=jp
 	seed(27)
 	g.restart(false,false,"fleet")
+	# Isolate the final attack and voluntary carrier recovery. The long
+	# battle, reinforcements and counterstrikes run in sea_campaign.gd.
+	g.ops.stage=g.ops.STAGES
 	var f=g.f
 	var cv=g.flagship
 	if g.ops.id!="fleet" or f.state!="deck" or f.ammo.bomb!=2 or g.ops.done: return false

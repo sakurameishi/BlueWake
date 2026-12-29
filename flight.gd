@@ -189,7 +189,13 @@ func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:flo
 	var normal:=acceleration-nose*along
 	pitch_rate=normal.dot(rolled.y)/maxf(12.0,speed)
 	var tangent:Vector3=(nose+normal*(d/maxf(speed,12.0))).normalized()
-	track=(Basis(Quaternion(nose,tangent))*rolled).orthonormalized()
+	# atan2 preserves small corrections even when a float dot product
+	# rounds to one. The two-vector quaternion can discard that rotation.
+	var pivot:=nose.cross(tangent)
+	var sine:=pivot.length()
+	if sine>1.0e-9:
+		rolled=Basis(pivot/sine,atan2(sine,nose.dot(tangent)))*rolled
+	track=rolled.orthonormalized()
 	speed=clampf(speed+d*(thrust-friction+along),12.0,203.0)
 	vel=-track.z*speed
 	p+=vel*d

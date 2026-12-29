@@ -311,6 +311,8 @@ func _player(r):
 	if not fresh: _watch_mode()
 	if fresh:
 		generation=int(r.gen)
+		g.maneuver.reset()
+		g.pointer.reset()
 		f.respot(g.home)
 		f.message_time=0
 		f.power=r.power*0.001

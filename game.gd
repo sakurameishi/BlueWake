@@ -26,6 +26,8 @@ const Wreckage=preload("res://wreckage.gd")
 var controls
 var pilot
 var school
+var pointer
+var maneuver
 var previous_mode:="hangar"
 var japanese:=false
 var wreckage
@@ -87,6 +89,8 @@ func _ready():
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
 	school=preload("res://acro_school.gd").new(self)
+	pointer=preload("res://pointer_roll.gd").new(self)
+	maneuver=preload("res://acro_assist.gd").new(self)
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
@@ -130,7 +134,10 @@ func flip_side():
 	pilot.cursor=last
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	pointer.reset()
+	maneuver.reset()
 	school.active=false
+	school.demo.playing=false
 	_level_return=false
 	_chase_lag=0.0
 	sound.reset_scene()
@@ -257,6 +264,7 @@ func order(kind:String)->bool:
 	if practice or mode!="chart": return false
 	var accepted:bool=wing.dispatch(kind)
 	if accepted:
+		if land!=null and kind=="ground": land.authorize_airstrike()
 		support_ordered=true
 		if not sound.muted: ambience.command_pending=true
 	return accepted
@@ -382,6 +390,8 @@ func finish_crash():
 	_debrief("reserve" if reserves>0 and not f.mission_failed else "lost")
 
 func replace_aircraft():
+	pointer.reset()
+	maneuver.reset()
 	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
 	reserves-=1
 	# Keep the pilot object (AI targets refer to it), battle clocks, ordnance,
@@ -509,10 +519,11 @@ func _input(ev):
 		if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode in [KEY_ESCAPE,KEY_ENTER,KEY_KP_ENTER]: crash.skip()
 		return
 	if ev is InputEventMouseMotion or ev is InputEventMouseButton: pilot.menu_active=false
+	if mode=="flying" and (school.active and school.demo.playing or maneuver.running) and (ev is InputEventMouseMotion or ev is InputEventMouseButton):return
 	if ev is InputEventMouseMotion and mode=="flying":
 		if not guidance and not rear:
 			var sensitivity:float=controls.mouse_gain*(0.42 if zoom else 1.0)
-			f.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if controls.invert_y else 1))
+			pointer.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if controls.invert_y else 1))
 	if ev is InputEventMouseButton and ev.pressed:
 		if mode=="chart":
 			if ev.button_index==MOUSE_BUTTON_LEFT: chart.click(ev.position)
@@ -573,7 +584,9 @@ func flight_key(key:int):
 			KEY_ESCAPE:
 				restart(false,true)
 				pilot.cursor=12
-			KEY_1,KEY_2,KEY_3: school.lesson(key-KEY_1+1)
+			KEY_1,KEY_2,KEY_3: school.switch_lesson(key-KEY_1+1)
+			KEY_P: school.watch()
+			KEY_SPACE: school.pause_demo()
 			KEY_T: school.retry()
 			KEY_R: f.notify("飞行教学已启用手飞",1.5)
 			KEY_V: view=(view+1)%3
@@ -581,6 +594,18 @@ func flight_key(key:int):
 			KEY_X: f.operate(key,home)
 			KEY_F1: pause_game()
 			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
+		return
+	if maneuver.running and key in [KEY_R,KEY_X]:
+		maneuver.cancel()
+		return
+	if maneuver.running and key in [KEY_G,KEY_F,KEY_H,KEY_L]:
+		f.notify("按 X 接管飞机后再操作",1.3)
+		return
+	if pointer.active and key in [KEY_R,KEY_X]:
+		if key==KEY_X:pointer.level()
+		else:
+			pointer.reset()
+			f.notify("已接管手飞",1.5)
 		return
 	if online!=null and online.active and not (key==KEY_L and f.manual_flight) and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false

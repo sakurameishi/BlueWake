@@ -1,4 +1,4 @@
-# 碧海归航 · Linux 联机服 v0.9.0-test.1
+# 碧海归航 · Linux 联机服 v0.10.0-test.1
 
 发布的 Linux ZIP 适用 **x86_64 / amd64** 的 Linux 服务器，需要 Docker Engine 和 Compose V2。ARM 机器不能原生运行此包。无需显卡、桌面、外部数据库或单独安装 Godot。压缩包带有可离线导入的服务端镜像。Docker 启动脚本和游戏日志均不显示房间口令。
 
@@ -19,7 +19,7 @@ sh start.sh
 
 ## 方式二 · 全程用宝塔面板
 
-1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.9.0-test.1`。
+1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.10.0-test.1`。
 2. 打开 **Docker → 容器编排 → 添加容器编排**，项目名填 `bluewake`。粘贴随包的 `docker-compose.yml`。
 3. 在面板的环境变量或 `.env` 区域填写 `BLUEWAKE_PASSWORD=` 后紧接房间口令。若面板没有该区域，将 YAML 中 `BLUEWAKE_PASSWORD` 这一行双引号里的内容整体替换为自己设置的随机字母与数字。口令长度为 6 至 80 个字符。保护面板和编排的读取权限。
 4. 提交并启动。容器日志中应显示 `BLUE WAKE READY udp=27888`。容器的健康检查仅表示内部端口在监听，不能证明公网访问已放行。
@@ -52,7 +52,7 @@ docker compose -p bluewake down
 1. 在源码根目录用 Python 3.10 或更高版本运行下方命令。将上版 Linux 发布包放在当前目录即可离线构建，脚本会校验其 SHA-256，复用 Debian 基础层、Godot 和许可声明，游戏代码取自当前源码。命令生成 Docker ZIP 和一个全新的独立部署目录，后者不包含口令。
 
    ```sh
-   python tools/package_server.py --reuse BlueWake-0.8.0-test.1-linux-amd64.zip --output dist --simpfun-dir dist/simpfun
+   python tools/package_server.py --reuse BlueWake-0.9.0-test.1-linux-amd64.zip --output dist --simpfun-dir dist/simpfun
    ```
 
 2. 把 `dist/simpfun` 下的文件上传到实例的独立版本目录。源码中的 `server/simpfun.sh` 已随部署文件生成 `run.sh`。用旧版 `godot.gz` 时，须与新目录 `payload.sha256` 中的校验值一致。不要在面板编辑受校验的脚本。

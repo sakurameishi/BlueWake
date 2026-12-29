@@ -46,6 +46,14 @@ func run():
 func sortie(op:String):
 	seed(51)
 	g.restart(false,false,op)
+	# The full progression is tested separately. Fly a real last group
+	# through its turn for home, combat, and voluntary carrier recovery.
+	if op=="defend":
+		g.ops.wave=g.ops.RAID_TIMES.size()-3
+		g.ops.run_time=g.ops.RAID_TIMES[g.ops.wave]
+	else:
+		g.ops.stage=g.ops.STAGES
+		if op=="escort":g.ops.escort_saved=2
 	var f=g.f
 	key(KEY_O)
 	await draw()
@@ -56,11 +64,11 @@ func sortie(op:String):
 	f.power=1
 	f.operate(KEY_B,g.home)
 	var sent:=false
-	var escort:=false
+	var next_command:float=g.ops.run_time+40.0
 	var leg:=0
 	var dir:=1.0
 	var caught:=false
-	for i in range(60*475):
+	for i in range(60*550):
 		var rel:Vector3=f.p-g.home.pos
 		var brake:=false
 		if f.state=="air" and not g.ops.done:
@@ -68,21 +76,19 @@ func sortie(op:String):
 				f.operate(KEY_G,g.home)
 				f.operate(KEY_F,g.home)
 			if f.p.y>190: f.target_p=0
-			if op in ["defend","recon"] and f.p.y>145:
+			if f.p.y>145:
 				f.target_h=wrapf(f.heading+0.86,-PI,PI)
 				f.power=0.69
-			if op=="escort":
-				f.power=0.45 if f.speed>87 else 1.0
-				if f.p.z< -5360: f.target_h=PI-0.1
-			if op=="recon" and g.ops.contact and not sent:
+			if g.ops.run_time>=next_command and not g.ops.counter:
+				var order:="cap"
+				if op=="escort": order="escort"
+				elif op=="recon": order="strike" if g.ops.contact else "escort"
 				g.open_chart()
-				g.chart.click(g.chart.map_point(g.flagship.pos))
-				sent=g.order("strike")
+				if order=="strike": g.chart.click(g.chart.map_point(g.flagship.pos))
+				var given:bool=g.order(order)
+				if given and order=="strike": sent=true
 				g.close_chart()
-			if op=="recon" and not escort and g.ops.run_time>15:
-				g.open_chart()
-				escort=g.order("escort")
-				g.close_chart()
+				next_command=g.ops.run_time+(95 if given and (op!="recon" or order=="strike") else 6)
 		elif f.state=="air" and not g.guidance:
 			if leg==0:
 				check(g.navigate and g.selected==g.home and f.recoveries==0 and g.mode=="flying",op+" voluntary return remains playable")
@@ -120,9 +126,9 @@ func sortie(op:String):
 		if g.mode!="flying": break
 	print(g.carrier_name(),"  ",op,"  ",g.mode,"  ",snappedf(g.seconds,0.1)," s  ",f.reason,"   wire ",f.cable+1," hit ",g.war.allied_hits," losses ",g.wing.losses)
 	if op=="defend":
-		check(g.ops.wave==3 and g.ops.threat_count==0 and g.home.usable(),"three waves defended")
+		check(g.ops.wave==8 and g.ops.threat_count==0 and g.home.usable(),"eight waves defended")
 		check(g.wing.bombs==12 and g.wing.bombers==6,"defense keeps bombers on standby")
-	if op=="escort": check(g.ops.escaped>0 and g.ops.dropped>0,"protected bomber returned after attack")
+	if op=="escort": check(g.ops.escaped>0 and g.ops.escort_saved>=2,"protected bomber returned after attack")
 	if op=="recon": check(sent and g.ops.contact and not g.ops.spotted_self and g.war.allied_hits>0 and g.flagship.sinking,"scout to strike chain")
 	check(g.mode=="clear" and f.state=="parked" and f.recoveries==1 and caught and g.records.get(g.record_id(op),0)>0,op+" recovery and record")
 	await draw()

@@ -12,12 +12,14 @@ var terrain
 var forts
 var models
 var units: Array=[]
+var _next_serial:=0
 var center:=Vector3(2100,0,-4100)
 var code:String
 var rng:=RandomNumberGenerator.new()
 var clock:=0.0
 var broken:=0
 var hits:=0
+var pilot_hits:=0
 var knocked_out:=0
 var scars:=0
 var marks:=[]
@@ -38,7 +40,8 @@ func point(x:float,z:float)->Vector3:
 
 func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false):
 	var u:=Unit.new()
-	u.setup(self,models,kind,us,us!=g.japanese,p,angle,units.size(),mg)
+	u.setup(self,models,kind,us,us!=g.japanese,p,angle,_next_serial,mg)
+	_next_serial+=1
 	u.pose(terrain,0.0)
 	u.reload=rng.randf_range(0.3,1.55)
 	u.lane=p.x-center.x
@@ -120,7 +123,9 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 			g.sound.at("boom",u.pos,0.7)
 		if not u.friendly and team!=2:
 			if killed: knocked_out+=1
-			if team==0: hits+=1
+			if team==0:
+				hits+=1
+				pilot_hits+=1
 			if killed or note.is_empty(): note=u.label+(" · 击毁" if killed else " · 命中")
 			if armed and not killed and not u.mg_ready(): note="车顶机枪已摧毁"
 	if strike_hit: air_hits[team]+=1
@@ -193,7 +198,7 @@ func _fire(u,d:float)->bool:
 				if ally.pos.distance_squared_to(lead)<8.0*8.0: return true
 		var block:=trace(a,lead,0.13)
 		if not block.is_empty() and (block.size()!=2 or block[1].friendly): return true
-		error*=0.69
+		error*=1.04 if tank else 1.13
 	var dir:Vector3=lead-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
 	g.war.spawn(u.kind,a,dir.normalized()*speed,1 if u.friendly else 2,(r+38.0)/speed)
 	u.reload=rng.randf_range(4.1,6.1) if tank else rng.randf_range(1.7,3.8)

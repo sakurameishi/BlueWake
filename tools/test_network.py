@@ -38,9 +38,9 @@ def run(godot, client=None, server=None, script='net_loop'):
             app = client or godot
             command = [str(app), *args, str(log)]
             if not client: command += ["--path", str(ROOT)]
-            command += ["--script", str(ROOT / "tests" / (script+".gd")), "--quit-after", "3600"]
+            command += ["--script", str(ROOT / "tests" / (script+".gd")), "--quit-after", "6500" if script=="net_assist" else "3600"]
             test = sp.run(command, cwd=app.parent if client else ROOT, env=env, creationflags=FLAGS,
-                          timeout=90, stdout=sp.DEVNULL, stderr=sp.STDOUT)
+                          timeout=125 if script=="net_assist" else 90, stdout=sp.DEVNULL, stderr=sp.STDOUT)
             report = read(log)
             print(report[:1600])
             if (test.returncode or script.replace('_',' ').upper()+' ' not in report or

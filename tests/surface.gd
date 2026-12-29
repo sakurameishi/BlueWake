@@ -121,6 +121,7 @@ func engagement():
 	check(g.war.shots.size()==before,"destroyed batteries and magazine disable firing")
 	g.ship_down(bb)
 	check(not g.f.mission_failed,"escort loss is survivable")
+	g.ops.stage=g.ops.STAGES
 	g.ship_down(g.flagship)
 	check(g.ops.done and g.selected==g.home,"flagship defeat sets optional return destination")
 	g.ship_down(g.home)

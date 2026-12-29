@@ -31,8 +31,6 @@ func draw():
 	await process_frame
 
 func control_checks(code:String):
-	# Remove the defenders from the test sector, without altering a single
-	# structure. Only mobile ground strength can advance the attack.
 	var l=g.land
 	l._wave()
 	l._progress(5.0)
@@ -45,24 +43,51 @@ func control_checks(code:String):
 	check(l.attackers==3 and l.defenders==3 and l.capture_time==0,"equal strength contests sector")
 	counter.dead=true
 	l._progress(l.CAPTURE*0.5)
+	check("下令" in l.objective() and not l.committed and l.capture_time==0,"numerical advantage alone cannot launch the assault")
+	check(l.command("armor",l.zones[1]) and not l.committed,"wrong-sector order cannot authorize assault here")
+	check(l.command("infantry",l.zones[0]) and l.committed,"infantry order releases the assault")
+	l._progress(l.CAPTURE*0.5)
 	check("50%" in l.objective() and "攻占" in l.objective(),"visible capture percentage")
 	l.column[0].pos=l.zones[0]+Vector3.RIGHT*(l.RADIUS+1)
 	l._progress(1.0)
 	check(l.capture_time<l.CAPTURE*0.5,"leaving the ring costs progress")
 	for phase in 3:
 		check(l.phase==phase and l.sector() in l.objective() and not l.objectives[phase].dead,"direct objective is place name")
-		if phase==1 and code=="okinawa":
-			check(l.objectives[phase].kind=="fuel" and l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional scenery")
+		if phase==1:
+			if code=="okinawa":
+				check(l.objectives[phase].kind=="fuel" and l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional scenery")
+			check(not l.committed,"prior action cannot authorize a new front")
+			var target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*67,0.0)
+			l.hit([target.aim_point(),target],"gun",1,true)
+			check(not l.committed,"automatic friendly attack is not pilot credit")
+			target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*69,0.0)
+			l.hit([target.aim_point(),target],"gun",0)
+			check(l.committed and l.committed_by=="pilot","direct strike releases assault")
+		elif phase==2:
+			check(not l.committed,"fresh final assault")
+			l.authorize_airstrike()
+			check(l.committed and l.committed_by=="ground","explicit close air support releases troops")
+		for u in l.units:
+			if not u.us: u.dead=true
 		l.column[0].pos=l.zones[phase]
 		l._progress(l.CAPTURE)
-	check(g.ops.done and l.phase==3 and l.hits==0 and l.designations==0,"no hidden pilot hit, location or command requirement")
+		check(l.phase==phase and not g.ops.done,"capture requires defeating the reserve thrusts")
+		for push in range(l.push+1,5):
+			var before:int=l.units.size()
+			l._progress(maxf(0.1,l.THRUSTS[code][push-1]+0.1-l.sector_time))
+			check(l.push==push and l.units.size()>before,"a live attacking column arrives")
+		l._progress(l.HOLD)
+	check(g.ops.done and l.phase==3 and l.wave_total==12,"secure all three sectors and all four pushes")
 	g.japanese=true
 	g.restart(false,false,code)
 	l=g.land
 	l._wave()
 	for phase in 3:
 		check("守住" in l.objective() and l.phase==phase,"defend the named sector")
-		l._progress(l.HOLD)
+		for i in 4: l._progress(l.HOLD/4.0)
+		check(not g.ops.done and l.phase==phase and l.push==4,"defense cannot be won unattended")
+		l.command("armor",l.zones[phase])
+		l._progress(0.1)
 	check(g.ops.done and l.phase==3 and not l.column[0].dead,"holding ground wins without eliminating tanks")
 	g.restart(false,false,code)
 	l=g.land

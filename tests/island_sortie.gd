@@ -14,6 +14,7 @@ var support:=0
 var fire_calls:=0
 var stage_mask:=0
 var n_waveoff:=0
+var full_rate:=false
 
 func _initialize():
 	if DisplayServer.get_name()!="headless" or OS.get_cmdline_args().has("--editor"):
@@ -23,6 +24,8 @@ func _initialize():
 
 func run():
 	var args:=OS.get_cmdline_user_args()
+	full_rate=args.has("full")
+	args.erase("full")
 	if not args.is_empty() and (args.size()<2 or args[0] not in ["iwo","okinawa"] or args[1] not in ["us","jp"]):
 		print("Expected: -- iwo|okinawa us|jp [seed]")
 		quit(2)
@@ -107,9 +110,9 @@ func commands(tick:int):
 		g.open_chart()
 		var troops:bool=land.command("infantry",rally)
 		var tanks:bool=land.command("armor",rally)
-		# Keep cover over the longer defensive sortie, using regular deck
+		# Keep cover over the extended campaign, using regular deck
 		# orders and the same reserve of fighters available to a human.
-		if g.japanese and g.wing.deck_cd<=0 and g.wing._flying("escort")<4 and g.wing.fighters>=2:
+		if g.wing.deck_cd<=0 and g.wing._flying("escort")<4 and g.wing.fighters>=2:
 			g.order("escort")
 		g.close_chart()
 		if troops and tanks: support+=1
@@ -149,7 +152,8 @@ func sortie(code:String)->bool:
 	var rtb:=false
 	var caught:=false
 	var circling:=false
-	for tick in 60*660:
+	var tick:=0
+	while tick<60*920:
 		var rel:Vector3=f.p-g.home.pos
 		if g.combat and not g.ops.done and tick%30==0: commands(tick)
 		var speed:=110.0
@@ -157,7 +161,7 @@ func sortie(code:String)->bool:
 			if leg==LAUNCH:
 				g.flight_key(KEY_G)
 				g.flight_key(KEY_F)
-				leg=RUN
+				leg=LOITER if released else RUN
 			if leg==RUN:
 				strike()
 				if (g.japanese and released) or f.p.z<goal.z-90: leg=BREAK
@@ -175,7 +179,7 @@ func sortie(code:String)->bool:
 				speed=100
 				if rel.z>490: circling=true
 				if not circling:
-					point_at(atan2((1120 if g.japanese else 2200)-rel.x,rel.z-1340),248)
+					point_at(atan2(1120-rel.x,rel.z-1340),248)
 				else:
 					point_at(f.heading+0.86,248)
 				if g.ops.done: leg=RETURN
@@ -212,11 +216,40 @@ func sortie(code:String)->bool:
 		var power:=clampf((0.45+0.085*(speed-f.speed))/maxf(0.35,0.23+0.77*f.hp.engine),0,1)
 		var throttle:=clampf((power-f.power)*6,-1,1) if not g.guidance else 0.0
 		var brake:bool=not g.guidance and f.speed>speed+7
-		g.simulate(DT,throttle,0,0,0,f.state=="deck",brake)
+		# The ground simulation runs at 10 Hz. Integrate at that cadence
+		# during loiter and navigation, at flight rate during takeoff,
+		# bombing and final approach. Passing 'full' keeps 60 Hz throughout.
+		var stride:=1
+		if not full_rate and leg in [LOITER,RETURN,DOWNWIND,BASE]:
+			stride=6 if tick%6==0 else 6-tick%6
+		g.simulate(DT*stride,throttle,0,0,0,f.state=="deck",brake)
+		tick+=stride
+		if g.mode=="crash":
+			var battle=g.land
+			var old_reserves:int=g.reserves
+			for i in 60*24:
+				g.simulate(DT)
+				tick+=1
+				if g.crash.impact_time>=0:
+					g.crash.skip()
+					break
+			if g.mode!="reserve":break
+			g.choose(0)
+			if g.land!=battle or old_reserves-1!=g.reserves or f.state!="deck":return false
+			g.flight_key(KEY_2)
+			g.flight_key(KEY_B)
+			leg=LAUNCH
+			circling=false
+			locked=false
+			print("Relief aircraft ",g.reserves," left at ",roundi(g.seconds))
+			continue
 		if g.mode=="victory": g.choose(1)
 		if released and g.land.hits>0: hit=true
 		if g.ops.done and not rtb:
 			if f.state!="air" or f.recoveries!=0 or g.mode!="flying": return false
+			if g.land.wave_total!=12 or g.ops.run_time<480.0 or g.ops.run_time>720.0:
+				print("Unexpected battle length ",g.ops.run_time," waves ",g.land.wave_total)
+				return false
 			rtb=g.navigate and g.selected==g.home
 			print("RTB ",roundi(g.seconds)," s, phases ",stage_mask," fire calls ",fire_calls)
 		if f.state=="wire" and f.cable>=0: caught=true

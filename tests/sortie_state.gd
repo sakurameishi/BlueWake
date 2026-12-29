@@ -102,7 +102,8 @@ func reserves():
 func wins():
 	g.restart(false,false,"defend")
 	airborne()
-	g.ops.wave=3
+	g.ops.wave=g.ops.RAID_TIMES.size()
+	g.ops.engaged=true
 	g.ops.attackers=[{"dead":false,"gone":true}]
 	g.simulate(DT)
 	check(g.ops.intercepts==0 and g.mode=="victory" and g.ops.stars==1,"carrier survived all waves without kill quota")
@@ -112,6 +113,7 @@ func wins():
 	check(g.mode=="clear" and g.f.state=="air" and g.f.recoveries==0,"immediate win")
 	g.restart(false)
 	airborne()
+	g.ops.stage=g.ops.STAGES
 	g.flagship.compartments[0]=1
 	g.flagship.compartments[1]=1
 	g.simulate(DT)
@@ -123,6 +125,7 @@ func wins():
 	check(g.mode=="clear" and g.ops.stars>0 and not g.ops.landing_star,"crash on optional return keeps win")
 	g.restart(false)
 	airborne()
+	g.ops.stage=g.ops.STAGES
 	g.flagship.compartments[0]=1
 	g.flagship.compartments[1]=1
 	g.simulate(DT)
@@ -133,6 +136,7 @@ func wins():
 	g.restart(false)
 	airborne()
 	g.f.aces=1
+	g.ops.stage=g.ops.STAGES
 	g.flagship.compartments[0]=1
 	g.flagship.compartments[1]=1
 	g.simulate(DT)

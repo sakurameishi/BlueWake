@@ -165,7 +165,11 @@ func run():
 	tap.clear_buffer()
 	mix.at("heavy",Vector3(15,0,0))
 	mix.field(g,0.1)
-	await create_timer(0.17).timeout
+	# The dummy mix runs on its own thread. During parallel packaging a busy
+	# CPU can advance the scene timer before the first buffer is delivered.
+	var deadline:=Time.get_ticks_msec()+3000
+	while tap.get_frames_available()<6144 and Time.get_ticks_msec()<deadline:
+		await process_frame
 	var pcm:=tap.get_buffer(tap.get_frames_available())
 	var energy:=Vector2.ZERO
 	var loudest:=0.0

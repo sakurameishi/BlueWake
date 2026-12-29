@@ -26,6 +26,9 @@ func _choose(a,g,team:int):
 	var center:Vector3=g.land.zones[_sector]
 	for u in g.land.units:
 		if u.dead or u.friendly==(team==1) or u.kind=="landing": continue
+		# Automatic flights suppress air defences first. A pilot can call
+		# a dedicated strike on the map to go after the armoured column.
+		if team==1 and a.automatic and u.kind!="aa" and not u.mg_ready():continue
 		var distance:float=u.pos.distance_to(center)
 		if distance>485.0: continue
 		var cost:float=distance*0.5+a.pos.distance_to(u.pos)*0.08

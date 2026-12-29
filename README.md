@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [v0.9.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.9.0-test.1) 下载 `BlueWake-0.9.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
+从 [v0.10.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.10.0-test.1) 下载 `BlueWake-0.10.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -18,9 +18,17 @@
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
 
-## v0.9.0-test.1 手飞与机动教学
+## v0.10.0-test.1 机动与多阶段战役
 
-机库按 **9** 进入高空教学，按 **1 / 2 / 3** 练筋斗、轴滚和桶滚，**T** 重试。教学会随航迹给出提示，飞机始终由你操纵。详见[手飞与机动练习](docs/flight-manual.md#手飞与机动练习)。
+飞行时短按 **A / D** 侧倾转向，持续按住可连续横滚。手柄持续侧压或者鼠标沿同一方向大幅持续移动也能滚转。松开会逐步收平。**R** 可接管纯手飞。
+
+在单人实战或联网飞行中，长按 **4 / 5 / 6** 约 1.2 秒分别执行筋斗、轴滚、桶滚。先收轮、襟翼和尾钩，稳住机翼。未满足空速或高度要求时，按住相应数字可查看提示。途中按 **X** 接管。战术图中的数字仍用于指挥。
+
+七项单人任务按约 8–12 分钟设计，实际时长取决于攻击速度、伤亡与指挥。主攻、侦察和舰队战迎战三支编队。防空有八波来袭，护航有三批轰炸机。美日两条岛屿战线都要在三个据点分别应对四轮攻防。每关含首架共三条命，战斗中仍可返舰换机。
+
+## 手飞与机动教学
+
+机库按 **9** 进入高空教学，按 **1 / 2 / 3** 练筋斗、轴滚和桶滚，**P** 看教练实飞，**空格** 暂停或继续，**T** 回到起点亲自练习。每段演示显示当前按键、剩余秒数和下一步。详见[手飞与机动练习](docs/flight-manual.md#手飞与机动练习)。
 
 单人和联机飞行离地后按 **R** 或按下手柄左摇杆切换手飞。鼠标改为操纵杆，**X** 仅回杆。升力随坡度倾斜，低速猛拉会失速。先把机翼与航向带平，再切回指向飞行。联机协议更新至第 3 版，请同步更新服务器和所有客户端。
 
@@ -37,7 +45,7 @@
 
 联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**。从同一发布页下载 `BlueWake-0.9.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种模式各一场 4 对 4，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**。从同一发布页下载 `BlueWake-0.10.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种模式各一场 4 对 4，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## v0.7.0-test.1 空地协同与航母轮换
 
@@ -51,7 +59,7 @@
 
 - 每个作战任务可用 3 架飞机。飞机坠毁后按 Enter 或手柄 A 换机，保留战场进度，从母舰重新起飞。母舰失去作业能力、阵地失守或护航目标全损仍会失败。
 - 达成目标立即记录胜利，按 Enter 结算或按 R 继续返舰。返舰过程中失事不会撤销胜利。训练需实际挂索停稳。
-- 对舰任务击沉敌方航母，防空任务守住三波，护航至少护回一架，侦察任务找到并击沉敌航母。岛屿战役直接攻占或防守三处据点，设施可选择摧毁。
+- 对舰任务分批击沉敌方航母。防空时主动拦截或按 O 派巡逻机，护航每批至少护回一架。侦察需要逐区确认航母。岛屿战役每区都需要玩家开火或指挥。
 - 首次离舰后友军自动提供空中支援，起飞前手动下达的空中命令优先。友军分配拦截目标，攻击机逐枚瞄准。地面步兵和坦克协同争夺据点，守军保留后方驻防兵力。
 - 稳定转速下仅用一条主引擎录音，调整油门时平滑衔接。同速伴飞不再反复触发掠过声。
 
@@ -104,7 +112,7 @@
 
 按 **O** 打开暂停计时的海空作战图。点击敌舰选择打击目标，鼠标滚轮查看无线电记录。图内按 1 巡逻、2 护航、3 侦察、4 打击、5 召回。飞行中按 1–3 仍为武器选择。待飞时可按 **J** 选择本机的混合对舰、轻装截击或低空雷击配置。
 
-推荐先玩「长空警戒」。按 2 进入防空任务，起飞后巡逻机自动跟进。注意低空来袭的鱼雷攻击机，完成三波防御后可结算或返舰。
+推荐先玩「长空警戒」。按 2 进入防空任务，起飞后巡逻机自动跟进。注意低空来袭的鱼雷攻击机，完成八波防御后可结算或返舰。
 
 发行页只保留最新测试包。以往开发记录可查看 Git 提交历史。
 
@@ -172,6 +180,10 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/rudder.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/acro.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/acro_view.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/acro_demo.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/acro_assist.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/pointer_roll.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/sea_campaign.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/flight_surfaces.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/crash.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/naval.gd
@@ -211,9 +223,9 @@ python tools/test_network.py --godot $godot --script net_play
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.9.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.10.0-test.1
 ```
 
-脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行 33 套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。
+脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行 37 套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。
 
 PCK 中包含可读的 GDScript。将 ZIP 转发给测试者时，请同时考虑代码可见性。

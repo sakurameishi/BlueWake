@@ -57,10 +57,15 @@ func press(code:int):
 		match code:
 			JOY_BUTTON_START: g.flight_key(KEY_ESCAPE)
 			JOY_BUTTON_BACK: g.school.retry()
-			JOY_BUTTON_LEFT_SHOULDER: g.school.lesson(posmod(g.school.number-2,3)+1)
-			JOY_BUTTON_RIGHT_SHOULDER: g.school.lesson(g.school.number%3+1)
+			JOY_BUTTON_Y: g.school.watch()
+			JOY_BUTTON_A: g.school.pause_demo()
+			JOY_BUTTON_LEFT_SHOULDER: g.school.switch_lesson(posmod(g.school.number-2,3)+1)
+			JOY_BUTTON_RIGHT_SHOULDER: g.school.switch_lesson(g.school.number%3+1)
 			JOY_BUTTON_B: g.f.operate(KEY_X,g.home)
 			JOY_BUTTON_RIGHT_STICK: g.flight_key(KEY_V)
+		return
+	if code==JOY_BUTTON_B and (g.pointer.active or g.maneuver.running):
+		g.flight_key(KEY_X)
 		return
 	if code==JOY_BUTTON_LEFT_STICK and g.f.state=="air":
 		g.flight_key(KEY_R)
@@ -83,6 +88,9 @@ func pedal_axis(left:bool,right:bool,stick:float)->float:
 	return clampf((float(right)-float(left))*g.controls.key_gain+stick*g.controls.pad_gain,-1.6,1.6)
 
 func tick(d:float):
+	if g.school!=null and g.school.active and g.school.demo.playing:
+		g.school.demo.advance(g,d)
+		return
 	var id:int=g.controls.joy_id()
 	var right:=Vector2.ZERO
 	var brake:=Input.is_key_pressed(KEY_B)
@@ -103,7 +111,29 @@ func tick(d:float):
 	if g.school!=null and g.school.active:
 		shoot=false
 		drop=false
-	if g.f.manual_flight:
+	if g.school==null or not g.school.active:
+		var special:=0
+		if Input.is_key_pressed(KEY_4):special=1
+		elif Input.is_key_pressed(KEY_5):special=2
+		elif Input.is_key_pressed(KEY_6):special=3
+		var disabled:bool=g.online!=null and g.online.active and (g.online.leaving or g.online.state.winner>=0 or (not g.headless and not g.get_window().has_focus()))
+		if disabled:
+			special=0
+			if g.maneuver.running:g.maneuver.cancel()
+		if g.maneuver.update(d,special,axes.x):
+			axes=g.maneuver.axes
+			boost=g.maneuver.boost
+			brake=false
+			rudder=0
+			throttle=0
+			shoot=false
+			drop=false
+		elif g.maneuver.charge>0:
+			axes=Vector2.ZERO
+			rudder=0
+		else:
+			axes=g.pointer.step(d,axes,rudder)
+	if g.f.manual_flight and not g.maneuver.running and not g.pointer.active:
 		# Moving an axis on a physical control takes that axis back from the mouse.
 		if absf(axes.x)>0.01: g.f.stick.x=0
 		if absf(axes.y)>0.01: g.f.stick.y=0

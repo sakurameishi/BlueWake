@@ -90,7 +90,15 @@ func _choose_target(g):
 		if ally.dead or ally.gone or ally.staged or ally.state in ["wire","launch"]: continue
 		if fixed and ally.pos.distance_to(station)>2820: continue
 		var weight:float=1.0
-		if ally.bomber and not ally.dropped: weight=0.68 if ally.vip else 0.78
+		if ally.bomber and not ally.dropped:
+			weight=0.68 if ally.vip else 0.78
+			# A commander-designated fighter screen forces an attacker
+			# to deal with the nearby interceptors before the slow group.
+			for wing in g.allies:
+				if wing.order!="escort" or wing.automatic or wing.dead or wing.staged or wing.gone or wing.returning: continue
+				if wing.pos.distance_squared_to(ally.pos)<1450*1450:
+					weight=1.45
+					break
 		elif ally.order=="escort": weight=0.92
 		if ally==_target: weight*=0.80
 		var cost:float=pos.distance_to(ally.pos)*weight+_load(g,ally)*1210.0
@@ -268,7 +276,7 @@ func update(d:float,g):
 				if cas.done: returning=true
 			if gone: return
 		elif bomber:
-			if not torpedo_run and g.ops.id=="strike" and (not returning or g.flagship.usable()):
+			if not torpedo_run and g.ops.id=="strike" and self not in g.ops.attackers and (not returning or g.flagship.usable()):
 				desired = _classic_run(g)
 			else:
 				desired = _attack_run(g,d,speed)

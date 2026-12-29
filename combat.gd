@@ -288,12 +288,13 @@ func advance(s,d:float) -> bool:
 			var closest := Geometry3D.get_closest_point_to_segment(plane.pos,a,b)
 			var pt:Vector3 = plane.model.basis.transposed()*(closest-plane.pos)
 			var scale := 1.53 if plane.bomber else 1.0
-			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<8.5):
+			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<(5.6 if s.get("support",false) else 8.5)):
 				plane.hit(closest,k,s.team==0,g)
 				if plane.dead and s.team==1 and s.wingman:
 					g.wing.kills+=1
 					g.ops.radio("友军  /  击落敌方"+plane.label)
 				if s.team==0:
+					g.ops.engaged=true
 					hit_time = 0.24
 					last_hit = plane.label+"  命中"
 				g.fx.flash(closest,1.7)
@@ -344,6 +345,7 @@ func advance(s,d:float) -> bool:
 			# The flagship's protection applies to artillery and ship-launched
 			# torpedoes only. Aircraft ordnance keeps its usual striking power.
 			if s.get("marine",false) and ship.kind=="carrier": scale_hit*=0.70
+			if s.team==0 and ship==g.flagship: g.ops.attack_open=true
 			var lost:Array = ship.damage(hit[0],where,k,scale_hit)
 			var contact:Vector3 = ship.model.transform*where
 			if k!="gun":

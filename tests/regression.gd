@@ -238,6 +238,7 @@ func test_ships():
 	var n:int=game.war.shots.size()
 	game.war.naval_fire(s,STEP)
 	check(game.war.shots.size()==n and s.parts.bridge==0,"Destroyed armament cannot fire")
+	game.ops.stage=game.ops.STAGES
 	var c=game.flagship
 	c.damage("engine",Vector3(14,0,0),"torpedo")
 	c.damage("deck",Vector3(0,16,-66),"bomb")
@@ -409,6 +410,8 @@ func test_command():
 	game.simulate(STEP)
 	check(game.mode=="lost" and "远征队" in game.f.reason,"Escort fails on protected squadron loss")
 	game.restart(false,false,"escort")
+	game.ops.stage=game.ops.STAGES
+	game.ops.escort_released=true
 	for a in game.allies:
 		a.gone=true
 		a.landed=true
@@ -417,7 +420,8 @@ func test_command():
 	check(game.ops.done and game.ops.escaped==2,"Both bombers saved even if they had to abort")
 	game.restart(false,false,"defend")
 	game.combat=true
-	game.ops.wave=3
+	game.ops.wave=game.ops.RAID_TIMES.size()
+	game.ops.engaged=true
 	game.ops.attackers=[{"dead":true},{"dead":true}]
 	var torpedo=game.war.spawn("torpedo",Vector3(0,4,-260),Vector3.BACK*26,2,20)
 	game.ops.tick(STEP)
@@ -427,6 +431,7 @@ func test_command():
 	game.ops.tick(STEP)
 	check(game.ops.done and game.f.state!="dead","Defense complete once the last threat has passed")
 	game.restart(false,false,"recon")
+	game.ops.stage=game.ops.STAGES
 	game.flagship.sinking=true
 	game.ship_down(game.flagship)
 	check(not game.ops.done and not game.ops.contact,"Unconfirmed sinking does not bypass reconnaissance")

@@ -53,6 +53,25 @@ func deploy():
 	var raid=g.new_enemy("bomber",Vector3(950,87,-4900),PI,-1)
 	raid.torpedo_run=true
 
+func relief(sign_:float):
+	# Reinforcements approach from the flank. The destroyers already have
+	# their tubes trained across the enemy column, not on the flight deck.
+	for ally in [false,true]:
+		var limit:=1 if ally else 2
+		for i in limit:
+			var kind:="destroyer" if i==0 else ("cruiser" if g.ops.stage==2 else "battleship")
+			var base:Vector3=g.home.pos if ally else g.flagship.pos
+			var delta:=Vector3(sign_*3050,0,2500) if ally else Vector3(-sign_*(1270+i*945),0,710-i*1480)
+			var spawn:Vector3=base+delta
+			if ally and spawn.distance_to(g.f.p)<2700: spawn.x=-spawn.x
+			var vessel=g.add_ship(kind,ally,spawn,-sign_*0.18 if ally else sign_*1.69)
+			vessel.surface_slot=HULLS.size()+2*g.ops.stage+i
+			vessel.cruise=SHIPS[kind][0]
+			vessel.vel=-vessel.course.z*vessel.cruise
+			vessel.spreads=2 if kind=="destroyer" else (1 if kind=="cruiser" else 0)
+			vessel.tubes_cd=13.0
+			vessel.gun_clock=9.0
+
 func afloat(ally:bool)->int:
 	var count:=0
 	for s in g.ships:
@@ -81,6 +100,7 @@ func _choose(s)->int:
 	for i in g.ships.size():
 		var t=g.ships[i]
 		if t.friendly==s.friendly or t.gone or t.sinking: continue
+		if s.friendly and t==g.flagship and not g.ops.attack_open: continue
 		var weight:float=s.pos.distance_to(t.pos)
 		# Screen the carrier against the nearest surface threat. Ships with
 		# disabled artillery remain attackable but lose their priority.

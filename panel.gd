@@ -179,7 +179,7 @@ func hangar():
 		note="输入服务器地址和房间口令加入。"
 	elif hovered==12:
 		brief="手飞练习，完成筋斗、轴滚和桶滚"
-		note="从空中开始。按 1 / 2 / 3 选课，T 重新练习。"
+		note="1 / 2 / 3 选课，P 看演示，T 自己练习。"
 	txt(85,344,brief,21,IVORY,bold)
 	txt(85,382,note,16,DIM)
 	for i in codes.size():
@@ -203,7 +203,7 @@ func hangar():
 	txt(84,785,"M  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     F2 操纵设置     /     F3 画质",15,DIM)
 	plaque(873,631,497,116,Color("081c2be3"))
 	box(873,631,4,116,GOLD)
-	txt(1347,664,"0.9.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.10.0   /   TEST 01",14,DIM,digits,2)
 	if hovered==12:
 		txt(896,664,"手飞操纵    /    空中特技",17,GOLD,bold)
 		txt(896,697,"↑ 拉杆，↓ 推杆，A / D 滚转，Q / E 踩舵。",17,IVORY)
@@ -238,7 +238,7 @@ func manual():
 	txt(1283,146,"F3   画质 · "+("轻量" if g.low_spec else "标准"),15,DIM,regular,2)
 	var keys = [
 		["鼠标移动","移杆" if g.f.manual_flight else "指向飞行","W / S · 滚轮","增减油门"],
-		["A / D","滚转" if g.f.manual_flight else "转向","Q / E","左右方向舵"],
+		["A / D","滚转" if g.f.manual_flight else "短按转向，长按横滚","Q / E","左右方向舵"],
 		["R / 按左摇杆","空中切换手飞","↑ / ↓","拉杆 / 推杆"],
 		["Shift","全油门","B","轮刹开关 / 空中减速"],
 		["X","鼠标杆回中" if g.f.manual_flight else "改平","G / F / H","起落架 / 襟翼 / 尾钩"],
@@ -248,13 +248,14 @@ func manual():
 		["0 / Y","机炮瞄具 / 光学辅助","[  /  ]","座舱调表 · 2 后 C 下视"],
 		["L","进场辅助开关","N","返航导航"],
 		["I","精简仪表","M","声音开关"],
-		["O","战术图 / 派遣","J","甲板上更换挂载"]]
+		["O","战术图 / 派遣","J","甲板上更换挂载"],
+		["长按 4 / 5 / 6","筋斗 / 轴滚 / 桶滚","X","中断自动机动"]]
 	if g.school.active:
 		keys=[keys[0],keys[1],["↑ / ↓","拉杆 / 推杆","X","鼠标杆回中"],
 			["Shift","全油门","B","空中减速"],keys[7],
-			["1 / 2 / 3","切换课程","T","重新练习"],["F1","暂停","Esc","飞行中返回机库"]]
+			["1 / 2 / 3","切换课程","T","重新练习"],["P / 手柄 Y","教练演示","空格 / 手柄 A","暂停演示"],["F1","暂停","Esc","飞行中返回机库"]]
 	for i in keys.size():
-		var y:=188+i*36
+		var y:=187+i*34
 		for j in 2:
 			var x:=612+344*j
 			txt(x,y,keys[i][j*2],16,GOLD,bold)
@@ -262,7 +263,7 @@ func manual():
 		line(610,y+14,1283,y+14,GRID)
 	if g.school.active:
 		txt(611,630,"白圈显示鼠标杆位置，金点显示实际舵面偏转。按 X 让鼠标杆回中。",16,DIM)
-		txt(611,665,"教学期间不使用武器和进场辅助。普通任务中按 R 即可切换手飞。",16,DIM)
+		txt(611,665,"教练按默认 80% 键盘灵敏度演示。普通任务离地后按 R 切换手飞。",16,DIM)
 		return
 	txt(611,630,"跟随步兵和坦克争夺据点。摧毁工事可以打开进攻路线。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
 	txt(611,665,"O 打开陆战图，按 1–6 指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else "O 打开战术图，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
@@ -441,7 +442,10 @@ func status_panel():
 		var stock:="已获胜" if g.ops.stars>0 else ("备用机 × %d"%g.reserves if g.reserves>0 else "最后一架")
 		txt(260,56,stock,15,GOOD if g.ops.stars>0 else (IVORY if g.reserves>0 else ALERT),bold,2)
 	txt(350,56,"%02d:%02d" % [int(g.seconds/60),int(g.seconds)%60],17,DIM,digits,2)
-	txt(53,85,g.ops.objective(),17,IVORY,bold)
+	var objective:String=g.ops.objective()
+	var size:=17
+	while size>12 and bold.get_string_size(objective,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x>302:size-=1
+	txt(53,85,objective,size,IVORY,bold)
 	if g.land!=null:
 		txt(53,110,"击毁 %02d    破坏 %03d 处    /    O 陆战图"%[g.land.knocked_out,g.land.broken],14,DIM)
 	else: txt(53,110,"击落 %02d   合计击沉 %02d   /   %s" % [f.aces,w.sinks,"F1 操纵指南" if g.practice else "O 战术图"],14,DIM)
@@ -724,9 +728,11 @@ func manual_panel():
 	var y:=28 if lesson else 229
 	plaque(1094,y,314,249 if lesson else 150)
 	box(1094,y,4,36,BLUE)
-	txt(1110,y+25,"仪表" if lesson else "手飞",18,BLUE,bold)
+	txt(1110,y+25,"仪表" if lesson else ("横滚" if g.pointer.active else ("机动" if g.maneuver.running else "手飞")),18,BLUE,bold)
 	txt(1162,y+24,"过载  %+.1f G"%f.load_g,16,IVORY,bold)
 	var status:="X  杆回中" if lesson else ("按左摇杆切换" if g.pilot.menu_active else "R  切换")
+	if g.pointer.active:status="松杆收平"
+	if g.maneuver.running:status="X 接管"
 	if f.stall>0.15: status="失速"
 	txt(1391,y+24,status,15,ALERT if f.stall>0.15 else GOLD,bold,2)
 	line(1108,y+36,1393,y+36,GRID)
@@ -774,6 +780,7 @@ func instruments():
 		status_panel()
 		if f.manual_flight and f.state=="air": manual_panel()
 		if not (g.view==1 and g.zoom and not g.rear):stores()
+	if f.state=="air":g.maneuver.draw(self)
 	if f.state=="air" and not g.rear:
 		# Selected-track labels and steering cues must not sit in the
 		# optical path or overlay the downward view with forward targets.
@@ -801,8 +808,9 @@ func instruments():
 		"air":
 			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
 			elif f.p.y<18 and f.vel.y< -1.8: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
-			elif f.since_launch<10 and not g.navigate and not f.manual_flight: tip="X 收轮    ↑ 收襟翼    左摇杆转向    B 改平" if g.pilot.menu_active else "G 收轮    F 收襟翼    鼠标指向飞行    X 改平"
+			elif f.since_launch<10 and not g.navigate and not f.manual_flight: tip="X 收轮    ↑ 收襟翼    左摇杆转向    B 改平" if g.pilot.menu_active else "G 收轮   F 收襟翼   持续 A/D 横滚   R 手飞"
 			elif g.rear: tip="后视"
+			elif g.pointer.active: tip="指向横滚   /   松杆收平   ·   R 接管手飞"
 	if not tip.is_empty():
 		var top:=547 if g.view==1 and not g.rear else 644
 		if scope:top=766

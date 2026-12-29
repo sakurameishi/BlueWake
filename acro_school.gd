@@ -9,6 +9,7 @@ const STAGES:=[
 	["拉起建立高度","带杆滚转","绕过顶部","滚出下降","收平机翼"]]
 var g
 var active:=false
+var demo=preload("res://acro_demo.gd").new()
 var number:=1
 var stage:=0
 var result:=""
@@ -39,8 +40,23 @@ func start():
 func retry():
 	lesson(number)
 
+func watch():
+	lesson(number)
+	demo.playing=true
+
+func switch_lesson(i:int):
+	var watching:bool=demo.playing
+	lesson(i)
+	demo.playing=watching
+
+func pause_demo():
+	if demo.playing:
+		if demo.frame>=demo.total:watch()
+		else:demo.paused=not demo.paused
+
 func lesson(i:int):
 	number=clampi(i,1,3)
+	demo.setup(number,g.japanese)
 	var f=g.f
 	f.respot(g.home,true)
 	f.p=g.home.pos+Vector3(1200,1750,-750)
@@ -169,6 +185,9 @@ func hints()->Array:
 		["反向短压副翼收平，修正航向","稳住半秒，检查是否拉出空间弧线"]][stage]
 
 func draw(ui):
+	if demo.playing:
+		demo.draw(ui)
+		return
 	var info:=hints()
 	var tint:Color=ui.GOLD if result.is_empty() else (ui.GOOD if passed else ui.ALERT)
 	ui.plaque(32,28,433,296,Color("071d2aef"))
@@ -188,4 +207,4 @@ func draw(ui):
 	ui.txt(54,293,"1  筋斗       2  轴滚       3  桶滚       T  重试",16,ui.DIM,ui.bold)
 	ui.plaque(250,700,940,76,Color("071d2ae8"))
 	ui.txt(720,730,"↑ 拉杆   ↓ 推杆     A / D 滚转     Q / E 方向舵     鼠标移动后保持杆量，X 只回杆，不改平",17,ui.IVORY,ui.bold,1)
-	ui.txt(720,759,"手柄左杆操纵   LB / RB 换课   Back 重试     ·     V 切换视角     Esc 返回机库",16,ui.DIM,ui.regular,1)
+	ui.txt(720,759,"P / 手柄 Y 看教练演示    ·    LB / RB 换课    ·    Back 重试    ·    V 换视角    ·    Esc 返回机库",16,ui.DIM,ui.regular,1)

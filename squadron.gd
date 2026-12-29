@@ -94,6 +94,22 @@ func dispatch(order:String,automatic:=false) -> bool:
 		g.ops.radio("舰桥 · 召回 %d 架，暂停自动放飞 65 秒"%count)
 		return true
 	if not order in CALLS: return false
+	# Send the player's instruction straight to an existing automatic
+	# search or escort flight. No extra planes are charged for redirecting.
+	if not automatic and g.home.usable() and g.home.parts.bridge>0:
+		var confirm:bool=order=="scout" and g.ops.id=="recon" and not g.ops.contact and not g.ops.scout_lead
+		var cover:bool=order=="escort" and g.ops.id=="escort" and not g.ops.escort_released
+		var sweep:bool=order=="cap" and g.ops.id=="defend" and g.ops._awaiting_patrol
+		if confirm or cover or sweep:
+			var sent:=false
+			for a in g.allies:
+				if a.order==order and not a.dead and not a.gone and not a.returning and (a.automatic or cover or sweep):
+					a.automatic=false
+					sent=true
+			if sent:
+				g.ops.direct(order,null)
+				g.ops.radio(CALLS[order]+" · 已转达指令，执行"+ORDERS[order])
+				return true
 	if not g.home.usable(): return _deny("飞行甲板不可用")
 	if g.home.parts.bridge<=0: return _deny("舰桥受损，无法放飞")
 	if player_in_pattern(): return _deny("优先保障本机着舰")
@@ -121,7 +137,9 @@ func dispatch(order:String,automatic:=false) -> bool:
 		_add(order,target,i,false,automatic,heavy)
 	_last_automatic=automatic
 	deck_cd=7.0 if n==1 else 12.0
-	if not automatic: next_wave=maxf(next_wave,23.0)
+	if not automatic:
+		next_wave=maxf(next_wave,23.0)
+		g.ops.direct(order,target)
 	g.ops.radio("%s · %d 架待飞，%s%s"%[CALLS[order],n,ORDERS[order]," · "+target.label if target!=null else ""])
 	return true
 
@@ -167,10 +185,12 @@ func _rotate(d:float):
 	if g.land!=null:
 		if _flying("ground")<2 or (escorts>=2 and _turn%2==0): task="ground"
 		else: task="escort"
-	elif g.ops.id=="defend":
+	elif g.ops.id=="defend" or g.ops.counter:
 		# Keep the deck and interceptors available to the incoming raid.
 		# A player may still order an offensive sortie during a lull.
 		task="cap" if patrol<4 or escorts>=2 else "escort"
+	elif g.ops.id=="escort":
+		task="escort" if escorts<4 else "cap"
 	elif g.ops.id=="recon" and not g.ops.contact and _flying("scout")==0:
 		task="scout"
 	elif g.ops.id=="recon" and escorts<4:
@@ -214,7 +234,9 @@ func _add(order:String, target, i:int, vip:bool, automatic:=false, heavy:=true):
 	else: g.allies[slot]=plane
 
 func launch_escort_mission():
-	if vip_launched: return
+	if vip_launched:
+		for a in g.allies:
+			if a.vip: return
 	vip_launched=true
 	for i in 2: _add("strike",g.flagship,i,true)
 	g.ops.radio("苍鹰 · 双机已编队，请掩护我们进入投弹航线")
