@@ -59,7 +59,9 @@ func sortie(jp:bool)->bool:
 	var cv=g.flagship
 	if g.ops.id!="fleet" or f.state!="deck" or f.ammo.bomb!=2 or g.ops.done: return false
 	g.open_chart()
-	if not g.order("cap"): return false
+	# Take fighter cover over the enemy fleet. The next automatic
+	# section guards our carrier while we cross the enemy patrol.
+	if not g.order("escort"): return false
 	g.close_chart()
 	g.flight_key(KEY_2)
 	g.flight_key(KEY_B)

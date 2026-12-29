@@ -455,7 +455,7 @@ func _orders(ui,mouse:Vector2):
 	ui.txt(1380,692,goal,17,ui.GOLD,ui.bold,2)
 	ui.line(1020,706,1380,706,ui.GRID)
 	ui.txt(1020,733,"↑↓ 选命令   ←→ 切目标   A 下达   B 返回" if g.pilot.menu_active else "点击敌舰可指定目标，数字键 1–5 下达命令。",15,ui.IVORY)
-	ui.txt(1020,757,"关闭作战图后执行命令。" if g.combat else "本机离舰后，待命编队开始行动。",15,ui.DIM)
+	ui.txt(1020,757,"在空 %d 架    /    回收 %d 架次    /    航弹 %d 枚"%[g.airborne_allies(),g.wing.recoveries,g.wing.bombs] if g.combat else "本机离舰后，待命编队开始行动。",15,ui.DIM)
 
 func draw(ui) -> void:
 	_fit()

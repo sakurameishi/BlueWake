@@ -28,8 +28,8 @@ var _indices := PackedInt32Array()
 var _coarse := PackedInt32Array()
 var _detail := false
 
-func build(kind: String, us: bool) -> Node3D:
-	var key := kind+("_US" if us else "_JP")
+func build(kind: String, us: bool, mg:=false) -> Node3D:
+	var key := kind+("_US" if us else "_JP")+("_MG" if mg else "")
 	if _finish == null:
 		_finish = StandardMaterial3D.new()
 		_finish.vertex_color_use_as_albedo = true
@@ -44,8 +44,8 @@ func build(kind: String, us: bool) -> Node3D:
 		_shade = _paint.darkened(0.31)
 		_parts = []
 		match kind:
-			"tank": _tank()
-			"rifle": _rifle()
+			"tank": _tank(mg)
+			"rifle": _rifle(mg)
 			"aa": _flak()
 			"landing": _landing()
 			_: push_error("Unsupported ground model "+kind)
@@ -274,7 +274,7 @@ func _track(side: float,offset: float) -> void:
 			_rod(lug+axle*0.053,lug+axle*0.116,0.038,STEEL,6)
 			_detail = false
 
-func _tank() -> void:
+func _tank(mg:bool) -> void:
 	var w := 1.447 if _us else 1.32
 	var roof := 1.53 if _us else 1.41
 	var paint := _paint.lightened(0.072)
@@ -354,10 +354,18 @@ func _tank() -> void:
 	_rod(Vector3(0.345,0.071,-0.2),Vector3(0.345,0.071,-0.62),0.036,DARK,6)
 	_part("Gun",axis,"Turret")
 	_parts.append(["Muzzle","Turret/Gun",tip,null])
+	if mg:
+		# Roof pintle turns independently of the tank gun.
+		_drum(Vector3.UP*0.049,0.154,0.09,_shade)
+		_drum(Vector3.UP*0.163,0.06,0.197,STEEL)
+		for side:float in SIDES:
+			_box(Vector3(0.103*side,0.275,0),Vector3(0.029,0.161,0.119),DARK)
+		_part("AAMount",hatch+Vector3.UP*(0.296 if _us else 0.362),"Turret")
+		_machine_gun("Turret/AAMount",Vector3.UP*0.344,true)
 
 # The two leg meshes pivot at the hip. The shoulder, stock and trigger arm
 # stay together as one rigid aiming pose while walking.
-func _rifle() -> void:
+func _rifle(mg:bool) -> void:
 	var tunic := Color("7c8060") if _us else Color("ad935d")
 	var cloth := Color("686d51") if _us else Color("928052")
 	var web := Color("a39b72") if _us else Color("69432b")
@@ -413,6 +421,20 @@ func _rifle() -> void:
 			[1,0.057,helmet]],12,helmet)
 		_box(brim+Vector3(0,-0.079,0.112),Vector3(0.221,0.174,0.05),cloth,Basis(Vector3.RIGHT,-0.28))
 		_box(brim+Vector3(0,0.068,-0.128),Vector3(0.034,0.039,0.017),DUCK)
+	if mg:
+		# Traverse with the torso, elevate with the shoulder socket. The
+		# hands and forearms stay on the grips during a passing shot.
+		_part("AAMount")
+		var shoulder:=Vector3(0.146,1.432,-0.136)
+		for side:float in SIDES:
+			var a:=Vector3(side*0.207,1.369,-0.051)-shoulder
+			var b:=Vector3(0.137,-0.237,-0.073) if side>0 else Vector3(-0.283,-0.225,-0.225)
+			var c:=Vector3(0.025,-0.081,-0.235) if side>0 else Vector3(-0.039,-0.045,-0.538)
+			_rod(a,b,0.081,tunic,7,0.068)
+			_rod(b,c,0.065,tunic,7,0.048)
+			_rod(c,c+Vector3.UP*0.047,0.049,skin)
+		_machine_gun("AAMount",shoulder,false)
+		return
 	var stock := Vector3(0.138,1.435,-0.38)
 	var muzzle := Vector3(0.138,1.491,-1.259 if _us else -1.396)
 	var steel := Color("393734")
@@ -434,6 +456,39 @@ func _rifle() -> void:
 		_rod(hand.lerp(elbow,0.15),hand+Vector3.UP*0.045,0.049,skin,7,0.046)
 	_part("Body")
 	_parts.append(["Muzzle","",muzzle,null])
+
+func _machine_gun(parent:String,pivot:Vector3,heavy:bool):
+	var tip:=Vector3.FORWARD*(1.316 if heavy else 1.075)
+	var receiver:=Vector3.FORWARD*(0.012 if heavy else 0.37)
+	var steel:=Color("424848")
+	_box(receiver,Vector3(0.15 if heavy else 0.096,0.143 if heavy else 0.111,0.483 if heavy else 0.32),DARK)
+	_box(receiver+Vector3.UP*0.072,Vector3(0.118,0.028,0.291),STEEL)
+	var base:=receiver+Vector3.FORWARD*(0.225 if heavy else 0.135)
+	_lathe(base,tip,[[0,0.061],[0.42,0.051,steel],[0.444,0.035,DARK],[0.88,0.028,steel],
+		[0.93,0.045,DARK],[1.0,0.046,steel],[1.0,0.028,EDGE],[0.946,0.027,TYRE]],9,TYRE)
+	if heavy:
+		_box(receiver+Vector3(-0.192,-0.037,0.008),Vector3(0.194,0.21,0.244),_paint)
+		_box(receiver+Vector3(-0.192,0.078,0.008),Vector3(0.213,0.031,0.25),_shade)
+		for side:float in SIDES:
+			_rod(receiver+Vector3(side*0.097,-0.077,0.26),receiver+Vector3(side*0.097,0.103,0.26),0.027,WOOD)
+	else:
+		_box(Vector3(0,-0.019,-0.123),Vector3(0.074,0.085,0.242),WOOD)
+		_box(receiver+Vector3(0,-0.08,-0.059),Vector3(0.057,0.178,0.131),steel)
+		_box(receiver+Vector3(0,-0.077,0.116),Vector3(0.053,0.156,0.059),WOOD)
+		_rod(base,base+Vector3.FORWARD*0.182,0.053,WOOD)
+	_detail=true
+	for i in 7:
+		var c:=base.lerp(tip,0.052+i*0.054)
+		_rod(c,c+Vector3.FORWARD*0.012,0.059 if heavy else 0.056,STEEL,8)
+	_box(tip+Vector3(0,0.052,0.163),Vector3(0.02,0.096,0.026),DARK)
+	var sight:=receiver+Vector3.UP*0.159
+	_rod(sight-Vector3.UP*0.084,sight,0.012,STEEL)
+	for j in 10:
+		var a:=Vector3.UP.rotated(Vector3.BACK,TAU*j/10.0)
+		var b:=Vector3.UP.rotated(Vector3.BACK,TAU*(j+1)/10.0)
+		_rod(sight+a*0.059,sight+b*0.059,0.008,DARK,4)
+	_part("MachineGun",pivot,parent)
+	_parts.append(["Muzzle",parent+"/MachineGun",tip,null])
 
 # Towed twin anti-aircraft mount on four jacks. Only the pedestal rotates,
 # and both barrels, the feed blocks and the sight share one elevation axis.

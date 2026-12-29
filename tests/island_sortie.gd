@@ -86,7 +86,7 @@ func strike():
 	var offset:Vector3=goal-f.p
 	var axis:Vector3=f.vel*Vector3(1,0,1)
 	var along:float=offset.dot(axis.normalized())
-	if along>260: point_at(atan2(offset.x,-offset.z),225)
+	if along>260: point_at(atan2(offset.x,-offset.z),325 if g.japanese else 225)
 	if along>1160 or released or g.war.heavy_cd>0: return
 	var delta:Vector3=g.war.impact()-goal
 	var left:float=-delta.dot(axis.normalized())
@@ -107,6 +107,10 @@ func commands(tick:int):
 		g.open_chart()
 		var troops:bool=land.command("infantry",rally)
 		var tanks:bool=land.command("armor",rally)
+		# Keep cover over the longer defensive sortie, using regular deck
+		# orders and the same reserve of fighters available to a human.
+		if g.japanese and g.wing.deck_cd<=0 and g.wing._flying("escort")<4 and g.wing.fighters>=2:
+			g.order("escort")
 		g.close_chart()
 		if troops and tanks: support+=1
 	if land.fire_cd<=0.0 and (g.japanese or released) and land.wave_ready:
@@ -156,16 +160,22 @@ func sortie(code:String)->bool:
 				leg=RUN
 			if leg==RUN:
 				strike()
-				if f.p.z<goal.z-90: leg=BREAK
+				if (g.japanese and released) or f.p.z<goal.z-90: leg=BREAK
 			if leg==BREAK:
 				speed=96
-				point_at(PI-0.09,245)
-				if f.heading>2.8: leg=RETURN if g.ops.done else LOITER
+				if g.japanese:
+					# Break left after release. Return to the carrier's
+					# defensive umbrella, clear of the landing approach.
+					point_at(f.heading-0.86,294)
+					if f.heading< -2.35: leg=RETURN if g.ops.done else LOITER
+				else:
+					point_at(PI-0.09,245)
+					if f.heading>2.8: leg=RETURN if g.ops.done else LOITER
 			if leg==LOITER:
 				speed=100
 				if rel.z>490: circling=true
 				if not circling:
-					point_at(atan2(2200-rel.x,rel.z-1340),248)
+					point_at(atan2((1120 if g.japanese else 2200)-rel.x,rel.z-1340),248)
 				else:
 					point_at(f.heading+0.86,248)
 				if g.ops.done: leg=RETURN

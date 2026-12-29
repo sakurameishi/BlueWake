@@ -186,7 +186,7 @@ func hangar():
 	txt(738,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
 	txt(738,697,Ops.HINT[code],17,IVORY)
 	txt(738,727,"额外目标    "+Ops.BONUS[code],15,DIM)
-	txt(1347,664,"0.6.0   /   TEST 01",14,DIM,digits,2)
+	txt(1347,664,"0.7.0   /   TEST 01",14,DIM,digits,2)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))
@@ -224,7 +224,7 @@ func manual():
 			txt(x+126,y,keys[i][j*2+1],16,IVORY)
 		line(610,y+14,1283,y+14,GRID)
 	txt(611,630,"跟随步兵和坦克争夺据点。摧毁工事可以打开进攻路线。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
-	txt(611,665,"O 打开陆战图，按 1–5 指挥步兵、坦克、舰炮、护航或召回。" if g.land!=null else "O 打开战术图，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
+	txt(611,665,"O 打开陆战图，按 1–6 指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else "O 打开战术图，按 1–5 派遣巡逻、护航、侦察、打击或召回。",16,DIM)
 
 func result():
 	var win:bool=g.mode in ["clear","victory"]
@@ -406,8 +406,8 @@ func status_panel():
 		if g.land!=null:
 			var cd:int=ceili(g.land.fire_cd)
 			var alt:float=f.p.y-maxf(0,g.land.terrain.height_at(f.p))
-			txt(53,152,("舰炮  就绪" if cd==0 else "舰炮  %d s"%cd)+"     /     离地  %d m"%roundi(alt),15,BLUE,bold)
-		else: txt(53,152,"待命战斗机 %d    攻击机 %d    航弹 %d" % [g.wing.fighters,g.wing.bombers,g.wing.bombs],15,BLUE,bold)
+			txt(53,152,("舰炮  就绪" if cd==0 else "舰炮  %d s"%cd)+"   /   离地 %d m   /   友机 %d"%[roundi(alt),g.airborne_allies()],15,BLUE,bold)
+		else: txt(53,152,"在空 %d   /   待命战斗机 %d   攻击机 %d" % [g.airborne_allies(),g.wing.fighters,g.wing.bombers],15,BLUE,bold)
 		if g.ops.radio_left>0 and not g.ops.messages.is_empty():
 			var msg:String=g.ops.messages[-1]
 			var sz:=15

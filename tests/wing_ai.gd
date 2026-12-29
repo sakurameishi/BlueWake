@@ -39,7 +39,7 @@ func fly(a,p:Vector3,speed:float):
 
 func intercept(i:int):
 	setup(i)
-	check(g.wing.dispatch("cap") and g.wing.fighters==4,"patrol drawn from reserves")
+	check(g.wing.dispatch("cap") and g.wing.fighters==8,"patrol drawn from reserves")
 	var raid:=[]
 	for n in 2:
 		var a=g.allies[n]
@@ -72,7 +72,7 @@ func strike(i:int):
 	target.pos=Vector3(10,0,-2900)
 	target.model.transform=Transform3D(target.course,target.pos)
 	g.selected=target
-	check(g.wing.dispatch("strike") and g.wing.bombs==4,"finite strike stores")
+	check(g.wing.dispatch("strike") and g.wing.bombs==8,"finite strike stores")
 	var a=g.allies[0]
 	fly(a,Vector3(-160,180,0),94)
 	g.allies[1].gone=true
@@ -116,7 +116,7 @@ func escort():
 	check(a._screen(g)[1]==bomber.pos,"rejoin bomber screen in formation")
 	g.open_chart()
 	check(g.order("recall") and a.returning and b.returning and bomber.returning,"recall overrides combat orders")
-	check(a.intercept_id==-1 and b.intercept_id==-1 and g.wing.bombs==6,"cancelled aircraft returns unused stores")
+	check(a.intercept_id==-1 and b.intercept_id==-1 and g.wing.bombs==10,"cancelled aircraft returns unused stores")
 	g.close_chart()
 
 func fire_discipline():
@@ -159,7 +159,7 @@ func dispatch():
 	g.restart(false,false,"strike")
 	check(not g.support_ordered and g.wing.active_count()==0,"no patrol before departure")
 	launch()
-	check(g.support_ordered and g.wing.active_count()==2 and g.wing.fighters==4,"automatic pair on first launch")
+	check(g.support_ordered and g.wing.active_count()==2 and g.wing.fighters==8,"automatic pair on first launch")
 	if g.allies.size()<2: return
 	var first=g.allies[0]
 	var second=g.allies[1]
@@ -173,7 +173,7 @@ func dispatch():
 	check(second.staged,"next launch waits while replacement is parked")
 	launch()
 	for i in 260: g.simulate(DT)
-	check(g.allies.size()==2 and g.wing.fighters==4 and not second.staged,"replacement clears queue without spawning extra support")
+	check(g.allies.size()==2 and g.wing.fighters==8 and not second.staged,"replacement clears queue without spawning extra support")
 	g.open_chart()
 	check(g.order("recall") and first.returning and second.returning,"recall automatic support")
 	g.close_chart()
@@ -187,19 +187,19 @@ func dispatch():
 	launch()
 	check(g.wing.active_count()==2 and g.allies[0].order=="cap","automatic carrier patrol")
 	g.open_chart()
-	check(g.order("recall") and g.wing.fighters==6,"cancel staged patrol and recover stock")
+	check(g.order("recall") and g.wing.fighters==10,"cancel staged patrol and recover stock")
 	g.close_chart()
 	for i in 30: g.simulate(DT)
 	check(g.wing.active_count()==0,"cancelled patrol stays cancelled")
 	g.restart(false,false,"recon")
 	launch()
-	check(g.wing.active_count()==1 and g.allies[0].order=="scout" and g.wing.fighters==5,"single automatic scout")
+	check(g.wing.active_count()==1 and g.allies[0].order=="scout" and g.wing.fighters==9,"single automatic scout")
 	g.f.p=g.home.pos+Vector3(0,82,720)
 	g.f.since_launch=50.0
 	check(g.wing.player_in_pattern() and g.wing.deck_reserved(),"real approach keeps deck priority")
 	g.restart(true)
 	g.launch_support()
-	check(g.wing.active_count()==0 and g.wing.fighters==6,"training never launches support")
+	check(g.wing.active_count()==0 and g.wing.fighters==10,"training never launches support")
 
 func run():
 	g=Game.new()

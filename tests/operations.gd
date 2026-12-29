@@ -119,7 +119,9 @@ func sortie(op:String):
 		if i%600==0 and leg>0: print("leg ",leg," ",Vector3i(rel)," ",roundi(rad_to_deg(f.heading))," ",roundi(f.speed)," ",g.guidance)
 		if g.mode!="flying": break
 	print(g.carrier_name(),"  ",op,"  ",g.mode,"  ",snappedf(g.seconds,0.1)," s  ",f.reason,"   wire ",f.cable+1," hit ",g.war.allied_hits," losses ",g.wing.losses)
-	if op=="defend": check(g.ops.wave==3 and g.ops.threat_count==0 and g.home.usable(),"three waves defended")
+	if op=="defend":
+		check(g.ops.wave==3 and g.ops.threat_count==0 and g.home.usable(),"three waves defended")
+		check(g.wing.bombs==12 and g.wing.bombers==6,"defense keeps bombers on standby")
 	if op=="escort": check(g.ops.escaped>0 and g.ops.dropped>0,"protected bomber returned after attack")
 	if op=="recon": check(sent and g.ops.contact and not g.ops.spotted_self and g.war.allied_hits>0 and g.flagship.sinking,"scout to strike chain")
 	check(g.mode=="clear" and f.state=="parked" and f.recoveries==1 and caught and g.records.get(g.record_id(op),0)>0,op+" recovery and record")

@@ -26,7 +26,7 @@ func reset():
 
 func _init_bank(mix):
 	mix._bank.merge(Foley.new().samples())
-	for key in LOOPS+["touch","hydraulic"]:
+	for key in LOOPS+["hydraulic"]:
 		var sample:=AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://sfx_"+key+".wav"))
 		mix._bank[key]=sample
 		if key in LOOPS:

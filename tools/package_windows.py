@@ -14,7 +14,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 def run(exe, cwd, log, *args):
     result = subprocess.run(
         [str(exe), "--headless", "--audio-driver", "Dummy", "--log-file", str(log), *args],
-        cwd=cwd, timeout=450, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        cwd=cwd, timeout=900, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     report = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
     # On isolated Windows systems Godot may fall back to its bundled CA store.
@@ -43,11 +43,11 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.6.0-test.1")
+    cli.add_argument("--version", default="0.7.0-test.1")
     options = cli.parse_args()
     exe = options.godot.resolve(strict=True)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9a-zA-Z.-]+)?", options.version):
-        cli.error("Expected a version such as 0.6.0-test.1")
+        cli.error("Expected a version such as 0.7.0-test.1")
     if exe.stem.endswith("_console") or exe.with_suffix(".pck").exists():
         cli.error("Provide a standalone Godot Windows x64 editor executable without a companion PCK")
     dest = options.output.resolve()
@@ -99,6 +99,8 @@ def main():
                               ("optical_impact", "OPTICAL IMPACT "), ("cockpit_optics", "COCKPIT OPTICS "),
                               ("ship_detail", "MODELS "),
                               ("fortifications", "FORTIFICATIONS "), ("land", "LAND "),
+                              ("field_aa", "FIELD AA "), ("air_support", "AIR SUPPORT "),
+                              ("deck_cycle", "DECK CYCLE "), ("air_battle", "AIR BATTLE "),
                               ("island_sortie", "ISLAND SORTIES 4 / 4")]:
             report = run(app, game, work / f"{suite}.log",
                          "--script", str(PROJECT / "tests" / f"{suite}.gd"))

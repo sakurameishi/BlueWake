@@ -31,7 +31,7 @@ func press(code:int):
 				return
 		if code in [JOY_BUTTON_BACK,JOY_BUTTON_START,JOY_BUTTON_B]:
 			g.close_chart()
-		elif up or down: cursor=posmod(cursor+(-1 if up else 1),5)
+		elif up or down: cursor=posmod(cursor+(-1 if up else 1),6 if g.land!=null else 5)
 		elif confirm: g.chart.key(KEY_1+cursor)
 		elif code in [JOY_BUTTON_DPAD_LEFT,JOY_BUTTON_DPAD_RIGHT]:
 			if g.land!=null: g.chart.cycle(-1 if code==JOY_BUTTON_DPAD_LEFT else 1)

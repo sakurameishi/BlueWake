@@ -55,7 +55,8 @@ func sortie(japanese:bool)->bool:
 				3:
 					f.target_h=atan2(-home.x,home.z-2280)
 					if f.target_h<0 and home.x>300: f.target_h+=TAU
-					if home.z>1580: stage=4
+					# Finish crossing the base leg before turning onto final.
+					if home.z>1580 and absf(home.x)<475: stage=4
 				4:
 					alt=156
 					brake=f.speed>81 and absf(f.heading)<0.7

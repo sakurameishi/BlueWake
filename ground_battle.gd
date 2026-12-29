@@ -21,6 +21,12 @@ var hits:=0
 var knocked_out:=0
 var scars:=0
 var marks:=[]
+# Counters indexed by combat team (1 friendly, 2 hostile). Ground gunfire
+# cannot consume the random stream for the ground battle or credit the pilot.
+var air_hits:=[0,0,0]
+var air_kills:=[0,0,0]
+var mg_rounds:=[0,0,0]
+var mg_rng:=RandomNumberGenerator.new()
 
 func _exit_tree():
 	for u in units: u.release()
@@ -30,9 +36,9 @@ func point(x:float,z:float)->Vector3:
 	p.y=maxf(0,terrain.height_at(p))
 	return p
 
-func spawn(kind:String,us:bool,p:Vector3,angle:float):
+func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false):
 	var u:=Unit.new()
-	u.setup(self,models,kind,us,us!=g.japanese,p,angle,units.size())
+	u.setup(self,models,kind,us,us!=g.japanese,p,angle,units.size(),mg)
 	u.pose(terrain,0.0)
 	u.reload=rng.randf_range(0.3,1.55)
 	u.lane=p.x-center.x
@@ -71,7 +77,7 @@ func avoid(p:Vector3,heading:float,speed:float)->float:
 			climb=maxf(climb,atan2(altitude+52-p.y,maxf(42.0,(t-0.7)*speed)))
 	return minf(climb,0.48)
 
-func hit(contact:Array,kind:String,team:int)->String:
+func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 	var p:Vector3=contact[0]
 	var volcanic:=code=="iwo"
 	if not POWER.has(kind):
@@ -83,6 +89,7 @@ func hit(contact:Array,kind:String,team:int)->String:
 	var spec:Vector2=POWER[kind]
 	var r:=spec.x
 	var note:=""
+	var strike_hit:=false
 	var direct=contact[1] if contact.size()==2 else null
 	var primary:Dictionary=contact[1] if contact.size()==3 else {}
 	# Sample cover before the blast opens holes. Later shots can pass
@@ -103,7 +110,11 @@ func hit(contact:Array,kind:String,team:int)->String:
 			elif kind=="gun": damage*=0.39
 			elif kind=="tank": damage*=0.74
 		if damage<=0.0: continue
+		var armed:bool=u.mg_ready()
 		var killed:bool=u.hurt(damage,p,models)
+		if cas and team in [1,2] and u.friendly==(team==2):
+			strike_hit=true
+			if killed: air_kills[team]+=1
 		if killed and u.kind!="rifle":
 			g.fx.earth_hit(u.pos+Vector3.UP,4.2,volcanic)
 			g.sound.at("boom",u.pos,0.7)
@@ -111,6 +122,8 @@ func hit(contact:Array,kind:String,team:int)->String:
 			if killed: knocked_out+=1
 			if team==0: hits+=1
 			if killed or note.is_empty(): note=u.label+(" · 击毁" if killed else " · 命中")
+			if armed and not killed and not u.mg_ready(): note="车顶机枪已摧毁"
+	if strike_hit: air_hits[team]+=1
 	if kind!="rifle":
 		var destroyed:int=forts.blast(p,r,spec.y,contact if contact.size()==3 else [])
 		broken+=destroyed
@@ -187,6 +200,64 @@ func _fire(u,d:float)->bool:
 	g.fx.flash(a,2.4 if tank else 0.43)
 	if tank: g.fx.smoke(a,1.3,false,true)
 	g.sound.at("light" if tank else "aa",a,0.64 if tank else 0.29)
+	return true
+
+# Rifle teams interrupt ground fire for a short burst. Tank pintles and
+# main turrets have separate axes and reload clocks. Neither has a flak fuse.
+func _close_air(u,d:float)->bool:
+	if not u.mg_ready(): return false
+	var infantry:bool=u.kind=="rifle"
+	var speed:=560.0 if infantry else 640.0
+	var reach:=260.0 if infantry else 365.0
+	u.mg_cooldown-=d
+	u.mg_firing=false
+	var aim:=Vector2.INF
+	var lead:=Vector3.ZERO
+	var pool:Array=g.planes if u.friendly else g.allies+[g.f]
+	if u.mg_cooldown<=0.4 and u.suppressed<=0:
+		for aircraft in pool:
+			if aircraft==g.f:
+				if aircraft.state!="air": continue
+			elif aircraft.gone or aircraft.dead or (not u.friendly and aircraft.staged): continue
+			var at:Vector3=g.f.p if aircraft==g.f else aircraft.pos
+			var distance:float=u.pos.distance_to(at)
+			if distance>reach or at.y-u.pos.y<10 or at.y-u.pos.y>218: continue
+			var point:Vector3=at+aircraft.vel*(distance/speed)
+			var angles:Vector2=u.mg_angles(point)
+			if angles==Vector2.INF: continue
+			aim=angles
+			lead=point
+			reach=distance
+	if aim==Vector2.INF:
+		u.mg_follow=false
+		return not u.mg_turn(Vector2.ZERO,d)
+	if not u.mg_turn(aim,d) or u.mg_cooldown>0: return true
+	var origin:Vector3=u.mg_barrel()
+	var miss:=mg_rng.randf_range(8.0,17.0)
+	var goal:=lead+Vector3(mg_rng.randf_range(-miss,miss),mg_rng.randf_range(-miss,miss),mg_rng.randf_range(-miss,miss))
+	var dir:Vector3=goal-origin
+	if dir.y<0 or not trace(origin,lead,0.02,false).is_empty() or not trace(origin,goal,0.02).is_empty():
+		u.mg_cooldown=0.65
+		u.mg_follow=false
+		return true
+	# Do not fire through a friendly aircraft crossing the sight line.
+	var nearby:Array=g.allies+[g.f] if u.friendly else g.planes
+	for other in nearby:
+		if other==g.f:
+			if other.state!="air": continue
+		elif other.dead or other.gone or (u.friendly and other.staged): continue
+		var pos:Vector3=other.p if other==g.f else other.pos
+		if pos.distance_squared_to(lead)<22.0*22.0: return true
+		if pos.distance_squared_to(Geometry3D.get_closest_point_to_segment(pos,origin,goal))<121: return true
+	var team:=1 if u.friendly else 2
+	var shot:Dictionary=g.war.spawn("escort" if u.friendly else "enemy",origin,dir.normalized()*speed,team,dir.length()/speed+0.09)
+	shot.field_mg=true
+	mg_rounds[team]+=1
+	g.fx.flash(origin,0.62 if infantry else 0.84)
+	g.sound.at("aa",origin,0.32 if infantry else 0.44)
+	u.mg_firing=true
+	u.mg_follow=not u.mg_follow
+	u.mg_cooldown=0.1 if u.mg_follow else mg_rng.randf_range(4.5,7.0)
 	return true
 
 func _anti_air(u,d:float):

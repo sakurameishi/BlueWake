@@ -7,6 +7,7 @@ const Frame=preload("res://airframes.gd")
 const Battle=preload("res://combat.gd")
 const Surface=preload("res://surface.gd")
 var fleet
+var raids
 var land
 const IslandOps=preload("res://island_ops.gd")
 const Sea=preload("res://seascape.gd")
@@ -137,6 +138,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	world.add_child(wreckage)
 	ops=Ops.new(self,"training" if drill else sortie)
 	wing=Squadron.new(self)
+	raids=preload("res://air_battle.gd").new()
 	chart=Chart.new(self)
 	loadout=0
 	guns_safe=false
@@ -204,11 +206,11 @@ func add_ship(k:String,ally:bool,pos:Vector3,angle:float):
 	ships.append(ship)
 	return ship
 
-func new_enemy(k:String,pos:Vector3,yaw:float,side:float):
+func new_enemy(k:String,pos:Vector3,yaw:float,side:float,from_deck:=false):
 	var m=Frame.new()
 	world.add_child(m)
 	var enemy=Enemy.new()
-	enemy.setup(m,k,pos,yaw,side,japanese)
+	enemy.setup(m,k,pos,yaw,side,japanese,from_deck)
 	planes.append(enemy)
 	return enemy
 
@@ -337,7 +339,7 @@ func launch_support():
 	var task:="escort"
 	if ops.id in ["defend","fleet"]: task="cap"
 	elif ops.id=="recon": task="scout"
-	wing.dispatch(task)
+	wing.dispatch(task,true)
 
 func _debrief(next:String):
 	pilot.cursor=0
@@ -602,8 +604,16 @@ func _physics_process(d:float):
 			if crash.impact_time>=0: break
 	elif mode=="flying": pilot.tick(d)
 
+func airborne_allies()->int:
+	var count:=0
+	for a in allies:
+		if a.gone or a.dead or a.staged or a.state in ["launch","rollout","wire","secure","tow"]: continue
+		count+=1
+	return count
+
 func airborne_units(d:float):
 	if not combat: return
+	raids.step(self,d)
 	wing.step(d)
 	for a in planes: a.update(d,self)
 
@@ -624,7 +634,9 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	if guidance: assist(d)
 	if f.launches>0 and not practice and not combat:
 		combat=true
+		raids.start(self)
 		launch_support()
+		wing.enable_rotation()
 	if fleet!=null and combat: fleet.step(d)
 	for s in ships: s.update(d,self)
 	if fleet!=null and combat and frames%240==0: chart.sample_tracks()
@@ -691,11 +703,18 @@ func _sync_wires():
 			pull=smoothstep(8.5,10.0,f.timer)
 			lift=smoothstep(7.5,8.5,f.timer)
 	var engaged:int=f.cable if pull>0.0 else -1
+	var guest:=false
+	if engaged<0 and not practice:
+		lift=maxf(lift,wing.wire_lift())
+		if wing.wire_pull()>0 and wing.wire_index()>=0:
+			engaged=wing.wire_index()
+			pull=wing.wire_pull()
+			guest=true
 	home.model.set_wire(engaged,lift)
 	cable_geo.clear_surfaces()
 	if engaged<0: return
 	var center:Vector3=home.pos+Vector3(0,Flight.WIRE_Y,Flight.WIRES[engaged])
-	var tip:Vector3=center.lerp(f.p+f.hook_eye(),pull)
+	var tip:Vector3=center.lerp(wing.wire_tip() if guest else f.p+f.hook_eye(),pull)
 	# The pendant passes transversely through the throat. Turn it out
 	# toward the two deck sheaves only after it clears both cheeks.
 	for side:float in [-1,1]:

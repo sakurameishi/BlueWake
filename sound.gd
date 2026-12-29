@@ -20,6 +20,9 @@ const CUES := {
 	"boom":["boom",1.0,375.0,0.73,4],
 	"aa":["gun",1.28,118.0,0.34,1],
 	"whiz":["whiz",1.0,25.0,0.48,4],
+	"touch":["touch",1.06,72.0,0.46,2],
+	"wire":["wire",1.03,85.0,0.48,2],
+	"release":["release",0.92,62.0,0.36,1],
 }
 var muted := true
 var engine:AudioStreamPlayer
@@ -124,6 +127,7 @@ func _start_mixer():
 	_prop.stream=_bank.prop
 	_cough.stream=_bank.cough
 	_bank.merge(sounds)
+	_bank.touch=AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://sfx_touch.wav"))
 	engine.stream=sounds.motor
 	_wind.stream=_bank.wind
 	_flyby.player.stream=_bank["pass"]

@@ -26,6 +26,7 @@ var tick:=0
 var accumulator:=0.0
 var capture_time:=0.0
 var wave_ready:=false
+var expanded:=true
 var reinforcements:=0.0
 var designations:=0
 var ordered:={}
@@ -36,6 +37,8 @@ var sector_time:=0.0
 func deploy(game,scenario:String):
 	g=game
 	code=scenario
+	expanded=not g.low_spec
+	mg_rng.seed=88419 if code=="iwo" else 88420
 	rng.seed=19450219 if code=="iwo" else 19450401
 	terrain=Terrain.new()
 	add_child(terrain)
@@ -57,18 +60,20 @@ func deploy(game,scenario:String):
 		var x:float=[-143,12,126][i]
 		var boat=spawn("landing",true,point(x,1090+26*i),0)
 		transports.append(boat)
-		for j in 6:
-			var passenger:Node3D=models.build("rifle",true)
+		for j in (8 if expanded else 6):
+			var passenger:Node3D=models.build("rifle",true,j==2)
 			boat.model.add_child(passenger)
 			passenger.position=Vector3(-0.57 if j%2==0 else 0.57,0.31,-3.69+floori(j/2.0)*1.78)
 			boat.cargo.append(passenger)
 		var z:float=zones[i].z-center.z
 		var sx:float=zones[i].x-center.x
-		for j in 6:
-			spawn("rifle",false,point(sx-39+j*15,z-8-4*(j%2)),PI).post=i
-		spawn("tank",false,point(sx+48,z-63),PI).post=i
+		var guard_count:=8 if expanded else 6
+		for j in guard_count:
+			var lateral:=sx-39+float(j)*75.0/(guard_count-1)
+			spawn("rifle",false,point(lateral,z-8-4*(j%2)),PI,j==1 or (expanded and j==6)).post=i
+		spawn("tank",false,point(sx+48,z-63),PI,i!=1).post=i
 		# Player-controlled defenders cover both approaches to each sector.
-		if g.japanese: spawn("tank",false,point(sx-48,z-63),PI).post=i
+		if g.japanese: spawn("tank",false,point(sx-48,z-63),PI,i==1).post=i
 		spawn("aa",false,point(sx-49,z-18),PI)
 	# Defenders have forward armour, but their aircraft also face AA on
 	# the beach. The landing force brings its own mobile batteries.
@@ -269,7 +274,7 @@ func _landings(d:float):
 				var x:float=u.lane+passenger.position.x
 				var z:float=u.pos.z-center.z-6.75
 				while z>891 and point(x,z).y<0.52: z-=0.5
-				spawn("rifle",true,point(x,z),0)
+				spawn("rifle",true,point(x,z),0,passenger.has_node("AAMount"))
 			if u.cargo.is_empty():
 				spawn("aa",true,point(u.lane-21,886),0)
 	if not wave_ready and clock>24.0:
@@ -280,12 +285,20 @@ func _wave():
 	column.clear()
 	var at:Vector3=zones[phase]-center
 	var advance:=minf(880,at.z+297)
-	for i in 3:
+	var armor_count:=4 if expanded else 3
+	for i in armor_count:
 		var q:=point(at.x+float(i-1)*35.0,advance+15*i)
-		column.append(spawn("tank",true,q,0))
+		column.append(spawn("tank",true,q,0,i==1))
 		if phase>0:
-			for j in 3: spawn("rifle",true,q+Vector3(6+j*2,0,j*6),0)
+			for j in 3: spawn("rifle",true,q+Vector3(6+j*2,0,j*6),0,j==0 and i%2==0)
 	if phase>0: spawn("aa",true,point(at.x-89,advance+37),0)
+	# Keep the enlarged assault column answerable: one mobile reserve per
+	# sector drives in from behind the line, never directly onto the flag.
+	if expanded and g.japanese:
+		spawn("tank",false,point(at.x-24,at.z-118),PI).post=phase
+		for i in 3:
+			spawn("rifle",false,point(at.x+18+i*5,at.z-93),PI).post=phase
+		g.ops.radio("守备队  /  坦克和步兵正从后方增援"+sector())
 	if not pending: locked=goal()
 	g.ops.radio(("前哨  /  敌军正向"+sector()+"推进" if g.japanese else "先遣队  /  目标"+sector()+"，掩护步兵和坦克占领据点"))
 
@@ -368,6 +381,11 @@ func _drive(u,d:float):
 		spread=(float(u.serial%3)-1)*24.0
 		if u.friendly and not custom:
 			spread=clampf(u.lane-(dest.x-center.x),-46.0,46.0)
+	# A sector rally must not bunch the defensive line into a single
+	# bomb-sized group on the bunker itself.
+	if custom and defend and dest.distance_to(zones[phase])<15.0:
+		spread=clampf(u.lane-(dest.x-center.x),-54.0,54.0)
+		dest.z-=16.0+float(u.serial%3)*12.0
 	dest.x+=spread
 	dest.z+=float(u.serial%5)*3.8
 	if u.pos.distance_to(dest)<12.0 or u.tracks<=0:
@@ -400,7 +418,9 @@ func step(d:float):
 		else:
 			if (tick+u.serial)%9==0: _scan(u)
 			_drive(u,delta)
-			_fire(u,delta)
+			if u.mg_mount!=null: u.pose(terrain,0.0)
+			var watching:bool=u.mg_mount!=null and _close_air(u,delta)
+			if not watching or u.kind=="tank": _fire(u,delta)
 		u.pose(terrain,delta)
 	_progress(delta)
 	if not pending: locked=goal()

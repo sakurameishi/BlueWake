@@ -1,6 +1,13 @@
 extends RefCounted
 # Friendly naval air group, entirely separate from the hostile air contacts.
 const Frame=preload("res://airframes.gd")
+const Flight=preload("res://flight.gd")
+var contact=Flight.new()
+var cas=preload("res://air_support.gd").new()
+var automatic:=false
+var relief_delay:=0.0
+var ready:=false
+var serial:=0
 var model
 var land
 var pos:=Vector3.ZERO
@@ -41,17 +48,22 @@ var glide_time:=0.0
 var run_away:=0.0
 var pattern_time:=0.0
 
-func setup(g, task:String, objective, index:int, mission:bool):
+func setup(g, task:String, objective, index:int, mission:bool, heavy:=false):
 	land=g.land
 	order=task
 	target=objective
-	bomber=order=="strike"
+	bomber=order=="strike" or (order=="ground" and heavy)
 	vip=mission
 	slot=-1.0 if index==0 else 1.0
 	stores.bomb=2 if bomber else 0
-	model=Frame.new()
-	g.world.add_child(model)
-	model.build("player",g.japanese)
+	if model==null:
+		model=Frame.new()
+		g.world.add_child(model)
+		model.build("player",g.japanese)
+	contact.gear=0.0
+	contact.strut=Vector3.ZERO
+	contact.state="air"
+	model.set_undercarriage(contact)
 	pos=g.home.pos + Vector3(0,17.55,51)
 	status="待飞"
 	timer=0.2+index*4.8
@@ -68,7 +80,7 @@ func setup(g, task:String, objective, index:int, mission:bool):
 	model.pose(g.t,0.88,0,0,0,0,0,stores,hp)
 
 func hit(point:Vector3, weapon:String, g):
-	if dead or gone or staged or state=="wire": return
+	if dead or gone or staged or state in ["wire","secure","tow"]: return
 	var local:Vector3=model.basis.transposed()*(point-pos)
 	var part:="engine"
 	if absf(local.x)>1.9: part="left" if local.x<0 else "right"
@@ -85,6 +97,12 @@ func hit(point:Vector3, weapon:String, g):
 		g.fx.explode(pos,4.8)
 		g.ops.radio("舰桥 · "+label+" 失联")
 	elif total<4.35 and not returning and not vip:
+		# A lightly damaged bomber already on final attack can clear the
+		# defended area sooner by completing its run than turning across it.
+		if order=="strike" and not dropped and target!=null and pos.distance_to(target.pos)<1900 and total>3.9 and minf(hp.engine,minf(hp.left,hp.right))>0.38:
+			return
+		if order=="scout" and not g.ops.contact and total>3.9 and pos.distance_to(g.ops.search_point)<2800 and minf(hp.engine,minf(hp.left,hp.right))>0.38:
+			return
 		g.ops.radio(label+" · 机体受损，脱离返航")
 		rtb()
 	elif total>4.57:
@@ -103,6 +121,11 @@ func _fly(d:float, goal:Vector3, cruise:float, omega:float):
 	var limit:float=omega*(0.62+0.38*minf(hp.left,hp.right))
 	var turn:=clampf(yaw/d,-limit,limit)
 	var target_bank:=atan(turn*speed/9.81)
+	if state=="climb":
+		# The aircraft can lift off over the planks, before the bow. Ease
+		# into a shallow departure bank only once the wingtips are clear.
+		var clearance:=smoothstep(127.0,179.0,contact._deck_origin.z-pos.z)
+		target_bank=clampf(target_bank,-0.35,0.35)*clearance
 	bank=move_toward(bank,target_bank,d*1.65)
 	heading=wrapf(heading+turn*d,-PI,PI)
 	var vertical:=atan2(delta.y,maxf(90,Vector2(delta.x,delta.z).length()))
@@ -158,13 +181,21 @@ func _screen(g) -> Array:
 			if not a.bomber or a.dead or a.gone or a.staged: continue
 			if not a.returning or a.pos.distance_to(g.home.pos)>1800:
 				leaders.append(a)
+		var sweep:bool=g.ops.id=="recon"
+		if sweep and leaders.is_empty():
+			for a in g.allies:
+				if a.order=="scout" and not a.dead and not a.gone and not a.returning and not a.staged:
+					leaders.append(a)
 		if not leaders.is_empty():
 			var leader=leaders[-1] if slot>0 else leaders[0]
 			# One wingman stays with a separated player. Keep both protecting
 			# the strike group while the player is still in formation.
-			if slot>0 or g.f.state!="air" or g.f.p.distance_to(leader.pos)<700:
+			var screen:bool=sweep and not leader.returning and (not automatic or slot>0)
+			if screen or slot>0 or g.f.state!="air" or g.f.p.distance_to(leader.pos)<700:
 				center=leader.pos
 				course=leader.vel
+				if screen and leader.bomber:
+					center+=course.normalized()*(660 if automatic else 350)
 	if scan_t<=0 or intercept_id>=g.planes.size() or (intercept_id>=0 and (g.planes[intercept_id].dead or g.planes[intercept_id].gone)):
 		intercept_id=_pick_threat(g,center,course)
 		scan_t=0.28
@@ -285,32 +316,50 @@ func _strike(d:float,g):
 	_fly(d,point,cruise,0.25)
 
 func _mission(d:float,g):
-	if age>(240.0 if bomber else 137.0):
+	var endurance:=240.0 if bomber else 137.0
+	if automatic and order in ["cap","escort"]:
+		# Stagger relief instead of withdrawing a complete screen together.
+		endurance=(53.0 if serial<=2 else 83.0)+(16.0 if slot>0 else 0.0)
+		if intercept_id>=0: endurance+=18.0
+	if age>endurance+relief_delay and automatic and order in ["cap","escort"] and age<310 and not g.ops.done:
+		# Do not leave an entire screen waiting for the same landing lane.
+		# Damaged aircraft and direct recalls bypass the relief schedule.
+		if g.wing.recovery_count()>=2: relief_delay+=9.0
+	if age>endurance+relief_delay:
 		g.ops.radio(label+" · 油量到限，返航")
 		rtb()
 		return
 	match order:
 		"strike": _strike(d,g)
+		"ground":
+			var desired:Vector3=cas.guide(self,g,d,1)
+			status=cas.status
+			if cas.done: rtb()
+			else: _fly(d,desired,93 if bomber else 106,0.34)
 		"scout":
 			if g.ops.contact:
 				rtb()
 				return
 			status="搜索"
 			var point:Vector3=g.ops.search_point
-			point.y=420
-			if pos.distance_to(point)<1350: point+=Vector3(sin(age*0.16),0,cos(age*0.16))*1120
-			_fly(d,point,123,0.32)
+			# A threatened scout climbs out of the patrol layer and crosses
+			# the search area before starting a wider orbit.
+			var pursued:bool=hp.engine+hp.left+hp.right+hp.tail+hp.fuel<4.95
+			point.y=885 if pursued else 420
+			if pos.distance_to(point)<535: point+=Vector3(sin(age*0.16),0,cos(age*0.16))*1120
+			_fly(d,point,144 if pursued else 123,0.32)
 		_: _fighter(d,g)
 
 
 func _approach(d:float,g,wing):
-	# Every returning aircraft turns downwind and lines up aft of a
-	# moving ship. Reserve the landing lane for only one plane at a time.
+	# Form a staggered downwind stack astern. Only the cleared aircraft
+	# descends to base, others orbit separate fixes away from the runway.
 	var relative:Vector3=pos-g.home.pos
-	var fix:=Vector3(slot*490,128,1620)
-	var clear:bool=wing.final_plane==null and wing.deck_cd<=0 and not wing.deck_reserved() and g.home.usable()
+	var level:=int(serial/2)%4
+	var fix:=Vector3(slot*(420+level*56),118+level*29,1470+level*110)
+	var clear:bool=wing.final_plane==null and wing.deck_cd<=0 and wing.launch_gap<=0 and not wing.deck_reserved() and g.home.usable()
 	var gap:=relative.distance_to(fix)
-	if gap<355 or (absf(relative.x)<660 and relative.z>1550 and relative.z<2020):
+	if gap<330 or (absf(relative.x)<710 and relative.z>1420 and relative.z<1960):
 		if clear:
 			wing.final_plane=self
 			state="base"
@@ -318,45 +367,124 @@ func _approach(d:float,g,wing):
 			pattern_time=0
 			return
 		status="等待"
-	_fly(d,g.home.pos+fix,77 if gap<630 else 114,0.46)
+	if status=="等待" and not clear:
+		var phase:=age*0.21+serial
+		fix+=Vector3(slot*345*(1.0+sin(phase)),0,345*cos(phase))
+	_fly(d,g.home.pos+fix,77 if gap<710 else 114,0.46)
+
+func _wave_off(wing):
+	if wing.final_plane==self: wing.final_plane=null
+	wing.go_arounds+=1
+	state="waveoff"
+	status="复飞"
+	speed=clampf(vel.length(),53,96)
+	pitch=maxf(0,pitch)
+	timer=6.2
 
 func _base(d:float,g,wing):
 	var relative:Vector3=pos-g.home.pos
 	pattern_time+=d
-	if wing.deck_reserved() or not g.home.usable() or pattern_time>37:
-		wing.final_plane=null
-		state="return"
-		status="复飞"
+	if wing.deck_reserved() or not g.home.usable() or pattern_time>30:
+		_wave_off(wing)
 		return
-	if absf(relative.x)<160 and relative.z>820 and relative.z<1550 and absf(heading)<0.72:
+	if absf(relative.x)<165 and relative.z>810 and relative.z<1650 and absf(heading)<0.74 and relative.y<155:
 		entry=relative
-		glide_time=clampf((entry.z-95.0)/48.0,15.0,34.0)
-		tangent=(vel-g.home.vel).normalized()*minf(260,entry.z*0.22)
+		glide_time=clampf((entry.z-94.0)/44.0,16.0,36.0)
+		tangent=(vel-g.home.vel).normalized()*minf(305,entry.z*0.29)
 		state="final"
 		timer=glide_time
 		status="进近"
 		return
-	_fly(d,g.home.pos+Vector3(0,75,905),64,0.46)
+	_fly(d,g.home.pos+Vector3(0,68,830),66,0.46)
 
 func _final(d:float,g,wing):
 	if wing.deck_reserved() or not g.home.usable():
-		wing.final_plane=null
-		state="return"
-		status="复飞"
+		_wave_off(wing)
 		return
 	var u:=clampf(1-timer/glide_time,0,1)
-	var deck:=Vector3(0,17.55,92)
-	var approach:=deck+Vector3(0,0.078,1)*glide_time*16
+	var deck:=Vector3(slot*0.6,Flight.HEIGHT,94+slot*4)
+	var approach:=deck+Vector3(0,0.070,1)*glide_time*14
 	var next:Vector3=g.home.pos+entry.bezier_interpolate(entry+tangent,approach,deck,u)
 	vel=(next-pos)/d
 	pos=next
 	heading=atan2(vel.x,-vel.z)
 	bank=move_toward(bank,0,d)
 	pitch=asin(clampf(vel.normalized().y,-0.18,0.18))+0.067
-	if timer<=0:
+	if pos.y-g.home.pos.y>Flight.HEIGHT+0.12: return
+	# Hand off to the same tyre, shock absorber, hook sweep and braking
+	# model as the player. A missed wire results in an actual go-around.
+	contact.respot(g.home)
+	contact.state="rollout"
+	contact.p=pos
+	contact._arrival=Basis(Vector3.RIGHT,pitch)
+	contact._settle_age=0.0
+	contact._heave_v=minf(vel.y,-0.3)
+	contact.brakes=false
+	contact.ground_v=clampf(g.home.vel.z-vel.z,36,47)
+	contact.hook_cmd=1
+	contact.hook=1
+	contact._ride(d,contact.ground_v)
+	state="rollout"
+	status="接地"
+	g.sound.at("touch",pos,0.65)
+
+func _roll(d:float,g,wing):
+	contact.step(d,g.home,0,0,0,0,false,false)
+	pos=contact.p
+	vel=contact.vel
+	speed=contact.speed
+	heading=0
+	pitch=Flight.GROUND_PITCH
+	bank=0
+	if contact.state=="wire" and state!="wire":
 		state="wire"
-		timer=2.15
 		status="挂索"
+		g.sound.at("wire",pos,0.65)
+	elif contact.state=="parked":
+		state="secure"
+		status="退索"
+		timer=1.8
+	elif contact.state=="rollout" and pos.z-g.home.pos.z<48:
+		_wave_off(wing)
+
+func _clear_deck(d:float,g):
+	pos+=g.home.vel*d
+	vel=g.home.vel
+	contact._deck_origin=g.home.pos
+	if state=="secure" and timer<=0:
+		contact.cable=-1
+		state="tow"
+		status="移出跑道"
+		timer=3.0
+	if state=="tow":
+		var u:=clampf(1-timer/3.0,0,1)
+		heading=-1.24*smoothstep(0,0.66,u)
+		vel+=Vector3(sin(heading),0,-cos(heading))*4.7
+		pos+=(vel-g.home.vel)*d
+		contact._roll_wheels(d,4.7)
+		contact.hook=move_toward(contact.hook,0.0,d)
+		if timer<=0: landed=true
+	contact.p=pos
+
+func _gear(d:float,g):
+	if state in ["rollout","wire","secure","tow"]: return
+	contact.p=pos
+	contact._deck_origin=g.home.pos
+	contact.body=model.basis
+	if state=="launch":
+		contact.state="deck"
+		contact.gear=1.0
+		contact._seat_gear()
+		contact._roll_wheels(d,speed)
+		return
+	contact.state="air"
+	var landing:=state in ["base","final"]
+	var down:bool=landing or (state=="climb" and (pos.z-g.home.pos.z> -127 or pos.y-g.home.pos.y<Flight.HEIGHT+5))
+	contact.gear=move_toward(contact.gear,1.0 if down else 0.0,0.5*d)
+	contact.hook=move_toward(contact.hook,1.0 if landing else 0.0,0.85*d)
+	contact.strut=contact.strut.move_toward(Vector3.ZERO,1.6*d)
+	contact.gear_cmd=1 if down else 0
+	contact._roll_wheels(d,0.0)
 
 func step(d:float,g,wing):
 	if gone: return
@@ -368,12 +496,14 @@ func step(d:float,g,wing):
 	break_t-=d
 	smoke_t-=d
 	if staged:
-		pos=g.home.pos+Vector3(0,17.55,51)
-		if timer>0: return
+		pos=g.home.pos+Vector3(slot*0.9,Flight.HEIGHT,54 if bomber else 44)
+		if timer>0 or wing.launch_gap>0: return
+		wing.launches+=1
+		wing.launch_gap=4.65 if bomber else 4.3
 		staged=false
 		model.visible=true
 		state="launch"
-		speed=31
+		speed=25 if bomber else 27
 		vel=g.home.vel+Vector3.FORWARD*speed
 		status="起飞"
 	age+=d
@@ -387,16 +517,16 @@ func step(d:float,g,wing):
 	else:
 		match state:
 			"launch":
-				speed+=d*6
+				speed+=d*(6.3 if bomber else 7.5)
 				vel=g.home.vel+Vector3.FORWARD*speed
 				pos+=vel*d
 				pitch=0.044
-				if pos.z-g.home.pos.z<=-105:
+				if pos.z-g.home.pos.z<=(-102.0 if bomber else -86.0):
 					state="climb"
 					timer=4.6
 					speed=vel.length()
 			"climb":
-				_fly(d,pos+Vector3(35*slot,165,-455),90,0.2)
+				_fly(d,pos+Vector3(slot*(98 if bomber else 138),102 if bomber else 154,-455),91,0.25)
 				if timer<=0: state="return" if returning else "mission"
 			"mission": _mission(d,g)
 			"egress":
@@ -407,12 +537,13 @@ func step(d:float,g,wing):
 			"return": _approach(d,g,wing)
 			"base": _base(d,g,wing)
 			"final": _final(d,g,wing)
-			"wire":
-				vel=g.home.vel+Vector3.FORWARD*43.0*maxf(timer,0)/2.15
-				pos+=vel*d
-				heading=0
-				pitch=0.044
-				if timer<=0: landed=true
+			"rollout","wire": _roll(d,g,wing)
+			"secure","tow": _clear_deck(d,g)
+			"waveoff":
+				_fly(d,pos+Vector3(slot*240,175,-530),89,0.31)
+				if timer<=0:
+					state="return"
+					status="重新进场"
 	if dead and smoke_t<=0:
 		var nearby:bool=pos.distance_squared_to(g.cam.position)<300.0*300.0
 		smoke_t=0.0 if nearby else 0.08
@@ -421,7 +552,11 @@ func step(d:float,g,wing):
 		smoke_t=0.16
 		g.fx.smoke(pos,1.45,false)
 	model.transform=Transform3D(Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank),pos)
-	if g.frames%4==0 or state=="launch":
-		var gear:=1.0 if state in ["final","launch","wire"] else 0.0
-		if state=="climb": gear=clampf((timer-2.6)/2,0,1)
-		model.pose(g.t,0.0 if dead else 0.89,gear,1.0 if state in ["wire","final"] else 0.0,gear,bank,pitch,stores,hp)
+	var deck:bool=state in ["launch","climb","base","final","wire","rollout","waveoff","secure","tow"]
+	if deck or contact.gear>0 or contact.hook>0:
+		_gear(d,g)
+		model.set_undercarriage(contact)
+	var fps_divisor:=4 if pos.distance_squared_to(g.f.p)<900.0*900.0 else 10
+	if deck or (g.frames+serial)%fps_divisor==0:
+		var rpm:=0.0 if dead or state=="tow" else (0.32 if state in ["wire","secure"] else 0.89)
+		model.pose(g.t,rpm,contact.gear,contact.hook,contact.gear,bank,pitch,stores,hp)

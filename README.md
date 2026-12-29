@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.6.0-test.1) 下载 `BlueWake-0.6.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
+从 [Windows x64 测试版](https://github.com/sakurameishi/BlueWake/releases/tag/v0.7.0-test.1) 下载 `BlueWake-0.7.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。游戏离线运行，无需安装 Godot。下载页的 Source code 供开发者使用。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -16,6 +16,14 @@
 | 辅助 | N 返航导航，V 切换视角，F1 暂停查看按键，M 开关声音，F3 切换画质 |
 
 手柄可通过十字键、A、X、Y 选择任务、确认、切换阵营和打开设置。游戏默认静音。详见[中文飞行手册](docs/flight-manual.md)。
+
+## v0.7.0-test.1 空地协同与航母轮换
+
+- 首次离舰后，友军依次滑跑起飞，按战况补充巡逻、护航、侦察和攻击编队。友机完成任务或受损后返航，进场冲突时复飞让出甲板，挂索停稳后入库整备。
+- 标准模式的交战高峰目标为双方各 6–10 架。作战图统计在空友机与回收架次。甲板损伤、任务阶段、战损和补给会改变数量。F3 轻量模式减少新派机和地面增援。
+- 友机自动攻击护航舰。指定旗舰时，打开海空作战图，点选敌航母后按 **4**。按 **5** 召回友机，暂停自动派机 65 秒。
+- 硫磺岛和冲绳加入双方对地扫射与投弹。打开陆战图按 **6** 呼叫双机前往争夺区。部分步兵和坦克装有近防机枪，可从图上小尖角识别。低空攻击时避开枪口一侧。
+- 训练保留单机起降。实战中的备用机仍与友机库存分开。
 
 ## v0.6.0-test.1 友军协同与备用机
 
@@ -50,7 +58,7 @@
 ## v0.4.0-test.1 岛屿战役
 
 - 按 **P** 选美军登陆或日军防守，**6** 飞往硫磺岛，**7** 飞往冲绳岛。美军掩护地面部队逐段占领，日军坚守三处阵地。完成三阶段后可自选返舰。
-- **O** 暂停查看战场，点地面指定位置。**1 / 2 / 3** 调步兵、调坦克、呼叫三发舰炮，**4 / 5** 护航、召回。**R** 回到当前目标。**V** 近看选点，左键拖动环视，滚轮缩放。飞行中 **1 / 2** 选择火箭、航弹。
+- **O** 暂停查看战场，点地面指定位置。**1 / 2 / 3** 调步兵、调坦克、呼叫三发舰炮，**4 / 5** 护航、召回，**6** 呼叫对地支援。**R** 回到当前目标。**V** 近看选点，左键拖动环视，滚轮缩放。飞行中 **1 / 2** 选择火箭、航弹。
 - 机库、碉堡、木屋与沙袋可局部破坏。承重段失效会牵连屋顶，油罐殉爆可扩大弹坑。爆坑改变地面高度，残墙继续遮挡射线，坦克和步兵会在起伏地面上行动。
 - 地形与战线按飞行节奏压缩。玩家驾驶舰载机，地面单位由 AI 执行命令。碎片数量受限，落地瓦砾只作视觉表现。
 
@@ -132,6 +140,10 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 & $godot --headless --audio-driver Dummy --path . --script res://tests/mission.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/operations.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/wing_ai.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/air_battle.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/deck_cycle.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/air_support.gd
+& $godot --headless --audio-driver Dummy --path . --script res://tests/field_aa.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/sortie_state.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/handling.gd
 & $godot --headless --audio-driver Dummy --path . --script res://tests/rudder.gd
@@ -160,7 +172,7 @@ $godot = 'C:\Tools\Godot_v4.7.2-stable_win64_console.exe'
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.6.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.7.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行二十一套测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。

@@ -26,8 +26,12 @@ func _init(game):
 
 func spawn(k:String, pos:Vector3, v:Vector3, team:int, life:float):
 	var shot := {"k":k,"pos":pos,"v":v,"team":team,"life":life,"wet":false,"travel":0.0,"trail":0.0,"wingman":false}
-	shot.model = g.fx.tracer(k)
+	shot.model = g.fx.tracer("enemy" if team==2 and k=="gun" else k)
 	shot.model.position = pos
+	# Ground guns may spawn after this frame's combat step. Keep the
+	# whole trail behind the projectile and outside of the barrel.
+	if k in ["gun","escort","enemy","aa","rifle","tank"]:
+		shot.model.visible=false
 	shots.append(shot)
 	return shot
 
@@ -176,12 +180,7 @@ func naval_fire(s,d:float):
 	if not g.ops.contact: return
 	if s.kind=="carrier" and s.usable() and s.parts.bridge>0 and s.reserve>0:
 		s.launch_clock -= d
-		if s.launch_clock<=0:
-			s.reserve -= 1
-			s.launch_clock = 76
-			var a=g.new_enemy("fighter",s.pos+s.course*Vector3(0,19.4,-109),atan2(-s.course.z.x,s.course.z.z),1.0)
-			a.launched = true
-			g.f.notify("敌航母放飞增援战斗机",2.7)
+		if s.launch_clock<=0: g.raids.carrier_launch(g,s)
 	var f=g.f
 	var range_air:float = s.pos.distance_to(f.p) if f.state=="air" else INF
 	var range_ship:float = s.pos.distance_to(g.home.pos)
@@ -253,7 +252,23 @@ func advance(s,d:float) -> bool:
 		if not dirt.is_empty(): b=dirt[0]
 	var halfway := (a+b)*0.5
 	s.model.position = b
-	if absf(s.v.normalized().y)<0.999: s.model.basis = Basis.looking_at(s.v.normalized(),Vector3.UP)
+	var axis:Vector3=s.v.normalized()
+	if not axis.is_zero_approx():
+		s.model.basis=Basis.looking_at(axis,Vector3.UP if absf(axis.y)<0.999 else Vector3.RIGHT)
+	if k in ["gun","escort","enemy","aa","rifle","tank"]:
+		s.model.visible=true
+		var distance:float=g.cam.position.distance_to(b)
+		var width:=clampf(distance/460.0,0.28,1.8)
+		var length:=1.0
+		if s.get("field_mg",false) or k=="rifle":
+			width=clampf(distance/735.0,0.058,0.52)
+			length=0.36
+		elif k=="gun":
+			width=clampf(distance/350.0,0.46,1.9)*(0.44 if s.team==2 else 1.0)
+			if s.team==2: length=0.66
+		var trail_len:=8.4 if k=="gun" and s.team!=2 else 12.7
+		s.travel+=a.distance_to(b)
+		s.model.scale=Vector3(width,width,minf(length,maxf(0.001,s.travel/trail_len)))
 	s.trail -= d
 	if s.wet:
 		s.travel += a.distance_to(b)
@@ -283,7 +298,7 @@ func advance(s,d:float) -> bool:
 					last_hit = plane.label+"  命中"
 				g.fx.flash(closest,1.7)
 				return true
-	if s.team==2 and k in ["enemy","flak","aa"]:
+	if s.team==2 and k in ["enemy","flak","aa","gun"]:
 		var nearest := Geometry3D.get_closest_point_to_segment(g.f.p,a,b)
 		var dist:float = nearest.distance_to(g.f.p)
 		if k=="flak" and s.life<=0 and dirt.is_empty():
@@ -294,7 +309,7 @@ func advance(s,d:float) -> bool:
 				if ally.dead or ally.gone or ally.staged: continue
 				if b.distance_to(ally.pos)<26: ally.hit(b,k,g)
 			return true
-		var radius:=6.1 if k=="enemy" else 7.1
+		var radius:=6.1 if k in ["enemy","gun"] else 7.1
 		# Resolve a physical round against only the first aircraft it crosses.
 		var hit=null
 		var first:=INF
@@ -312,7 +327,7 @@ func advance(s,d:float) -> bool:
 			if k=="flak":
 				g.fx.explode(nearest,5.6,true)
 				g.sound.at("flak",nearest)
-			if hit==g.f: damage_pilot(nearest,0.14 if k=="enemy" else 0.16)
+			if hit==g.f: damage_pilot(nearest,0.14 if k in ["enemy","gun"] else 0.16)
 			else: hit.hit(nearest,k,g)
 			return true
 	if minf(a.y,b.y)<54 and (s.team==0 or k in ["raid","shell","bomb","torpedo"]):
@@ -361,7 +376,7 @@ func advance(s,d:float) -> bool:
 					hit_time = 3.1
 			return true
 	if not dirt.is_empty():
-		var note:String=g.land.hit(dirt,k,s.team)
+		var note:String=g.land.hit(dirt,k,s.team,true) if s.get("cas",false) else g.land.hit(dirt,k,s.team)
 		if s.team==0 and not note.is_empty():
 			last_hit=note
 			hit_time=0.46 if k=="gun" else 2.4

@@ -34,8 +34,16 @@ var muzzle:Node3D
 var _left:Node3D
 var _right:Node3D
 var _volume:AABB
+var mg_mount:Node3D
+var mg_gun:Node3D
+var mg_tip:Node3D
+var mg_health:=1.0
+var mg_cooldown:=0.0
+var mg_follow:=false
+var mg_firing:=false
+const MG_BOX:=AABB(Vector3(-0.283,-0.165,-0.32),Vector3(0.411,0.372,0.603))
 
-func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,angle:float,index:int):
+func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,angle:float,index:int,mg:=false):
 	serial=index
 	kind=type
 	us=american
@@ -46,7 +54,12 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 	label={"tank":"中型坦克","aa":"双联高炮","rifle":"步兵","landing":"登陆艇"}[kind]
 	var size:Vector3=SIZE[kind]
 	_volume=AABB(Vector3(-0.5*size.x,-0.1,-0.5*size.z),size)
-	model=models.build(kind,us)
+	model=models.build(kind,us,mg)
+	if mg:
+		mg_mount=model.get_node("Turret/AAMount" if kind=="tank" else "AAMount")
+		mg_gun=mg_mount.get_node("MachineGun")
+		mg_tip=mg_gun.get_node("Muzzle")
+		label="高射机枪坦克" if kind=="tank" else "轻机枪手"
 	parent.add_child(model)
 	model.transform=Transform3D(Basis(Vector3.UP,-heading),p)
 	if kind in ["tank","aa"]:
@@ -54,7 +67,7 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		gun=mount.get_node("Gun")
 		muzzle=gun.get_node("Muzzle")
 	elif kind=="rifle":
-		muzzle=model.get_node("Muzzle")
+		muzzle=mg_tip if mg else model.get_node("Muzzle")
 		_left=model.get_node("LegL")
 		_right=model.get_node("LegR")
 
@@ -64,10 +77,45 @@ func aim_point()->Vector3:
 func contact(a:Vector3,b:Vector3,pad:float)->Variant:
 	var inv:=model.basis.transposed()
 	var hit=_volume.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
+	if kind=="tank" and mg_ready():
+		var frame:=mg_frame()*mg_gun.transform
+		var to_gun:=frame.affine_inverse()
+		var mount_hit=MG_BOX.grow(pad).intersects_segment(to_gun*a,to_gun*b)
+		if mount_hit!=null:
+			var point:Vector3=frame*mount_hit
+			if hit==null or a.distance_squared_to(point)<a.distance_squared_to(model.transform*hit): return point
 	if hit==null: return null
 	return model.transform*hit
 
+func mg_ready()->bool:
+	return mg_mount!=null and not dead and mg_health>0 and turret>0
+
+func mg_frame()->Transform3D:
+	var base:=model.transform
+	if mount!=null: base=base*mount.transform
+	return base*mg_mount.transform
+
+func mg_barrel()->Vector3:
+	return (mg_frame()*mg_gun.transform)*mg_tip.position
+
+func mg_angles(at:Vector3)->Vector2:
+	var frame:=mg_frame()
+	var axis:Vector3=frame*mg_gun.position
+	var dir:=model.basis.transposed()*(at-axis)
+	if mount!=null: dir=mount.basis.transposed()*dir
+	var yaw:=atan2(-dir.x,-dir.z)
+	var pitch:=atan2(dir.y,Vector2(dir.x,dir.z).length())
+	if absf(yaw)>(2.7 if mount!=null else 1.21) or pitch<0.09 or pitch>(1.31 if mount!=null else 1.05):
+		return Vector2.INF
+	return Vector2(yaw,pitch)
+
+func mg_turn(angles:Vector2,d:float)->bool:
+	mg_mount.rotation.y=move_toward(mg_mount.rotation.y,angles.x,2.52*d)
+	mg_gun.rotation.x=move_toward(mg_gun.rotation.x,angles.y,1.98*d)
+	return absf(mg_mount.rotation.y-angles.x)<0.035 and absf(mg_gun.rotation.x-angles.y)<0.035
+
 func barrel()->Vector3:
+	if kind=="rifle" and mg_mount!=null: return mg_barrel()
 	if mount!=null: return model.transform*(mount.transform*(gun.transform*muzzle.position))
 	return model.transform*muzzle.position if muzzle!=null else aim_point()
 
@@ -110,10 +158,14 @@ func hurt(amount:float,impact:Vector3,models)->bool:
 	suppressed=maxf(suppressed,minf(2.6,amount*5.0))
 	if kind=="tank":
 		var local:=model.basis.transposed()*(impact-pos)
-		if local.y>1.49:
+		if mg_ready() and MG_BOX.grow(0.16).has_point((mg_frame()*mg_gun.transform).affine_inverse()*impact):
+			mg_health=0.0
+			mg_gun.rotation.x=-0.26
+		elif local.y>1.49:
 			turret=maxf(0,turret-amount*1.9)
 		elif absf(local.x)>1.03 or local.y<0.72:
 			tracks=maxf(0,tracks-amount*2.15)
+	if mg_mount!=null and turret<=0: mg_gun.rotation.x=-0.26
 	hp=maxf(0.0,hp-amount)
 	if hp>0: return false
 	dead=true

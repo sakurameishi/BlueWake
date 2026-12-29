@@ -200,7 +200,11 @@ func _wave():
 		a.torpedo_run=low
 		if low: a.label="低空雷击机"
 		attackers.append(a)
-	if wave>=2: g.new_enemy("fighter",g.home.pos+direction*4160+side*610+Vector3.UP*385,heading+PI,-1)
+	var cover:=clampi((5 if g.low_spec else 7)-g.raids.count(g),0,2 if g.low_spec else 4)
+	for i in cover:
+		var flank:=1 if i%2==0 else -1
+		var point:Vector3=g.home.pos+direction*(3450+floorf(i*0.5)*685)+side*flank*(540+130*i)
+		g.new_enemy("fighter",point+Vector3.UP*(335+i*69),heading+PI,flank)
 	if not g.navigate: g.selected=recommended()
 	radio("空袭警报  /  第 %d 波，方位 %03d°，攻击机 %d 架！" % [wave,bearing,number])
 	g.f.notify(g.carrier_name() + "遭遇空袭   /   方位 %03d°" % bearing,4)

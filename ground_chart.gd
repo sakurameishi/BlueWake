@@ -1,8 +1,8 @@
 extends RefCounted
 # North-up local map. Clicks pick the same simulation coordinates used for
 # cover, ground movement and naval gunfire. No terrain data is copied back.
-const BUTTONS:=["步兵机动","坦克机动","呼叫舰炮","派遣护航","召回友机"]
-const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","空中编队返航"]
+const BUTTONS:=["步兵机动","坦克机动","呼叫舰炮","派遣护航","召回友机","呼叫空袭"]
+const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","返航 · 暂停轮换 65 秒","双机搜索争夺区内的敌军"]
 const AREA:=Rect2(43,114,836,593)
 const CLOSE:=Rect2(1201,35,194,52)
 const SCALE:=0.207
@@ -27,7 +27,7 @@ func _ground(p:Vector2)->Vector3:
 	return g.land.point(d.x,d.y)
 
 func button_rect(i:int)->Rect2:
-	return Rect2(924,211+75*i,465,65)
+	return Rect2(924,202+65*i,465,60)
 
 func _mark(p:Vector3):
 	g.land.pending=true
@@ -94,11 +94,11 @@ func key(code:int):
 	if code==KEY_R:
 		_reset()
 		return
-	if code>=KEY_KP_1 and code<=KEY_KP_5: code=KEY_1+code-KEY_KP_1
-	if code<KEY_1 or code>KEY_5: return
+	if code>=KEY_KP_1 and code<=KEY_KP_6: code=KEY_1+code-KEY_KP_1
+	if code<KEY_1 or code>KEY_6: return
 	if code<=KEY_3:
 		g.land.command(["infantry","armor","fire"][code-KEY_1],g.land.locked)
-	else: g.order("escort" if code==KEY_4 else "recall")
+	else: g.order(["escort","recall","ground"][code-KEY_4])
 
 func click(p:Vector2):
 	if Rect2(1155,598,235,42).has_point(p):
@@ -107,7 +107,7 @@ func click(p:Vector2):
 	if CLOSE.has_point(p):
 		g.close_chart()
 		return
-	for i in 5:
+	for i in BUTTONS.size():
 		if button_rect(i).has_point(p):
 			key(KEY_1+i)
 			return
@@ -194,6 +194,9 @@ func draw(ui):
 		var p:=map_point(unit.pos)
 		if not AREA.has_point(p): continue
 		var col:Color=ui.BLUE if unit.friendly else ui.ALERT
+		if unit.mg_ready():
+			ui.line(p.x-3,p.y-5,p.x,p.y-8,col,1.3)
+			ui.line(p.x,p.y-8,p.x+3,p.y-5,col,1.3)
 		if unit.kind=="rifle": ui.draw_circle(p,1.9,col)
 		elif unit.kind=="aa":
 			ui.ring(p,5.1,col,2)
@@ -220,16 +223,16 @@ func draw(ui):
 	ui.txt(923,138,"火力与机动",22,ui.IVORY,ui.bold)
 	var at:Vector3=land.locked-land.center
 	ui.txt(924,177,"%s  /  东 %+d    北 %+d    海拔 %d m"%["标定点" if land.pending else "当前目标",roundi(at.x),roundi(-at.z),roundi(at.y)],16,ui.GOLD)
-	for i in 5:
+	for i in BUTTONS.size():
 		var rect:=button_rect(i)
 		var hover:bool=g.pilot.cursor==i if g.pilot.menu_active else rect.has_point(mouse)
 		ui.draw_rect(rect,Color("345061") if hover else Color("163144"))
 		ui.box(rect.position.x,rect.position.y,4,rect.size.y,ui.GOLD if hover else ui.GRID)
-		ui.txt(946,rect.position.y+39,str(i+1),19,ui.GOLD,ui.digits)
-		ui.txt(984,rect.position.y+39,BUTTONS[i],18,ui.IVORY,ui.bold)
+		ui.txt(946,rect.position.y+37,str(i+1),19,ui.GOLD,ui.digits)
+		ui.txt(984,rect.position.y+37,BUTTONS[i],18,ui.IVORY,ui.bold)
 		var text:String=NOTES[i]
 		if i==2 and land.fire_cd>0: text="装填中  %d s"%ceili(land.fire_cd)
-		ui.txt(1368,rect.position.y+39,text,15,ui.DIM,ui.regular,2)
+		ui.txt(1368,rect.position.y+37,text,15,ui.DIM,ui.regular,2)
 	ui.txt(924,623,"R    重选当前目标",16,ui.GOLD,ui.bold)
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.txt(1272,625,"V    近看标定点",16,ui.GOLD,ui.bold,1)
@@ -238,6 +241,6 @@ func draw(ui):
 	if g.japanese: rule="每处坚守 %d 秒，敌军占优 %d 秒则失守"%[land.HOLD,land.BREAKTHROUGH]
 	ui.txt(924,695,rule+"。",15,ui.DIM)
 	ui.txt(924,725,"步兵算 1，坦克算 3。点地图选位置，再下令。",15,ui.DIM)
-	ui.txt(924,755,"手柄左右换点，上下选命令，A 确认。",15,ui.DIM)
-	ui.txt(44,741,"蓝色  我军     /     红色  敌军     /     菱形  装甲与登陆艇     /     空心圆  高炮     /     圆点  步兵",15,ui.DIM)
+	ui.txt(924,755,"在空 %d 架 · 回收 %d 架次    /    手柄上下选令，A 确认"%[g.airborne_allies(),g.wing.recoveries],15,ui.DIM)
+	ui.txt(44,741,"蓝色  我军     /     红色  敌军     /     菱形  装甲与登陆艇     /     空心圆  高炮     /     圆点  步兵     /     尖角  近防机枪",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.txt(44,784,g.ops.messages[-1],17,ui.IVORY,ui.bold)

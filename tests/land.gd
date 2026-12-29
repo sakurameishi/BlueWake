@@ -116,7 +116,7 @@ func run():
 		key(KEY_6 if code=="iwo" else KEY_7)
 		var l=g.land
 		check(l!=null and code==g.ops.id and g.f.ammo.torpedo==0,"campaign launch and stores")
-		check(l.transports.size()==3 and l.transports[0].cargo.size()==6,"embarked infantry")
+		check(l.transports.size()==3 and l.transports[0].cargo.size()==(6 if g.low_spec else 8),"embarked infantry")
 		check(l.forts.sites.size()>120 and l.units.size()>24,"fortified battlefield")
 		await draw()
 		key(KEY_O)
