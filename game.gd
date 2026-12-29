@@ -9,6 +9,7 @@ const Surface=preload("res://surface.gd")
 var fleet
 const Sea=preload("res://seascape.gd")
 const Effects=preload("res://effects.gd")
+const FlightAudio=preload("res://flight_audio.gd")
 const Sound=preload("res://sound.gd")
 const Cockpit=preload("res://cockpit.gd")
 const Dashboard=preload("res://panel.gd")
@@ -35,6 +36,7 @@ var guns_safe:=false
 var sky
 var fx
 var sound
+var ambience=FlightAudio.new()
 var cockpit
 var cam:Camera3D
 var world:Node3D
@@ -116,6 +118,7 @@ func flip_side():
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
 	sound.reset_scene()
+	ambience.reset()
 	if world!=null: world.free()
 	world = Node3D.new()
 	add_child(world)
@@ -218,7 +221,9 @@ func close_chart():
 
 func order(kind:String)->bool:
 	if practice or mode!="chart": return false
-	return wing.dispatch(kind)
+	var accepted:bool=wing.dispatch(kind)
+	if accepted and not sound.muted: ambience.command_pending=true
+	return accepted
 
 func apply_loadout():
 	if loadout==0:
@@ -352,6 +357,7 @@ func _input(ev):
 		return
 	if key==KEY_M:
 		sound.toggle()
+		ambience.reset()
 		return
 	if mode=="chart":
 		if key in [KEY_ESCAPE,KEY_O]: close_chart()
@@ -490,6 +496,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	if before!="air" and f.state=="air" and not practice and not ops.done:
 		navigate=false
 		if selected==home or not ops.visible_target(selected): selected=ops.recommended()
+	if before=="air" and f.state=="rollout": sound.play("touch",clampf(0.47+f.touchdown*0.105,0.5,1.05))
 	if f.state=="wire" and before!="wire": sound.play("wire")
 	if combat:
 		airborne_units(d)
@@ -544,7 +551,8 @@ func _process(d:float):
 		look(d)
 		sky.tick(t if mode!="hangar" else menu_time,cam.position)
 	sound.field(self,d)
-	sound.motor(f.rpm,mode=="flying" and f.state!="service" and f.hp.engine>0)
+	ambience.step(self,d)
+	sound.motor(f.rpm,mode=="flying" and f.state!="service" and f.hp.engine>0 and f.fuel>0)
 	ui.queue_redraw()
 
 func look(d:float):

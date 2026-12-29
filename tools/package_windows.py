@@ -91,7 +91,8 @@ def main():
         print("Boot OK", flush=True)
         for suite, marker in [("regression", "RESULT "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
                               ("handling", "HANDLING "), ("crash", "CRASH "), ("naval", "NAVAL "),
-                              ("audio", "AUDIO "), ("surface", "SURFACE "), ("fleet", "FLEET PASS")]:
+                              ("audio", "AUDIO "), ("engine", "ENGINE "), ("ambience", "AMBIENCE "),
+                              ("surface", "SURFACE "), ("fleet", "FLEET PASS")]:
             report = run(app, game, work / f"{suite}.log",
                          "--script", str(PROJECT / "tests" / f"{suite}.gd"))
             if marker not in report:

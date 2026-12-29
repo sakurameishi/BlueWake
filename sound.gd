@@ -23,6 +23,21 @@ var engine:AudioStreamPlayer
 var sounds := {}
 var _bank := {}
 var _wind:AudioStreamPlayer
+var _idle:AudioStreamPlayer
+var _full:AudioStreamPlayer
+var _prop:AudioStreamPlayer
+var _cough:AudioStreamPlayer
+var _canopy:AudioEffectLowPassFilter
+var _flight
+var _far := false
+var _falling := false
+var _delta := 0.0
+var _running := false
+var _spool := 0.0
+var _shaft := 0.0
+var _miss := 0.0
+var _next_miss := 0.0
+var _phase := 0.0
 var _flyby:Dictionary
 var _plane
 var _local:Array[AudioStreamPlayer] = []
@@ -79,7 +94,14 @@ func _start_mixer():
 	for i in 8: _local.append(_channel(_mix_bus))
 	for i in VOICES: _voices.append(_voice("S%d"%i))
 	_flyby=_voice("Air")
-	engine=_channel(_mix_bus)
+	var radial:=_add_bus("Radial",_mix_bus)
+	_canopy=AudioEffectLowPassFilter.new()
+	AudioServer.add_bus_effect(AudioServer.get_bus_index(radial),_canopy)
+	engine=_channel(radial)
+	_idle=_channel(radial)
+	_full=_channel(radial)
+	_prop=_channel(radial)
+	_cough=_channel(radial)
 	_wind=_channel(_mix_bus)
 	# Local weapons go straight to the pilot. Auxiliary samples and distant
 	# reports use a separate bank. All are read from the same offline pack.
@@ -87,6 +109,12 @@ func _start_mixer():
 		sounds[spec[0]]=_sample(spec[0],spec[1])
 	for spec in [["whiz",0.28],["alarm",1.65],["wind",1.0],["heavy",2.8],["flak",0.67],["splash",1.5],["pass",1.0]]:
 		_bank[spec[0]]=_sample(spec[0],spec[1])
+	for key in ["idle","power","prop","cough"]:
+		_bank[key]=_sample(key,0.6 if key=="cough" else 1.0)
+	_idle.stream=_bank.idle
+	_full.stream=_bank.power
+	_prop.stream=_bank.prop
+	_cough.stream=_bank.cough
 	_bank.merge(sounds)
 	engine.stream=sounds.motor
 	_wind.stream=_bank.wind
@@ -99,7 +127,7 @@ func _sample(key:String, seconds:float) -> AudioStreamWAV:
 		wav=AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes(path))
 	if wav==null:
 		wav=_synth(key,seconds)
-	if key in ["motor","pass","wind"]:
+	if key in ["motor","pass","wind","idle","power","prop"]:
 		wav.loop_mode=AudioStreamWAV.LOOP_FORWARD
 		wav.loop_end=roundi(wav.get_length()*wav.mix_rate)
 	return wav
@@ -119,7 +147,7 @@ func _synth(key:String, seconds:float) -> AudioStreamWAV:
 		mid = lerpf(mid,n,0.28)
 		var y := 0.0
 		match key:
-			"motor","pass":
+			"motor","pass","idle","power","prop":
 				var tooth := TAU*t*39
 				y = 0.26*sin(tooth)+0.19*sin(tooth*2)+0.09*sin(3*tooth)+0.087*sin(t*TAU*259)+low*0.83+mid*0.21
 				y *= 0.84 + sin(12*PI*t)*0.12
@@ -132,7 +160,7 @@ func _synth(key:String, seconds:float) -> AudioStreamWAV:
 			"boom","heavy","flak":
 				var u:=t*(1.6/seconds)
 				y = (0.52*sin(u*185+11*sin(u*12))*exp(-6.6*u)+2.8*low+0.52*mid*exp(-7*u))*exp(-2.9*u)
-			"hit":
+			"hit","cough":
 				y = (mid+0.18*sin(t*2560)+0.31*n+0.46*sin(t*461))*exp(-14*t)
 			"alarm":
 				var u:=t/seconds
@@ -165,6 +193,14 @@ func reset_scene():
 	_zip_cd=0
 	_duck=0
 	_paused=false
+	_flight=null
+	_falling=false
+	_running=false
+	_spool=0
+	_shaft=0
+	_miss=0
+	_next_miss=0
+	_phase=0
 	if sounds.is_empty(): return
 	for node in get_children():
 		node.stream_paused=false
@@ -182,14 +218,73 @@ func play(key:String, gain:=1.0):
 func alert():
 	play("alarm",0.6)
 
-func motor(power:float, active:bool):
+func _layer(player:AudioStreamPlayer, level:float, pitch:float):
+	if level<0.0001:
+		if player.playing: player.stop()
+		return
+	player.volume_db=linear_to_db(level)-_duck*10.0-(4.0 if _far else 0.0)
+	player.pitch_scale=pitch
+	if player.stream_paused: player.stream_paused=false
+	if not player.playing: player.play()
+
+func _fire_cough(strength:float, tone:float):
+	_cough.pitch_scale=tone
+	_cough.volume_db=linear_to_db(strength)-_duck*10
+	_cough.play()
+
+func motor(rpm:float, active:bool):
 	if muted or _paused: return
-	if active:
-		engine.volume_db=lerpf(-26,-13,power)-_duck*10
-		engine.pitch_scale=0.72+0.56*power
-		if not engine.playing: engine.play()
-	else:
-		engine.stop()
+	if _flight==null:
+		if active:
+			_layer(engine,0.15+0.22*rpm,0.72+0.56*rpm)
+		else:
+			for player in [engine,_idle,_full,_prop,_cough]: player.stop()
+			_running=false
+		return
+	var f=_flight
+	var powered:bool=f.state not in ["service","dead"] and f.hp.engine>0 and f.fuel>0
+	# External pause calls motor(0,false) before the next field update.
+	if not active and powered:
+		for player in [engine,_idle,_full,_prop,_cough]: player.stream_paused=true
+		return
+	var tone:=1.066 if f.japanese else 0.973
+	_canopy.cutoff_hz=3400 if _cockpit else (8400 if _far else 15600)
+	if powered!=_running:
+		_running=powered
+		_miss=0.0
+		_next_miss=0.12
+		if powered:
+			# Catch on the starter at deck idle. Unmuting in flight joins live RPM.
+			_spool=1.0 if f.state=="air" else 0.04
+			if _spool<1: _fire_cough(0.21,0.82*tone)
+		else:
+			_fire_cough(0.16 if f.state=="service" else 0.37,0.68*tone)
+	_spool=move_toward(_spool,1.0 if powered else 0.0,_delta*(1.3 if powered else 1.9))
+	var flow:=smoothstep(19.0,167.0,f.vel.length() if _falling else f.speed) if f.state=="air" or _falling else 0.0
+	# An unpowered prop still windmills in the slipstream as the radial dies.
+	var shaft_goal:=maxf(rpm*_spool if powered else 0.0,flow*0.72)
+	_shaft=move_toward(_shaft,shaft_goal,_delta*(2.5 if powered else 0.89))
+	var damage:=smoothstep(0.15,0.94,1.0-f.hp.engine)
+	_phase=fmod(_phase+_delta*(31.0+rpm*39.0),TAU)
+	_next_miss-=_delta
+	_miss=move_toward(_miss,0,_delta*4.6)
+	if damage>0.02 and powered and _next_miss<=0:
+		_fire_cough(0.12+damage*0.41,tone*_rng.randf_range(0.76,1.07))
+		_next_miss=_rng.randf_range(0.58,1.55)/maxf(0.3,damage)
+		_miss=damage
+	var pulse:=sin(_phase)*damage
+	var wobble:=tone*(1.0+0.046*pulse-0.18*_miss)
+	var torque:float=f.power if powered else 0.0
+	var load_gain:float=(0.80+0.31*torque+0.20*maxf(0,torque-rpm))
+	var drive:=load_gain*_spool*(1.0+0.12*pulse-0.68*_miss)
+	var low:=1.0-smoothstep(0.14,0.54,rpm)
+	var high:=smoothstep(0.6,0.98,rpm)
+	var middle:=sqrt(maxf(0,1.0-low-high))
+	_layer(_idle,drive*sqrt(low)*0.32,wobble*(0.62+0.29*_spool+0.63*rpm))
+	_layer(engine,drive*(0.045+middle*0.29),wobble*(0.67+0.57*rpm))
+	_layer(_full,drive*sqrt(high)*0.43,wobble*(0.63+0.4*rpm))
+	var blade:float=(0.058*_spool+0.19*_shaft+0.08*flow)*(0.66 if _cockpit else 1.0)
+	_layer(_prop,blade,tone*(0.49+_shaft*0.71+0.14*flow))
 
 func at(key:String, point:Vector3, gain:=1.0):
 	if muted or _paused or not CUES.has(key) or gain<=0: return
@@ -307,6 +402,10 @@ func field(g,d:float):
 	_ear=g.f.p
 	_right=g.cam.basis.x
 	_cockpit=g.view==1 and not g.rear
+	_far=g.view==2 and not g.rear
+	_falling=g.mode=="crash" and g.f is Object and g.crash.impact_time<0
+	_flight=g.f if g.f is Object and (g.mode=="flying" or _falling) else null
+	_delta=minf(0.1,d)
 	_duck=move_toward(_duck,0,d*1.8)
 	# Propagate wavefronts, so a moving listener can outrun or approach a report.
 	for i in range(_pending.size()-1,-1,-1):
@@ -323,11 +422,12 @@ func field(g,d:float):
 		var strength:=_level(voice.key,offset.length(),voice.power)
 		if voice.priority<0.8: strength*=1.0-_duck*0.67
 		_place(voice,offset,strength)
-	var flow:=smoothstep(16.0,165.0,g.f.speed)
+	var flow:=smoothstep(16.0,165.0,g.f.vel.length() if _falling else g.f.speed)
 	var dive:=flow*clampf(-g.f.vel.y/58.0,0,1)
-	if flow>0.001 and g.mode=="flying":
-		_wind.pitch_scale=0.64+flow*0.51+dive*0.39
-		_wind.volume_db=linear_to_db(0.15*flow+0.27*dive)-_duck*9-(3 if _cockpit else 0)
+	if flow>0.001 and (g.mode=="flying" or _falling):
+		var drag:float=0 if _flight==null else _flight.gear*0.18+_flight.flaps*0.12
+		_wind.pitch_scale=0.64+flow*0.51+dive*0.39+drag*flow
+		_wind.volume_db=linear_to_db((0.15+drag)*flow+0.27*dive)-_duck*9-(3 if _cockpit else 0)
 		if not _wind.playing: _wind.play()
 	else:
 		_wind.stop()

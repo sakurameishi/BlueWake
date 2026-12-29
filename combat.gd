@@ -42,7 +42,9 @@ func muzzle(aircraft:Node3D, player:=false)->Vector3:
 func shoot():
 	var f = g.f
 	if f.state!="air" or cooldown>0 or overheated: return
-	if f.ammo.gun<1 or f.hp.guns<=0: return
+	if f.ammo.gun<1 or f.hp.guns<=0:
+		g.ambience.dry(g.sound)
+		return
 	cooldown = 0.062 / maxf(f.hp.guns,0.39)
 	heat += 0.023
 	if heat>1:
@@ -64,6 +66,7 @@ func drop():
 	var f = g.f
 	if f.state!="air" or heavy_cd>0: return
 	if f.ammo[weapon]<=0:
+		g.ambience.dry(g.sound)
 		f.notify("挂架已空  /  返舰整备",1.7)
 		return
 	if weapon=="torpedo" and not fish_ok():

@@ -58,6 +58,7 @@ func _init(game, code:String):
 	else: _rng.randomize()
 
 func radio(text:String):
+	if g.mode=="flying": g.ambience.radio(g.sound)
 	if messages.size()>=40: messages.pop_front()
 	if g.chart!=null: g.chart.scroll=0
 	messages.append("%02d:%02d    %s" % [int(g.seconds/60),int(g.seconds)%60,text])
