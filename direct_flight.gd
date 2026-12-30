@@ -6,6 +6,7 @@ var active:=false
 var leveling:=false
 var _elapsed:=0.0
 var _steady:=0.0
+var _pull_held:=0.0
 
 func _init(game):
 	g=game
@@ -15,6 +16,7 @@ func reset(use_direct:bool):
 	leveling=false
 	_elapsed=0.0
 	_steady=0.0
+	_pull_held=0.0
 
 func toggle()->bool:
 	var f=g.f
@@ -39,12 +41,14 @@ func level():
 	if not active or g.f.state!="air":return
 	_elapsed=0.0
 	_steady=0.0
+	_pull_held=0.0
 	leveling=true
 
 func step(d:float,axes:Vector2,rudder:float)->Vector2:
 	var f=g.f
 	if f.state!="air" or g.guidance:
 		leveling=false
+		_pull_held=0.0
 		return axes
 	if not active:
 		# A remote rejection of a pointer transition leaves us in the
@@ -52,6 +56,7 @@ func step(d:float,axes:Vector2,rudder:float)->Vector2:
 		if not f.manual_flight or g.pointer.active:return axes
 		reset(true)
 	if not f.manual_flight:
+		_pull_held=0.0
 		# Defer engagement until actual liftoff. Preserve any departure,
 		# combat or runway warning already showing on the instruments.
 		var previous:String=f.message
@@ -60,9 +65,19 @@ func step(d:float,axes:Vector2,rudder:float)->Vector2:
 		f.message=previous
 		f.message_time=remaining
 	f.stick=Vector2.ZERO
-	if not leveling:return axes
 	if axes.length_squared()>0.0001 or absf(rudder)>0.01:
 		leveling=false
+	if not leveling:
+		# Send the actual stick position on both the offline and network
+		# paths. The server still integrates the same aerodynamic limits.
+		if axes.y<0.0:
+			var demand:=minf(-axes.y,1.0)
+			# A light stick input can build up lift, but cannot prime a
+			# sudden over-pull if the pilot then presses the pitch key.
+			_pull_held=minf(_pull_held+d,2.0 if demand>0.30 else 0.32)
+			axes.y=-f.progressive_pull(demand,_pull_held)
+		else:
+			_pull_held=0.0
 		return axes
 	_elapsed+=d
 	if _elapsed>14.0:
@@ -84,7 +99,7 @@ func _recover(f)->Vector2:
 	var overrun:=wrapf(f.bank+0.16*f.roll_rate,-PI,PI)
 	var horizontal:=cos(f.pitch)
 	var reference:=smoothstep(0.07,0.25,horizontal)
-	var roll:=clampf(-2.6*overrun,-0.92,0.92)*reference
+	var roll:float=f.recovery_aileron(-2.6*overrun)*reference
 	# Project the restoring normal force onto the wing axis. During a roll
 	# through knife edge, unload first; pulling then would only change heading.
 	var up:=lerpf(1.0,cos(f.bank),reference)

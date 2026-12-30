@@ -116,6 +116,19 @@ func run():
 		check(peak_angle>TAU,"minimum and maximum pad gain can finish a full roll")
 		for i in 340:advance()
 		check(not pointer.active and absf(f.bank)<0.12,"extreme gain release")
+	controls.pad_gain=0.3
+	controls.key_gain=0.3
+	controls.roll_gain=0.3
+	for mouse in [false,true]:
+		begin()
+		for i in 120:
+			if mouse:pointer.point(12.0*0.09,0,0.09)
+			advance(0.0 if mouse else 0.09)
+		check(pointer.active and f.manual_flight and f.roll_rate>0 and f.roll_rate<0.25,"minimum device and roll gains still permit a slow roll")
+		for i in 360:advance()
+		check(not pointer.active and absf(f.bank)<0.12,"minimum combined gains allow recovery")
+	controls.erase("roll_gain")
+	controls.key_gain=0.8
 	controls.pad_gain=0.8
 	begin()
 	f.set_manual(true)

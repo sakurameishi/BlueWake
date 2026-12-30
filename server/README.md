@@ -1,4 +1,4 @@
-# 碧海归航 · Linux 联机服 v0.11.0-test.1
+# 碧海归航 · Linux 联机服 v0.13.0-test.1
 
 发布的 Linux ZIP 适用 **x86_64 / amd64** 的 Linux 服务器，需要 Docker Engine 和 Compose V2。ARM 机器不能原生运行此包。无需显卡、桌面、外部数据库或单独安装 Godot。压缩包带有可离线导入的服务端镜像。Docker 启动脚本和游戏日志均不显示房间口令。
 
@@ -19,7 +19,7 @@ sh start.sh
 
 ## 方式二 · 全程用宝塔面板
 
-1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.11.0-test.1`。
+1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.13.0-test.1`。
 2. 打开 **Docker → 容器编排 → 添加容器编排**，项目名填 `bluewake`。粘贴随包的 `docker-compose.yml`。
 3. 在面板的环境变量或 `.env` 区域填写 `BLUEWAKE_PASSWORD=` 后紧接房间口令。若面板没有该区域，将 YAML 中 `BLUEWAKE_PASSWORD` 这一行双引号里的内容整体替换为自己设置的随机字母与数字。口令长度为 6 至 80 个字符。保护面板和编排的读取权限。
 4. 提交并启动。容器日志中应显示 `BLUE WAKE READY udp=27888`。容器的健康检查仅表示内部端口在监听，不能证明公网访问已放行。

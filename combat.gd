@@ -16,7 +16,6 @@ var cannon_count := 0
 var sinks := 0
 var allied_hits := 0
 var allied_ship_hits := {}
-const AMMO = {"gun":"20 mm 机炮","rocket":"127 mm 火箭","bomb":"250 kg 航弹","torpedo":"航空鱼雷"}
 const RELEASE_LIFE := {"rocket":6.0,"bomb":32.0,"torpedo":121.0}
 const GRAVITY := 9.81
 const WATER_Y := 0.1
@@ -138,7 +137,6 @@ func drop():
 		"torpedo":
 			heavy_cd = 1.0
 			g.sound.play("release")
-	f.notify("%s  /  剩余 %d" % [AMMO[weapon], f.ammo[weapon]],1.2)
 
 func impact(y:float=0.0) -> Vector3:
 	var f = g.f

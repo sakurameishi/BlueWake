@@ -11,6 +11,7 @@ var active:=false
 var _held:=0.0
 var _last_side:=0.0
 var _motion:=0.0
+var _sweep_gain:=1.0
 var _travel:=0.0
 var _pace:=0.0
 var _sweep:=0.0
@@ -46,7 +47,7 @@ func level():
 	_travel=0.0
 	_pace=0.0
 
-func point(dx:float,dy:float):
+func point(dx:float,dy:float,horizontal_gain:=0.80):
 	var f=g.f
 	if f.state!="air" or not active:
 		f.point(dx,dy)
@@ -57,7 +58,10 @@ func point(dx:float,dy:float):
 		# Fine corrections still adjust the heading after rollout.
 		if not _mouse_roll or absf(dx)<2.0:
 			_heading_offset=clampf(_heading_offset+dx*0.00168,-0.42,0.42)
-	_motion+=dx
+	# Detect a sustained sweep in default-gain pixels. Sensitivity changes
+	# the aim and roll rate, without changing how far the mouse must move.
+	_sweep_gain=maxf(0.01,horizontal_gain/0.80)
+	_motion+=dx/_sweep_gain
 
 func _mouse(d:float):
 	var amount:=_motion
@@ -116,7 +120,8 @@ func step(d:float,axes:Vector2,rudder:float)->Vector2:
 		return Vector2.ZERO
 	_mouse(d)
 	var side:=signf(axes.x)
-	var threshold:=minf(0.64,minf(g.controls.key_gain,g.controls.pad_gain)*0.88)
+	var roll_gain:float=g.controls.roll_gain if "roll_gain" in g.controls else 1.0
+	var threshold:=minf(0.64,minf(g.controls.key_gain,g.controls.pad_gain)*roll_gain*0.88)
 	if absf(axes.x)<threshold or _center:
 		_held=0.0
 	else:
@@ -131,7 +136,7 @@ func step(d:float,axes:Vector2,rudder:float)->Vector2:
 	if absf(demand)>0.05:
 		_mouse_roll=false
 	elif _mouse_roll:
-		demand=signf(_travel)*0.85
+		demand=signf(_travel)*minf(1.0,0.85*_sweep_gain)
 	if _center:demand=0.0
 	var rolling:=absf(demand)>0.05
 	if not _center:
@@ -140,7 +145,7 @@ func step(d:float,axes:Vector2,rudder:float)->Vector2:
 		# Brake towards the closest upright attitude, anticipating inertia
 		# at the +/-180 degree seam instead of reversing twice there.
 		var forecast:=wrapf(f.bank+f.roll_rate*0.19,-PI,PI)
-		demand=clampf(-forecast*2.6,-0.92,0.92)
+		demand=f.recovery_aileron(-forecast*2.6)
 		_pitch=move_toward(_pitch,clampf(_pitch,-0.64,0.64),d*0.65)
 		if absf(f.bank)<0.08 and absf(f.roll_rate)<0.20 and absf(f.pitch)<0.78 and f.stall<0.1 and f.speed>f._one_g_speed()*1.14:
 			if f.set_manual(false):

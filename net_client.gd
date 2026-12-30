@@ -45,6 +45,7 @@ var lag:=0.0
 var tx:=0.0
 var shot:=false
 var drop:=false
+var release_slot:=0
 var wanted_manual:=false
 var mode_seq:=-1
 
@@ -280,6 +281,7 @@ func _player(r):
 	var f=g.f
 	var fresh:=generation!=int(r.gen)
 	if not fresh: _watch_mode()
+	if fresh or r.s in ["dead","queued","service","parked"]:g.pilot.close_aim()
 	if fresh:
 		generation=int(r.gen)
 		g.pointer.reset()
@@ -406,11 +408,15 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 		g.guns_safe=fire or release
 	else:
 		shot=shot or fire
-		drop=drop or release
+		# A wheel step between the trigger and the next network tick
+		# must not send a different rack with an already latched release.
+		if release and not drop:
+			release_slot=Wire.WEAPONS.find(g.war.weapon)
+			drop=true
 	tx-=d
 	if tx<=0:
 		link.send([0,0,generation,f.target_h,f.target_p,f.power,x,yaw,dive,int(boost),int(brake),
-			f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),Wire.WEAPONS.find(g.war.weapon),
+			f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),release_slot if drop else Wire.WEAPONS.find(g.war.weapon),
 			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual)])
 		shot=false
 		drop=false

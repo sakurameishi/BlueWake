@@ -141,7 +141,7 @@ func normal_sortie():
 	key(KEY_R)
 	check(f.manual_flight,"unsafe return to pointing refused")
 	key(KEY_V)
-	key(KEY_0)
+	key(KEY_1)
 	g.look(DT)
 	check(g.cockpit.visible and g.cockpit.sight.visible and g.cam.basis.is_equal_approx(f.body),"inverted sortie retains cockpit and sight")
 	await draw()

@@ -48,13 +48,13 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.12.1-test.1")
+    cli.add_argument("--version", default="0.13.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
     exe = options.godot.resolve(strict=True)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:-[0-9a-zA-Z.-]+)?", options.version):
-        cli.error("Expected a version such as 0.12.1-test.1")
+        cli.error("Expected a version such as 0.13.0-test.1")
     if exe.stem.endswith("_console") or exe.with_suffix(".pck").exists():
         cli.error("Provide a standalone Godot Windows x64 editor executable without a companion PCK")
     dest = options.output.resolve()
@@ -110,6 +110,7 @@ def main():
                               ("surface", "SURFACE "), ("fleet", "FLEET PASS"),
                               ("wires", "WIRES "), ("landing_gear", "LANDING GEAR "),
                               ("optical_impact", "OPTICAL IMPACT "), ("cockpit_optics", "COCKPIT OPTICS "),
+                              ("weapon_migration", "WEAPON MIGRATION "), ("weapon_input", "WEAPON INPUT "),
                               ("ship_detail", "MODELS "),
                               ("fortifications", "FORTIFICATIONS "), ("land", "LAND "),
                               ("island_aa", "ISLAND AA "), ("aa_tracers", "AA TRACERS "), ("field_aa", "FIELD AA "), ("air_support", "AIR SUPPORT "),

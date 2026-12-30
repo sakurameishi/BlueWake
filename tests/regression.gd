@@ -293,7 +293,7 @@ func test_controls():
 	check(game.low_spec and game.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Reduced graphics setting")
 	press(KEY_F3)
 	press(KEY_V)
-	press(KEY_3)
+	press(KEY_4)
 	game.look(0.016)
 	check(game.cockpit.visible and not game.aircraft.visible and game.war.weapon=="torpedo","Cockpit and store selection")
 	press(KEY_ESCAPE)

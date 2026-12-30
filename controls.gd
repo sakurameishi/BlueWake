@@ -3,12 +3,13 @@ extends RefCounted
 # gameplay layer applies gain, flight limits and pitch inversion.
 const CONFIG_PATH := "user://controls.cfg"
 const SECTION := "flight"
-const SETTINGS := ["mouse_gain","key_gain","pad_gain","deadzone"]
-const DEFAULTS := [0.80,0.80,0.80,0.16]
-const MINIMUM := [0.30,0.30,0.30,0.06]
-const MAXIMUM := [1.60,1.60,1.60,0.34]
-const LABELS := ["鼠标","键盘","手柄","摇杆死区"]
-const DETAILS := ["指向灵敏度","转向灵敏度","飞行灵敏度","过滤中心漂移"]
+const SETTINGS := ["mouse_gain","key_gain","pad_gain","deadzone","pitch_gain","roll_gain","yaw_gain"]
+const DEFAULTS := [0.80,0.80,0.80,0.16,1.0,1.0,1.0]
+const MINIMUM := [0.30,0.30,0.30,0.06,0.30,0.30,0.30]
+const MAXIMUM := [1.60,1.60,1.60,0.34,1.60,1.60,1.60]
+const LABELS := ["鼠标","键盘","手柄","摇杆死区","俯仰","滚转","方向舵"]
+const DETAILS := ["指向灵敏度","操纵灵敏度","飞行灵敏度","过滤中心漂移","拉起与压低","左右倾斜与指向","左右蹬舵"]
+enum { FLIP=7, EDIT_KEYS, RESET_PAGE, RETURN, FOCUS_COUNT }
 const RESET := Rect2(872,674,206,52)
 const CLOSE := Rect2(1093,674,226,52)
 const INVERT := Rect2(119,554,687,72)
@@ -22,6 +23,9 @@ var mouse_gain := 0.80
 var key_gain := 0.80
 var pad_gain := 0.80
 var deadzone := 0.16
+var pitch_gain := 1.0
+var roll_gain := 1.0
+var yaw_gain := 1.0
 var invert_y := false
 var _focus := 0
 var _drag := -1
@@ -77,10 +81,10 @@ func read_pad() -> Vector2:
 	return stick(_raw_pad(joy_id()))
 
 func slider_rect(i:int) -> Rect2:
-	return Rect2(308,201+i*92,368,40)
+	return Rect2(308,_row(i).get_center().y-17,368,34)
 
 func _row(i:int) -> Rect2:
-	return Rect2(119,181+i*92,687,80)
+	return Rect2(119,176+i*53+(5 if i>=4 else 0),687,48)
 
 func _step_button(i:int,side:int) -> Rect2:
 	return Rect2(261 if side<0 else 689,slider_rect(i).get_center().y-17,34,34)
@@ -97,15 +101,15 @@ func _slide(i:int,x:float) -> void:
 	_change(i,lerpf(MINIMUM[i],MAXIMUM[i],fraction))
 
 func _nudge(direction:int) -> void:
-	if _focus<4:
+	if _focus<SETTINGS.size():
 		_change(_focus,get(SETTINGS[_focus])+direction*(0.01 if _focus==3 else 0.05))
-	elif _focus==4:
+	elif _focus==FLIP:
 		invert_y=direction>0
 		_pending=true
-	elif _focus==5:
-		_focus=6
+	elif _focus==EDIT_KEYS:
+		_focus=RESET_PAGE
 	else:
-		_focus=7 if direction>0 else 6
+		_focus=RETURN if direction>0 else RESET_PAGE
 
 func _leave() -> void:
 	_save()
@@ -115,12 +119,12 @@ func _leave() -> void:
 
 func _confirm() -> void:
 	match _focus:
-		4:
+		FLIP:
 			invert_y=not invert_y
 			_pending=true
-		5: editor.open()
-		6: restore_defaults()
-		7: _leave()
+		EDIT_KEYS: editor.open()
+		RESET_PAGE: restore_defaults()
+		RETURN: _leave()
 		_: _focus+=1
 
 func _mouse(ev:InputEventMouseButton) -> bool:
@@ -132,12 +136,12 @@ func _mouse(ev:InputEventMouseButton) -> bool:
 		_save()
 		return true
 	_drag=-1
-	if CLOSE.has_point(p):_focus=7
-	elif RESET.has_point(p):_focus=6
-	elif REBIND.has_point(p):_focus=5
-	elif INVERT.has_point(p):_focus=4
+	if CLOSE.has_point(p):_focus=RETURN
+	elif RESET.has_point(p):_focus=RESET_PAGE
+	elif REBIND.has_point(p):_focus=EDIT_KEYS
+	elif INVERT.has_point(p):_focus=FLIP
 	else:
-		for i in 4:
+		for i in SETTINGS.size():
 			if not _row(i).has_point(p): continue
 			_focus=i
 			if slider_rect(i).grow(6).has_point(p):
@@ -169,23 +173,23 @@ func handle(ev) -> void:
 	match action:
 		"back","settings","resume": _leave(); return
 		"edit_keys": editor.open()
-		"up": _focus=posmod(_focus-1,8)
-		"down": _focus=posmod(_focus+1,8)
-		"tab": _focus=posmod(_focus+(-1 if ev is InputEventKey and ev.shift_pressed else 1),8)
+		"up": _focus=posmod(_focus-1,FOCUS_COUNT)
+		"down": _focus=posmod(_focus+1,FOCUS_COUNT)
+		"tab": _focus=posmod(_focus+(-1 if ev is InputEventKey and ev.shift_pressed else 1),FOCUS_COUNT)
 		"left": _nudge(-1)
 		"right": _nudge(1)
-		"first": if _focus<4: _change(_focus,MINIMUM[_focus])
-		"last": if _focus<4: _change(_focus,MAXIMUM[_focus])
+		"first": if _focus<SETTINGS.size(): _change(_focus,MINIMUM[_focus])
+		"last": if _focus<SETTINGS.size(): _change(_focus,MAXIMUM[_focus])
 		"reset": restore_defaults()
 		"accept": _confirm()
 		"scroll_up","scroll_down":
 			if ev is InputEventMouseButton:
 				var target:=-1
-				for i in 4:
+				for i in SETTINGS.size():
 					if _row(i).has_point(ev.position):target=i
 				if target<0:return
 				_focus=target
-			if _focus<4:_nudge(1 if action=="scroll_up" else -1)
+			if _focus<SETTINGS.size():_nudge(1 if action=="scroll_up" else -1)
 	_save()
 
 func _value(i:int,v:float) -> String:
@@ -208,8 +212,8 @@ func _slider(ui,i:int,p:Vector2) -> void:
 	var active:=i==_focus
 	var tone:Color=ui.GOLD if active else ui.BLUE
 	_background(ui,r,i,p)
-	ui.txt(140,y-1,LABELS[i],19,ui.IVORY,ui.bold)
-	ui.txt(140,y+21,DETAILS[i],14,ui.DIM)
+	ui.txt(140,y-2,LABELS[i],17,ui.IVORY,ui.bold)
+	ui.txt(140,y+17,DETAILS[i],14,ui.DIM)
 	for side in [-1,1]:
 		var step:=_step_button(i,side)
 		var mid:=step.get_center()
@@ -225,10 +229,7 @@ func _slider(ui,i:int,p:Vector2) -> void:
 		var xx:=x+width*float(j)/count
 		ui.line(xx,y-11,xx,y-6,ui.GRID)
 	var mark:=x+width*normal
-	ui.line(mark,y-15,mark,y+7,ui.GOLD,1.6)
-	ui.txt(x,y+28,_value(i,MINIMUM[i]),14,ui.DIM)
-	ui.txt(mark,y+28,"默认",13,ui.DIM,ui.regular,1)
-	ui.txt(x+width,y+28,_value(i,MAXIMUM[i]),14,ui.DIM,ui.regular,2)
+	ui.line(mark,y-15,mark,y+15,ui.GOLD,1.6)
 	var knob:=Vector2(x+width*ratio,y)
 	if _drag==i or bar.has_point(p): ui.draw_circle(knob,14,Color(tone,0.25))
 	ui.draw_circle(knob,9.0,ui.INK)
@@ -237,7 +238,7 @@ func _slider(ui,i:int,p:Vector2) -> void:
 	ui.txt(788,y+6,_value(i,val),18,tone,ui.bold,2)
 
 func _toggle(ui,p:Vector2) -> void:
-	_background(ui,INVERT,4,p)
+	_background(ui,INVERT,FLIP,p)
 	ui.txt(140,583,"反转俯仰",18,ui.IVORY,ui.bold)
 	ui.txt(140,607,"反向" if invert_y else "正常",14,ui.DIM)
 	ui.txt(308,597,"鼠标和左摇杆的垂直方向",16,ui.DIM)
@@ -294,7 +295,7 @@ func _bindings(ui,mouse:Vector2) -> void:
 			var cell:=Rect2(1070+j*128,y-21,121,28)
 			ui.draw_rect(cell,PANE)
 			editor.fit(ui,cell,g.keys.hint(rows[i][j+1]),16,ui.IVORY)
-	_button(ui,mouse,REBIND,5,"自定义键位",g.keys.hint("edit_keys"))
+	_button(ui,mouse,REBIND,EDIT_KEYS,"自定义键位",g.keys.hint("edit_keys"))
 
 func _button(ui,p:Vector2,r:Rect2,i:int,title:String,keys:String):
 	var focus:=i==_focus
@@ -318,13 +319,13 @@ func draw(ui) -> void:
 	ui.txt(1319,111,"写入失败，设置仅在本次有效" if _save_error else "调整后即时生效",15,ui.ALERT if _save_error else ui.DIM,ui.regular,2)
 	ui.line(839,144,839,627,ui.GRID)
 	ui.txt(120,160,"灵敏度与死区",19,ui.IVORY,ui.bold)
-	ui.txt(804,160,"轻微推杆时转向更细腻，推到底可快速转弯。",15,ui.DIM,ui.regular,2)
-	for i in 4: _slider(ui,i,mouse)
+	ui.txt(804,160,"灵敏度 0.30–1.60 倍    ·    金线为默认值",15,ui.DIM,ui.regular,2)
+	for i in SETTINGS.size(): _slider(ui,i,mouse)
 	_toggle(ui,mouse)
 	_pad_monitor(ui)
 	_bindings(ui,mouse)
 	ui.line(119,651,1319,651,ui.GRID)
-	ui.txt(120,689,"拖动滑块微调灵敏度。要更改操纵方式或取消某个按键，选择「自定义键位」。",16,ui.IVORY)
+	ui.txt(120,689,"设备灵敏度与各轴倍率相乘。拉起太快就调低俯仰，压翼太快就调低滚转。",16,ui.IVORY)
 	ui.fit(120,718,705,"%s  确认        %s  重置本页        %s  返回"%[g.keys.hint("accept"),g.keys.hint("reset"),g.keys.hint("back")],15,ui.DIM)
-	_button(ui,mouse,RESET,6,"重置本页",g.keys.hint("reset"))
-	_button(ui,mouse,CLOSE,7,"保存并返回",g.keys.hint("back"))
+	_button(ui,mouse,RESET,RESET_PAGE,"重置本页",g.keys.hint("reset"))
+	_button(ui,mouse,CLOSE,RETURN,"保存并返回",g.keys.hint("back"))

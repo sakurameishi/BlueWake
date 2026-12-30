@@ -3,7 +3,7 @@ extends SceneTree
 # downward SubViewport is checked separately by the offscreen renderer.
 const Game=preload("res://game.gd")
 const Lens=preload("res://collimator.gdshader")
-const KEYS:=[KEY_0,KEY_1,KEY_2,KEY_3]
+const KEYS:=[KEY_1,KEY_2,KEY_3,KEY_4]
 const ZEROES:=[420.0,30.0,35.0,0.0]
 const STEP:=[40.0,5.0,5.0,1.25]
 var g

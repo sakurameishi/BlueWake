@@ -37,6 +37,7 @@ var chart
 var allies:=[]
 var records:={}
 var loadout:=0
+var ammo_max:=Flight.FULL.duplicate()
 var guns_safe:=false
 var sky
 var fx
@@ -138,6 +139,7 @@ func flip_side():
 	pilot.cursor=last
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	pilot.close_aim()
 	pointer.reset()
 	drive.reset(not keys.classic and not drill and not menu)
 	if not menu:hints.begin(drill)
@@ -166,6 +168,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	guns_safe=false
 	war = Battle.new(self)
 	cockpit.sight.reset()
+	cockpit.sight.gun=not menu
 	fleet = Surface.new(self) if sortie=="fleet" and not drill else null
 	fx=Effects.new()
 	world.add_child(fx)
@@ -189,6 +192,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	f.japanese=japanese
 	if online!=null and online.active: online.prepare()
 	f.respot(home,drill)
+	ammo_max=f.ammo.duplicate()
 	if ops.id in Ops.LAND:
 		land=IslandOps.new()
 		world.add_child(land)
@@ -254,6 +258,7 @@ func ship_down(ship):
 
 func open_chart():
 	if mode!="flying" or practice: return
+	pilot.close_aim()
 	pilot.cursor=0
 	mode="chart"
 	chart.scroll=0
@@ -275,7 +280,7 @@ func order(kind:String)->bool:
 	return accepted
 
 func apply_loadout():
-	cockpit.sight.gun=false
+	cockpit.sight.gun=true
 	if land!=null:
 		f.ammo=Flight.FULL.duplicate()
 		f.ammo.torpedo=0
@@ -283,16 +288,16 @@ func apply_loadout():
 		f.ammo.bomb=[2,0,2][loadout]
 		f.ammo.rocket=[8,8,2][loadout]
 		war.weapon="bomb" if loadout==2 else "rocket"
-		war.heat=0
-		war.overheated=false
-		return
-	if loadout==0:
-		f.ammo=Flight.FULL.duplicate()
-	elif loadout==1:
-		f.ammo={"gun":720,"rocket":4,"bomb":0,"torpedo":0}
 	else:
-		f.ammo={"gun":480,"rocket":2,"bomb":0,"torpedo":1}
-	war.weapon="torpedo" if loadout==2 else "rocket"
+		if loadout==0:
+			f.ammo=Flight.FULL.duplicate()
+		elif loadout==1:
+			f.ammo={"gun":720,"rocket":4,"bomb":0,"torpedo":0}
+		else:
+			f.ammo={"gun":480,"rocket":2,"bomb":0,"torpedo":1}
+		war.weapon="torpedo" if loadout==2 else "rocket"
+	# Maximums follow the fitted racks and stay unchanged as stores are spent.
+	ammo_max=f.ammo.duplicate()
 	war.heat=0.0
 	war.overheated=false
 
@@ -332,6 +337,7 @@ func _notification(what):
 		pause_game()
 
 func pause_game():
+	pilot.close_aim()
 	pilot.cursor=0
 	mode="pause"
 	sound.motor(0,false)
@@ -344,6 +350,7 @@ func resume_game():
 
 func open_controls():
 	if mode not in ["flying","hangar","pause"]: return
+	pilot.close_aim()
 	previous_mode=mode
 	mode="controls"
 	sound.motor(0,false)
@@ -359,7 +366,8 @@ func pad_button(button:int):
 
 func steering(keys:Vector2,stick:Vector2)->Vector2:
 	if controls.invert_y: stick.y=-stick.y
-	return (keys*controls.key_gain+stick*controls.pad_gain).clampf(-1.6,1.6)
+	var device:Vector2=keys*controls.key_gain+stick*controls.pad_gain
+	return (device*Vector2(controls.roll_gain,controls.pitch_gain)).clampf(-1.6,1.6)
 
 func launch_support():
 	# One first flight per battle. An order or recall on the planning map
@@ -372,6 +380,7 @@ func launch_support():
 	wing.dispatch(task,true)
 
 func _debrief(next:String):
+	pilot.close_aim()
 	pilot.cursor=0
 	mode=next
 	sound.motor(0,false)
@@ -447,6 +456,7 @@ func _finish_service():
 	f.notify("新机就位  /  满油满弹"+("  ·  "+hints.prefix("brake")+"松开轮刹" if hints.visible else ""),4)
 
 func _resolve_sortie(old:Vector3,d:float,contact:Array):
+	if f.state in ["dead","parked","service"]:pilot.close_aim()
 	if f.state=="dead":
 		if not f.mission_failed:
 			pilot.cursor=0
@@ -538,6 +548,7 @@ func flight_key(key:int):
 			KEY_F1: pause_game()
 			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
 		return
+	if key in [KEY_V,KEY_C]:pilot.close_aim()
 	if key==KEY_R:
 		drive.toggle()
 		return
@@ -551,9 +562,7 @@ func flight_key(key:int):
 	if online!=null and online.active and not (key==KEY_L and f.manual_flight) and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
-		KEY_0:
-			cockpit.sight.gun=true
-			f.notify("机炮瞄具"+("  /  "+hints.prefix("shoot")+"开火" if hints.visible else ""),1.9)
+		KEY_0: cockpit.sight.gun=true
 		KEY_Y: cockpit.sight.switch_assist(self)
 		KEY_BRACKETLEFT,KEY_BRACKETRIGHT: cockpit.sight.adjust(self,1 if key==KEY_BRACKETRIGHT else -1)
 		KEY_ESCAPE,KEY_F1: pause_game()

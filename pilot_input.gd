@@ -9,13 +9,32 @@ const COMMAND={
 	"loadout":KEY_J,"deck_loadout":KEY_J,"info":KEY_I,"chart":KEY_O,"pause":KEY_F1,"leave_flight":KEY_ESCAPE,
 	"lesson_exit":KEY_ESCAPE,"lesson_pause":KEY_F1,"lesson1":KEY_1,"lesson2":KEY_2,"lesson3":KEY_3,"demo":KEY_P,"demo_pause":KEY_SPACE,"retry":KEY_T
 }
-const WEAPONS:=["rocket","bomb","torpedo"]
+const WEAPONS:=preload("res://optical_sight.gd").MODES
 var g
 var cursor:=0
 var menu_active:=false
+var aiming:=false
+var _saved_view:=0
+var _saved_zoom:=false
 
 func _init(game):
 	g=game
+
+func toggle_aim():
+	if aiming:
+		close_aim()
+		return
+	_saved_view=g.view
+	_saved_zoom=g.zoom
+	aiming=true
+	g.view=1
+	g.zoom=true
+
+func close_aim():
+	if not aiming:return
+	aiming=false
+	g.view=_saved_view
+	g.zoom=_saved_zoom
 
 func press(code:int):
 	var ev:=InputEventJoypadButton.new()
@@ -46,8 +65,10 @@ func event(ev):
 				drag.button_mask=MOUSE_BUTTON_MASK_LEFT
 				g.chart.orbit_event(drag)
 		elif ctx in ["flying","online","lesson"] and not g.drive.active and not g.guidance and not g.rear:
-			var sensitivity:float=g.controls.mouse_gain*(0.42 if g.zoom else 1.0)
-			g.pointer.point(ev.relative.x*sensitivity,ev.relative.y*sensitivity*(-1 if g.controls.invert_y else 1))
+			var motion:Vector2=ev.relative*(0.42 if g.zoom else 1.0)
+			var horizontal:float=g.controls.mouse_gain*g.controls.roll_gain
+			var vertical:float=g.controls.mouse_gain*g.controls.pitch_gain*(-1 if g.controls.invert_y else 1)
+			g.pointer.point(motion.x*horizontal,motion.y*vertical,horizontal)
 		return
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index==MOUSE_BUTTON_LEFT and ctx in ["hangar","pause","menu","result"]:
 		var button:int=g.ui.button_at(ev.position)
@@ -63,6 +84,7 @@ func event(ev):
 		return
 	if ctx=="online":
 		if act in ["leave_flight","pause"]:
+			close_aim()
 			net.leaving=true
 			net.roster=false
 			return
@@ -99,6 +121,7 @@ func event(ev):
 		_menu(act)
 		return
 	match act:
+		"aim": toggle_aim()
 		"wheel_up","wheel_down": g.f.power=clampf(g.f.power+(0.05 if act=="wheel_up" else -0.05),0,1)
 		"next_weapon","prev_weapon":cycle_weapon(1 if act=="next_weapon" else -1)
 		"next_lesson","prev_lesson":g.school.switch_lesson(posmod(g.school.number+(-2 if act=="prev_lesson" else 0),3)+1)
@@ -154,22 +177,23 @@ func _chart(act:String,ev,inspecting:bool):
 			else:g.pick(direction)
 
 func cycle_weapon(step:int):
-	var i:=WEAPONS.find(g.war.weapon)
+	var i:int=g.cockpit.sight.selected(g)
 	for n in range(1,WEAPONS.size()+1):
 		var w:String=WEAPONS[posmod(i+step*n,WEAPONS.size())]
-		if g.f.runway and w!="rocket" or g.land!=null and w=="torpedo":continue
+		if (g.f.runway and w not in ["gun","rocket"]) or (g.land!=null and w=="torpedo"):continue
 		if g.f.ammo[w]>0:
-			g.cockpit.sight.gun=false
-			g.war.weapon=w
+			g.cockpit.sight.gun=w=="gun"
+			if w!="gun":g.war.weapon=w
 			return
-	g.f.notify("挂载已用尽",1.2)
+	g.f.notify("弹药已用尽",1.2)
 
 # Preserve the radial response for both physical sticks after rebinding.
 func right_axes(raw:Vector2)->Vector2:
 	return Vector2(g.controls.stick(Vector2(raw.x,0)).x,g.controls.stick(Vector2(0,raw.y)).y)
 
 func pedal_axis(left:bool,right:bool,stick:float)->float:
-	return clampf((float(right)-float(left))*g.controls.key_gain+stick*g.controls.pad_gain,-1.6,1.6)
+	var pedal:float=(float(right)-float(left))*g.controls.key_gain+stick*g.controls.pad_gain
+	return clampf(pedal*g.controls.yaw_gain,-1.6,1.6)
 
 func tick(d:float):
 	if g.school.active and g.school.demo.playing:
@@ -183,8 +207,9 @@ func tick(d:float):
 		right=right_axes(Vector2(k.pad("yaw_right",id)-k.pad("yaw_left",id),k.pad("throttle_down",id)-k.pad("throttle_up",id)))
 		stick=g.controls.stick(Vector2(k.pad("roll_right",id)-k.pad("roll_left",id),k.pad("pitch_down",id)-k.pad("pitch_up",id)))
 	var brake:bool=k.down("brake",id)
-	var shoot:bool=not g.school.active and k.down("shoot",id)
-	var drop:bool=not g.school.active and k.down("drop",id)
+	var trigger:bool=not g.school.active and k.down("shoot",id)
+	var shoot:bool=trigger and g.cockpit.sight.gun
+	var drop:bool=(trigger and not shoot) or (not g.school.active and k.down("drop",id))
 	var boost:bool=k.down("boost",id)
 	var throttle:=clampf(float(k.held("throttle_up"))-float(k.held("throttle_down"))-right.y,-1,1)
 	if g.guidance and (boost or throttle>0.9):g.wave_off()

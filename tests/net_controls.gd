@@ -24,6 +24,18 @@ func key(k:int,on:bool):
 	Input.parse_input_event(e)
 	Input.flush_buffered_events()
 
+func mouse(button:int,on:bool):
+	var ev:=InputEventMouseButton.new()
+	ev.pressed=on
+	ev.button_index=button
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+	g.pilot.event(ev)
+
+func click(button:int):
+	mouse(button,true)
+	mouse(button,false)
+
 func run():
 	g=Game.new()
 	g.sim_only=true
@@ -47,6 +59,7 @@ func run():
 		var verified:=false
 		var cache:=[{},{}]
 		var samples:=0
+		var weapons:=0
 		var mismatch:=0
 		var held:=false
 		var recover:=false
@@ -68,6 +81,25 @@ func run():
 				break
 			if f.state=="deck" and f.brakes:g.flight_key(KEY_B)
 			key(KEY_SHIFT,true)
+			# Confirm server ammunition through actual trigger/selector events.
+			# Fire over open water before starting the roll, in an empty room.
+			if f.state=="air" and f.p.y>45 and weapons<3:
+				if weapons==0 and g.cockpit.sight.gun:
+					click(MOUSE_BUTTON_RIGHT)
+					mouse(MOUSE_BUTTON_LEFT,true)
+					weapons=1
+				elif weapons==1 and f.ammo.gun<g.ammo_max.gun and f.ammo.rocket==g.ammo_max.rocket:
+					mouse(MOUSE_BUTTON_LEFT,false)
+					click(MOUSE_BUTTON_WHEEL_DOWN)
+					g.look(0)
+					if not g.cockpit.visible or g.cockpit.sight.mode!=1:break
+					click(MOUSE_BUTTON_RIGHT)
+					if g.view!=0 or g.zoom:break
+					mouse(MOUSE_BUTTON_LEFT,true)
+					weapons=2
+				elif weapons==2 and f.ammo.rocket<g.ammo_max.rocket:
+					mouse(MOUSE_BUTTON_LEFT,false)
+					weapons=3
 			if f.state=="air" and not active:
 				if f.gear_cmd>0:g.flight_key(KEY_G)
 				if f.flap_cmd>0:g.flight_key(KEY_F)
@@ -109,13 +141,14 @@ func run():
 				if attitude.y.y< -0.90:down=true
 				if down and attitude.y.y>0.95:level=true
 			if recover and level and not g.drive.leveling and f.manual_flight and net.local.manual and net.mode_seq<0 and absf(f.bank)<0.06 and absf(f.pitch)<0.05:
-				verified=down and level and samples>20 and mismatch==0
+				verified=down and level and samples>20 and mismatch==0 and weapons==3
 				break
+		mouse(MOUSE_BUTTON_LEFT,false)
 		key(KEY_SHIFT,false)
 		key(KEY_W,false)
 		key(KEY_E,false)
 		key(KEY_Q,false)
-		print(kind," samples=",samples," mismatch=",mismatch," inverted=",down," level=",level," peak=",roundi(rad_to_deg(bank))," confirmed=",verified," ms=",Time.get_ticks_msec()-begin)
+		print(kind," samples=",samples," mismatch=",mismatch," inverted=",down," level=",level," fire_controls=",weapons==3," peak=",roundi(rad_to_deg(bank))," confirmed=",verified," ms=",Time.get_ticks_msec()-begin)
 		count+=int(verified)
 		watch.close()
 		net.leave()

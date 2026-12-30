@@ -2,6 +2,10 @@ extends RefCounted
 # Slots use positive Godot key codes, -1..-9 for mouse buttons, -100-n
 # for pad buttons, and -200-2n / -201-2n for the two halves of a pad axis.
 const PATH:="user://bindings.cfg"
+# Only these default slots changed from the unversioned layout. A saved
+# binding that differs from its old default (including 0) is a user edit.
+const OLD_PRIMARY:={"wheel_up":-4,"wheel_down":-5,"drop":-2,"gunsight":KEY_0,
+	"rocket":KEY_1,"bomb":KEY_2,"torpedo":KEY_3}
 const FLY:="flying online"
 const AIR:="flying online lesson"
 const VIEWS:="flying online lesson demo"
@@ -34,15 +38,19 @@ func _init(game,path:=PATH):
 	classic=loaded and cfg.get_value("profile","classic",false)==true
 	_layout()
 	if loaded:
+		var legacy:=not cfg.has_section_key("profile","layout")
 		# Bindings are keyed by stable action names, not their row positions.
 		# Ignore incompatible fields; never let a stale config alias two actions.
 		for id in _slots:
-			var saved=cfg.get_value("actions",id,null)
+			var saved=cfg.get_value("actions",id,[])
 			if not saved is Array or saved.size()!=3:continue
 			for c in 3:
 				var k=saved[c]
 				if k is int and (k==0 or (is_pad(k)==(c==2) and allowed(id,k))):
-					_slots[id][c]=k
+					if legacy:
+						if c==0 and OLD_PRIMARY.get(id)==k:continue
+						if c==1 and id in ["prev_weapon","next_weapon"] and k==0:continue
+					if k!=_slots[id][c]:_assign(id,c,k)
 	_rebuild()
 
 func _row(group:int,id:String,name_:String,contexts:String,k:int=0,pad:int=0,k2:int=0):
@@ -64,19 +72,20 @@ func _layout():
 	_row(0,"throttle_up","增加油门",AIR,KEY_W if classic else KEY_SHIFT,-206)
 	_row(0,"throttle_down","减少油门",AIR,KEY_S if classic else KEY_CTRL,-207)
 	_row(0,"boost","直推满油门",AIR,KEY_SHIFT if classic else 0)
-	_row(0,"wheel_up","油门增加 5%",AIR,-4)
-	_row(0,"wheel_down","油门减少 5%",AIR,-5)
+	_row(0,"wheel_up","油门增加 5%",AIR)
+	_row(0,"wheel_down","油门减少 5%",AIR)
 	_row(0,"brake","轮刹 / 减速",AIR,KEY_B,-100)
 	_row(0,"level","自动改平 / 教学回杆",AIR,KEY_X,-101)
 	_row(0,"mode","直操 / 鼠标指向",FLY,KEY_R,-107)
-	_row(1,"shoot","机炮开火",FLY,-1,-211)
-	_row(1,"drop","发射 / 投放挂载",FLY,-2,-209,KEY_SPACE)
-	_row(1,"prev_weapon","上一种武器",FLY,0 if classic else KEY_Z,-109)
-	_row(1,"next_weapon","下一种武器",FLY,0 if classic else KEY_C,-110)
-	_row(1,"rocket","火箭弹",FLY,KEY_1)
-	_row(1,"bomb","航弹",FLY,KEY_2)
-	_row(1,"torpedo","鱼雷",FLY,KEY_3)
-	_row(1,"gunsight","机炮瞄具",FLY,KEY_0)
+	_row(1,"shoot","发射所选武器",FLY,-1,-211)
+	_row(1,"aim","光学瞄准",FLY,-2)
+	_row(1,"drop","发射 / 投放挂载",FLY,0,-209,KEY_SPACE)
+	_row(1,"prev_weapon","上一种武器",FLY,0 if classic else KEY_Z,-109,-4)
+	_row(1,"next_weapon","下一种武器",FLY,0 if classic else KEY_C,-110,-5)
+	_row(1,"gunsight","机炮",FLY,KEY_1)
+	_row(1,"rocket","火箭弹",FLY,KEY_2)
+	_row(1,"bomb","航弹",FLY,KEY_3)
+	_row(1,"torpedo","鱼雷",FLY,KEY_4)
 	_row(1,"assist","光学辅助",FLY,KEY_Y)
 	_row(1,"sight_minus","瞄具调低",FLY,KEY_BRACKETLEFT)
 	_row(1,"sight_plus","瞄具调高",FLY,KEY_BRACKETRIGHT)
@@ -221,18 +230,24 @@ func _save()->bool:
 	if not _path.is_empty():
 		var cfg:=ConfigFile.new()
 		cfg.set_value("profile","classic",classic)
+		cfg.set_value("profile","layout",2)
 		for id in _slots:cfg.set_value("actions",id,_slots[id])
 		error=cfg.save(_path)!=OK
 	if g.hints!=null:g.hints.changed()
 	return not error
 
-func bind(id:String,col:int,token:int)->bool:
-	if not allowed(id,token) or col<0 or col>2 or (token!=0 and is_pad(token)!=(col==2)):return false
-	if _slots[id][col]==token and not error:return true
+# A saved custom key also wins over a newly introduced default in the
+# same context, regardless of their row order in the editor.
+func _assign(id:String,col:int,token:int):
 	for other in conflicts(id,col,token):
 		for i in 3:
 			if _slots[other][i]==token:_slots[other][i]=0
 	_slots[id][col]=token
+
+func bind(id:String,col:int,token:int)->bool:
+	if not allowed(id,token) or col<0 or col>2 or (token!=0 and is_pad(token)!=(col==2)):return false
+	if _slots[id][col]==token and not error:return true
+	_assign(id,col,token)
 	return _save()
 
 func preset(old:bool)->bool:

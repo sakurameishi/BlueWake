@@ -278,17 +278,21 @@ func manual():
 			[key("demo"),"教练演示",key("demo_pause"),"暂停演示"],
 			[key("lesson_pause"),"暂停",key("lesson_exit"),"飞行中返回机库"]])
 	else:
+		var cycle:=pair("prev_weapon","next_weapon")
+		if g.keys.slot("prev_weapon",1)==-4 and g.keys.slot("next_weapon",1)==-5:
+			cycle="滚轮 ↑↓" if g.keys.slot("prev_weapon",0)==0 and g.keys.slot("next_weapon",0)==0 else cycle+" · 滚轮"
 		keys.append_array([
 			[key("mode"),"切换驾驶方式",pair("gear","flaps")+" / "+key("hook"),"起落架 / 襟翼 / 尾钩"],
-			[key("shoot"),"机炮",key("drop"),"投放已选挂载"],
-			[pair("prev_weapon","next_weapon"),"上一个 / 下一个武器",key("target"),"切换目标"],
+			[key("shoot"),"发射当前武器",key("aim"),"切换光学瞄准"],
+			[key("gunsight"),"选择机炮",key("drop"),"快投上次所选挂载"],
+			[cycle,"上一个 / 下一个武器",key("target"),"切换目标"],
 			[pair("rocket","bomb")+" / "+key("torpedo"),"火箭 / 航弹 / 鱼雷",key("loadout"),"甲板上更换挂载"],
-			[pair("gunsight","assist"),"机炮瞄具 / 光学辅助",pair("sight_minus","sight_plus"),"座舱调表"],
+			[key("assist"),"光学辅助",pair("sight_minus","sight_plus"),"座舱调表"],
 			[key("ils"),"进场辅助开关",key("nav"),"返航导航"],
 			[key("info"),"精简仪表",key("sound"),"声音开关"],
 			[key("chart"),"作战图 / 派遣",throttle_key(),"全油门" if g.keys.classic else "按住加至全油门"]])
 	for i in keys.size():
-		var y:=187+i*34
+		var y:=184+i*32
 		for j in 2:
 			var x:=612+344*j
 			fit(x,y,132,keys[i][j*2],16,GOLD,bold)
@@ -411,64 +415,106 @@ func compass():
 	txt(720,46,"%03d°" % posmod(roundi(angle),360),22,GOLD,digits,1)
 	line(720,56,720,68,GOLD,2.5)
 
+# Stack the left instruments from the bottom up. Leave a full damage
+# stack clear of the radio even when the optic needs both lines.
+const STORES_TOP := 722
+const AIR_DATA_TOP := STORES_TOP-195-8
+const OPTICS_TOP := AIR_DATA_TOP-57-8
+
 func parts_panel():
 	var f=g.f
-	plaque(32,576,301,195)
-	txt(49,606,"空速",15,DIM)
-	txt(193,606,"高度",15,DIM)
-	txt(49,645,"%03d" % roundi(f.speed*3.6),36,ALERT if f.stall>0 else IVORY,digits)
-	txt(119,642,"km/h",15,DIM,digits)
-	txt(193,645,"%d" % roundi(f.p.y),34,IVORY,digits)
-	txt(307,642,"m",16,DIM,digits,2)
-	txt(49,675,"油门  %3d%%" % roundi(100*f.power),16,IVORY)
-	txt(193,675,"升降  %+.1f" % f.vel.y,16,IVORY)
-	box(50,689,264,4,GRID)
-	box(50,689,264*f.power,4,GOLD)
+	var top:=AIR_DATA_TOP
+	plaque(32,top,301,195)
+	txt(49,top+30,"空速",15,DIM)
+	txt(193,top+30,"高度",15,DIM)
+	txt(49,top+69,"%03d" % roundi(f.speed*3.6),36,ALERT if f.stall>0.15 else IVORY,digits)
+	txt(119,top+66,"km/h",15,DIM,digits)
+	txt(193,top+69,"%d" % roundi(f.p.y),34,IVORY,digits)
+	txt(307,top+66,"m",16,DIM,digits,2)
+	txt(49,top+99,"油门  %3d%%" % roundi(100*f.power),16,IVORY)
+	txt(193,top+99,"升降  %+.1f" % f.vel.y,16,IVORY)
+	box(50,top+113,264,4,GRID)
+	box(50,top+113,264*f.power,4,GOLD)
 	for i in 3:
 		var n:float = [f.gear,f.flaps,f.hook][i]
 		var c:=GOOD if n>0.96 else (DIM if n<0.03 else GOLD)
 		var part_name:String=["轮","襟翼","钩"][i]+(" ↓" if n>0.96 else (" ↑" if n<0.03 else " ·"))
 		var heading:String=g.hints.prefix(["gear","flaps","hook"][i])+part_name
 		if bold.get_string_size(heading,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>85:heading=part_name
-		fit(49+91*i,725,85,heading,15,c,bold)
-	txt(49,755,"燃油   %d%%" % roundi(f.fuel*100),15,DIM)
-	txt(314,755,"失速线 %d km/h" % roundi(f.stall_speed()*3.6),14,DIM,regular,2)
+		fit(49+91*i,top+149,85,heading,15,c,bold)
+	txt(49,top+179,"燃油   %d%%" % roundi(f.fuel*100),15,DIM)
+	txt(314,top+179,"失速线 %d km/h" % roundi(f.stall_speed()*3.6),14,DIM,regular,2)
+	var base:=OPTICS_TOP if g.view==1 and not g.rear and f.state=="air" else AIR_DATA_TOP
 	var row:=0
 	for part in f.hp:
 		if f.hp[part]>0.999: continue
-		var y:=552-28*row
+		var y:=base-13-28*row
 		box(32,y-21,164,26,PLATE)
 		txt(44,y-1,g.war.DAMAGE[part],15,IVORY)
 		txt(185,y-1,"%d%%" % roundi(f.hp[part]*100),15,ALERT if f.hp[part]<0.5 else GOLD,digits,2)
 		row+=1
 
+# Pictograms in local coordinates. The differing profiles and angles stay
+# legible when scaled down, including on an empty or unavailable station.
+func weapon_icon(i:int,center:Vector2,c:Color):
+	match i:
+		0: # Cannon receiver, drum, cooling jacket and muzzle
+			draw_set_transform(center,-0.19)
+			box(-23,-4,5,7,c)
+			box(-19,-6,18,11,c)
+			box(-2,-4,14,6,c)
+			box(12,-2.5,10,3,c)
+			box(21,-4,5,6,c)
+			for x in [1,5,9]:box(x,-2,2,2,INK)
+			draw_circle(Vector2(-11,6),5.5,c,true,-1,true)
+			draw_circle(Vector2(-11,6),2.4,INK,true,-1,true)
+		1: # Pointed rocket with an exhaust plume
+			draw_set_transform(center,-0.44)
+			draw_colored_polygon(PackedVector2Array([Vector2(-14,-3),Vector2(10,-3),Vector2(15,-2),Vector2(21,0),Vector2(15,2),Vector2(10,3),Vector2(-14,3)]),c)
+			for s in [-1,1]:
+				draw_colored_polygon(PackedVector2Array([Vector2(-15,s*2),Vector2(-15,s*8),Vector2(-11,s*8),Vector2(-4,s*2)]),c)
+			box(7,-3,1.5,6,INK)
+			draw_colored_polygon(PackedVector2Array([Vector2(-17,-2.5),Vector2(-25,0),Vector2(-17,2.5)]),c)
+		2: # Bomb with a broad casing and boxed tail
+			draw_set_transform(center,0.41)
+			draw_colored_polygon(PackedVector2Array([Vector2(-15,-2),Vector2(-6,-7),Vector2(7,-7),Vector2(7,7),Vector2(-6,7),Vector2(-15,2)]),c)
+			draw_circle(Vector2(7,0),7,c,true,-1,true)
+			box(13,-1.5,4,3,c)
+			box(6,-7,1.5,14,INK)
+			draw_colored_polygon(PackedVector2Array([Vector2(-19,-7),Vector2(-15,-7),Vector2(-11,0),Vector2(-15,7),Vector2(-19,7)]),c)
+		3: # Blunt torpedo, tail planes and screw
+			draw_set_transform(center)
+			box(-10,-5,27,10,c)
+			draw_circle(Vector2(17,0),5,c,true,-1,true)
+			box(10,-5,1.5,10,INK)
+			draw_colored_polygon(PackedVector2Array([Vector2(-21,-1),Vector2(-10,-5),Vector2(-10,5),Vector2(-21,1)]),c)
+			box(-18,-8,4,16,c)
+			line(-23,-4,-21,4,c,2.5)
+	draw_set_transform(Vector2.ZERO)
+
 func stores():
-	var f=g.f
-	var w=g.war
-	plaque(436,696,568,75)
+	var opt=g.cockpit.sight
+	var selected:int=opt.selected(g)
+	var x:=32
+	plaque(x,STORES_TOP,301,64)
 	for i in 4:
-		var k=["gun","rocket","bomb","torpedo"][i]
-		var x:=452+i*139
-		if i==3 and g.land!=null:
-			line(x-12,706,x-12,760,GRID)
-			fit(x,722,118,g.hints.prefix("chart")+"陆战指挥",15,GOLD,bold)
-			txt(x,753,"舰炮就绪" if g.land.fire_cd<=0 else "舰炮 %d s"%ceili(g.land.fire_cd),16,IVORY,bold)
-			continue
-		var sel:bool=w.weapon==k
-		var c:=GOLD if sel else IVORY
-		if f.ammo[k]<=0: c=ALERT
-		if i>0: line(x-12,706,x-12,760,GRID)
-		if sel: box(x-11,696,137,3,GOLD)
-		var designation:String=["机炮","火箭","航弹","鱼雷"][i]
-		var label:String=g.hints.prefix(["shoot","rocket","bomb","torpedo"][i])+designation
-		if bold.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>118:label=designation
-		fit(x,722,118,label,15,c,bold)
-		txt(x,755,str(f.ammo[k]),25,c,digits)
+		var k:String=opt.MODES[i]
+		var count:int=g.f.ammo[k]
+		var capacity:int=g.ammo_max[k]
+		var width:=85 if i==0 else 72
+		var mid:=x+width*0.5
+		var c:=GOLD if selected==i else (IVORY if capacity>0 else Color(DIM,0.62))
+		if i>0:box(x,STORES_TOP+8,1,48,GRID)
+		if selected==i:
+			box(x,STORES_TOP,width,64,Color(GOLD,0.12))
+			box(x,STORES_TOP,width,3,GOLD)
+		weapon_icon(i,Vector2(mid,STORES_TOP+19),c)
+		var empty:=count==0 and capacity>0
+		fit(mid,STORES_TOP+53,width-6,"%d/%d"%[count,capacity],19,ALERT if empty else c,digits,1)
 		if i==0:
-			box(x+57,744,51,4,GRID)
-			box(x+57,744,51*w.heat,4,ALERT if w.overheated else GOLD)
-		else:
-			txt(x+37,753,["","127 mm","250 kg","直航"][i],14,DIM)
+			box(x+8,STORES_TOP+58,width-16,3,GRID)
+			box(x+8,STORES_TOP+58,(width-16)*clampf(g.war.heat,0,1),3,ALERT if g.war.overheated else GOLD)
+		x+=width
 
 func status_panel():
 	if g.online!=null and g.online.active:
@@ -585,6 +631,7 @@ func track(point:Vector3,color:Color,title:String,range_m:float,mode:int):
 
 func markers():
 	var f=g.f
+	var torpedo:bool=g.cockpit.sight.selected(g)==3
 	if g.land!=null and not g.ops.done and not g.navigate:
 		var at:Vector3=g.land.locked
 		track(at,GOLD,g.land.sector() if not g.land.pending else "标定点",f.p.distance_to(at),2)
@@ -611,7 +658,7 @@ func markers():
 			if inside(p):
 				if inside(projection(o.pos)): draw_line(projection(o.pos),p,Color("fff7de77"),1.0,true)
 				ring(p,8,IVORY)
-		if g.view!=1 and ship and focus and distance<3400 and not o.friendly and g.war.weapon=="torpedo":
+		if g.view!=1 and ship and focus and distance<3400 and not o.friendly and torpedo:
 			var time:=distance/26.0
 			for i in 3:
 				time=(o.pos+o.vel*time-f.p).length()/26.0
@@ -664,11 +711,12 @@ func optical_readout():
 		note="投放窗口正常" if opt.valid else "投放窗口外"
 	elif g.hints.visible:
 		var trim:=pair("sight_minus","sight_plus")
-		if opt.active_scope or g.zoom:note=g.hints.prefix("zoom")+"返回前视    "+trim+" 调镜"
+		if g.pilot.aiming:note=g.hints.prefix("aim")+"退出瞄准    "+trim+" 调镜"
+		elif opt.active_scope or g.zoom:note=g.hints.prefix("zoom")+"返回前视    "+trim+" 调镜"
 		elif i==2:note=g.hints.prefix("zoom")+"打开下视投弹镜"
 		else:note=g.hints.prefix("assist")+"辅助    "+trim+" 调表    "+g.hints.prefix("zoom")+"靠近"
-	var y:=501
-	plaque(32,y,302,32 if note.is_empty() else 57)
+	var y:=OPTICS_TOP
+	plaque(32,y,301,32 if note.is_empty() else 57)
 	fit(183,y+21,282,status,15,GOLD,bold,1)
 	fit(183,y+43,282,note,14,ALERT if i==3 and not opt.valid else IVORY,regular,1)
 
@@ -706,20 +754,21 @@ func sight():
 		for j in 4:
 			var dir:=Vector2.RIGHT.rotated(j*PI/2+PI/4)
 			draw_line(p+dir*21,p+dir*33,IVORY,2.8,true)
-	if g.war.weapon=="bomb" or g.war.weapon=="rocket":
+	var mode:int=g.cockpit.sight.selected(g)
+	if mode==2 or mode==1:
 		var h:float=0
 		if g.selected in g.ships: h=g.selected.height
 		var impact:=projection(g.war.impact(h))
 		if inside(impact):
 			ring(impact,10,GOLD,1.8)
 			line(impact.x-14,impact.y,impact.x+14,impact.y,GOLD,1.8)
-			if g.war.weapon=="bomb":
+			if mode==2:
 				if p.distance_to(impact)>18: draw_line(p,impact,Color("ffbe5580"),1.5,true)
 				txt(impact.x,impact.y+33,"航弹落点",14,GOLD,bold,1,true)
-		elif g.war.weapon=="bomb" and g.hints.visible:
+		elif mode==2 and g.hints.visible:
 			var hint:="航弹落点在视野外" if f.manual_flight else "落点在下方，请俯冲或切换远视角"
 			txt(720,632,hint,15,GOLD,bold,1,true)
-	elif g.war.weapon=="torpedo":
+	elif mode==3:
 		var fish:Vector3=g.war.impact()
 		var d:Vector3=f.vel
 		d.y=0
@@ -834,7 +883,7 @@ func instruments():
 		parts_panel()
 		status_panel()
 		if f.manual_flight and f.state=="air": manual_panel()
-		if not (g.view==1 and g.zoom and not g.rear):stores()
+		stores()
 	if f.state=="air" and not g.rear:
 		# Selected-track labels and steering cues must not sit in the
 		# optical path or overlay the downward view with forward targets.

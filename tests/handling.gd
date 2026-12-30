@@ -141,6 +141,25 @@ func check_controls():
 	key(KEY_B)
 	check(g.mode=="controls" and g.f.brakes,"settings block flight commands")
 	for i in 4: key(KEY_DOWN)
+	key(KEY_HOME)
+	check(is_equal_approx(c.pitch_gain,0.3),"keyboard pitch slider")
+	menu_button(JOY_BUTTON_DPAD_DOWN)
+	menu_button(JOY_BUTTON_DPAD_RIGHT)
+	check(is_equal_approx(c.roll_gain,1.05),"controller roll slider")
+	var yaw_bar:Rect2=c.slider_rect(6)
+	click(yaw_bar.get_center(),true)
+	click(yaw_bar.end,false)
+	check(is_equal_approx(c.yaw_gain,1.6),"mouse rudder slider")
+	var wheel:=InputEventMouseButton.new()
+	wheel.button_index=MOUSE_BUTTON_WHEEL_DOWN
+	wheel.position=yaw_bar.get_center()
+	wheel.pressed=true
+	send(wheel)
+	check(is_equal_approx(c.yaw_gain,1.55),"wheel over rudder slider")
+	await draw()
+	key(KEY_R)
+	check(c.pitch_gain==1 and c.roll_gain==1 and c.yaw_gain==1,"restore neutral axis gains")
+	key(KEY_DOWN)
 	key(KEY_ENTER)
 	check(c.invert_y,"invert from settings")
 	menu_button(JOY_BUTTON_B)
@@ -168,6 +187,21 @@ func check_controls():
 	f.target_p=0
 	mouse(up*60)
 	check(Vector2(f.target_h,f.target_p).is_equal_approx(Vector2(inverted.x,-inverted.y)*0.5),"mouse gain applied to pointing")
+	c.pitch_gain=0.55
+	c.roll_gain=1.35
+	c.yaw_gain=0.45
+	var axes:=Vector2(1.35,0.55)
+	check(g.steering(up,Vector2.ZERO).is_equal_approx(keys*0.5*axes),"device and axis gains compose on keyboard")
+	check(g.steering(Vector2.ZERO,up).is_equal_approx(Vector2(pad.x,-pad.y)*0.5*axes),"device and axis gains compose on stick")
+	check(is_equal_approx(g.pilot.pedal_axis(true,false,0),-0.45*c.key_gain),"keyboard pedals use rudder gain")
+	check(is_equal_approx(g.pilot.pedal_axis(false,false,0.5),0.5*0.45*c.pad_gain),"stick pedals use rudder gain")
+	f.target_h=0
+	f.target_p=0
+	mouse(up*60)
+	check(Vector2(f.target_h,f.target_p).is_equal_approx(Vector2(inverted.x,-inverted.y)*0.5*axes),"mouse pitch and roll gains are independent")
+	c.key_gain=1.6
+	c.yaw_gain=1.6
+	check(is_equal_approx(g.pilot.pedal_axis(false,true,1.0),1.6) and is_equal_approx(g.steering(Vector2.RIGHT,Vector2.ZERO).x,1.6),"combined gains stay inside command range")
 	c.restore_defaults()
 	g.pad_button(JOY_BUTTON_BACK)
 	check(g.mode=="chart","gamepad opens chart")
@@ -177,6 +211,8 @@ func check_controls():
 	check(g.mode=="flying" and g.guns_safe,"chart closes with trigger interlock")
 	g.pad_button(JOY_BUTTON_A)
 	check(not f.brakes,"gamepad disengages wheel brakes")
+	g.pad_button(JOY_BUTTON_RIGHT_SHOULDER)
+	check(not g.cockpit.sight.gun and g.war.weapon=="rocket","cycle away from cannon")
 	g.pad_button(JOY_BUTTON_RIGHT_SHOULDER)
 	check(g.war.weapon=="bomb","cycle stores forward")
 	g.pad_button(JOY_BUTTON_LEFT_SHOULDER)

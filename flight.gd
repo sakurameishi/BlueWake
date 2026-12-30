@@ -158,23 +158,68 @@ func _free_attitude():
 		alpha=lerpf(0.018+0.068*flaps,alpha,smoothstep(0.25,1.0,_depart_age))
 	body=track*Basis(Vector3.UP,-slip)*Basis(Vector3.RIGHT,alpha)
 
+func _store_load()->float:
+	return clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0.0,1.0)
+
+func _wing_control()->float:
+	return 0.4+0.30*(hp.left+hp.right)
+
+func _wing_bias()->float:
+	# Positive roll lowers the right wing. Less lift on the left rolls left.
+	return hp.left-hp.right
+
+func _damage_roll_rate()->float:
+	return 0.21*_wing_bias()
+
+func _free_response()->float:
+	return clampf((speed-18.0)/64.0,0.12,1.0)*clampf(1.0-maxf(0.0,speed-112.0)*0.005,0.5,1.0)
+
+func _free_clean()->float:
+	return 1.0-0.21*_store_load()-0.24*gear-0.12*flaps
+
+func _roll_authority(wing:float,response:float,clean:float)->float:
+	return (1.68 if japanese else 1.51)*wing*response*clean
+
+func _pull_authority(response:float,clean:float)->float:
+	return 5.35*hp.tail*clean*response
+
+func progressive_pull(demand:float,held:float)->float:
+	# Start below the lift limit for the actual airframe, including stores
+	# and damage. Below one-g speed even a neutral stick cannot hold height.
+	var margin:=maxf(0.0,pow(speed/_one_g_speed(),2.0)-1.0)
+	var authority:=_pull_authority(_free_response(),_free_clean())
+	var reserve:=lerpf(0.55,0.95,smoothstep(0.0,0.32,held))
+	var limit:=minf(1.0,reserve*margin/maxf(0.001,authority))
+	# Keep small corrections one-to-one and compress the remaining stick
+	# range instead of flattening all higher sensitivity settings at a cap.
+	var knee:=0.7*limit
+	var initial:=demand if demand<=knee else lerpf(knee,limit,(demand-knee)/(1.0-knee))
+	# Light corrections stay protected. A deliberate sustained pull can
+	# still command more lift than is available and stall the aircraft.
+	var overpull:=smoothstep(1.0,2.0,held)*smoothstep(0.30,0.75,demand)
+	return lerpf(initial,demand,overpull)
+
+func recovery_aileron(demand:float)->float:
+	# Counter the asymmetric lift with real aileron travel during recovery
+	# only. At low speed there may not be enough authority to level.
+	var gain:=_roll_authority(_wing_control(),_free_response(),_free_clean())
+	return clampf(demand-_damage_roll_rate()/gain,-0.92,0.92)
+
 func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:float,braking:bool):
-	var stores:=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0.0,1.0)
-	var wing:float=0.4+0.30*(hp.left+hp.right)
+	var wing:=_wing_control()
 	var tail:float=hp.tail
-	var response:=clampf((speed-18.0)/64.0,0.12,1.0)*clampf(1.0-maxf(0.0,speed-112.0)*0.005,0.5,1.0)
+	var response:=_free_response()
 	_move_surfaces(d,turn,pull)
 	_travel(d,rudder)
 	# The neutral stick trims for +1g, not for holding altitude or bank.
-	var clean:=1.0-0.21*stores-0.24*gear-0.12*flaps
-	var command:=1.0+pitch_cmd*(5.35 if pitch_cmd>0 else 4.0)*tail*clean*response
+	var clean:=_free_clean()
+	var command:=1.0+pitch_cmd*(_pull_authority(response,clean) if pitch_cmd>0 else 4.0*tail*clean*response)
 	var limit:=pow(speed/_one_g_speed(),2.0)*(1.0 if command>=0.0 else 0.62)
 	var separation:=smoothstep(0.02,0.49,(absf(command)-limit)/maxf(0.5,absf(command)))
 	stall=move_toward(stall,separation,d*(2.35 if separation>stall else 1.45))
 	var desired:=clampf(command,-limit,limit)*(1.0-0.56*stall)
 	load_g=move_toward(load_g,desired,d*(7.5+6.5*response))
-	var roll_input:=roll_cmd*(1.68 if japanese else 1.51)*wing*response*clean
-	roll_input+=0.42*(hp.right-hp.left)
+	var roll_input:=roll_cmd*_roll_authority(wing,response,clean)+_damage_roll_rate()
 	roll_rate=move_toward(roll_rate,roll_input*(1.0-0.72*stall),d*(2.7+1.5*response)*wing)
 	yaw_rate=lerpf(yaw_rate,rudder_angle/MAX_RUDDER*0.115*response,1.0-exp(-d*6.5))
 	slip=lerpf(slip,0.74*yaw_rate,1.0-exp(-d*7.0))
@@ -519,7 +564,7 @@ func steer(d:float, turn:float, rudder:float, limit:float, response:float, contr
 			want_bank = atan(remaining * (0.85 + 0.063 * speed * blend)) * bank_blend
 		want_yaw = clampf(remaining*1.4,-0.059,0.059) * (1.0 - smoothstep(0.10,0.43,absf(error)))
 	if not auto_trim:
-		want_bank += (hp.right-hp.left)*0.17
+		want_bank += _wing_bias()*0.085
 	var delta_bank := clampf(want_bank,-limit,limit) - bank
 	# Opposite aileron and roll damping work together when unloading.
 	var braking := manual_turn and is_zero_approx(turn) and not pedal_only
@@ -672,8 +717,8 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	else:
 		if dive!=0:
 			target_p=clampf(clampf(target_p+dive*0.35*d,pitch-0.25,pitch+0.25),-1.16,1.16)
-		var load_fraction:float=clampf(ammo.torpedo*0.46+ammo.bomb*0.18+ammo.rocket*0.0225,0,1)
-		var wing:float=0.40+0.30*(hp.left+hp.right)
+		var load_fraction:=_store_load()
+		var wing:=_wing_control()
 		var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
 		var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
 		var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
