@@ -36,7 +36,8 @@ func depart(runway:bool):
 	f.brakes=false
 	for i in 1500:
 		h.pos+=h.vel*D
-		f.step(D,h,1,0,0,0,true,false)
+		var pull:=0.8 if f.speed>=f.rotation_speed() else 0.0
+		f.step(D,h,1,0,0,pull,true,false)
 		if f.state=="air":break
 	check(f.set_manual(true),"switch on liftoff")
 	for i in 100:

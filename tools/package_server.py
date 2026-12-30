@@ -9,7 +9,7 @@ python tools/package_server.py --cache ./dist/cache --output ./dist \
 
 Offline, reuse only the pinned Debian layer, Godot and its notice:
 
-python tools/package_server.py --reuse BlueWake-0.11.0-test.1-linux-amd64.zip \
+python tools/package_server.py --reuse BlueWake-0.13.0-test.1-linux-amd64.zip \
   --output ./dist --simpfun-dir ./dist/simpfun
 """
 import argparse
@@ -27,9 +27,9 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 META = PROJECT / "server"
-VERSION = "0.13.0-test.1"
-REUSE_VERSION = "0.11.0-test.1"
-REUSE_SHA = "cdb1ea2e334e9e72d3baf092934cca186241c3b9ade586c1fba219a82d55c3bb"
+VERSION = "0.14.0-test.1"
+REUSE_VERSION = "0.13.0-test.1"
+REUSE_SHA = "c76861d6b4b4c322248999ac294443e27a38a63bce1b7c3b1a97ca949c222201"
 BASE_SHA = "ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
 ENGINE_SHA = "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e"
 TAG = f"bluewake-server:{VERSION}"

@@ -103,7 +103,8 @@ func check_sortie(jp:bool,op:String):
 	check(g.japanese==jp and g.mode=="flying",label+" side locked in mission")
 	g.pad_button(JOY_BUTTON_A)
 	for i in 720:
-		g.simulate(DT,0,0,0,0,true)
+		var pull:=0.8 if g.f.state=="deck" and g.f.speed>=g.f.rotation_speed() else 0.0
+		g.simulate(DT,0,0,0,pull,true)
 		if g.combat or g.f.state=="dead": break
 	check(g.combat and g.f.state=="air" and g.f.launches==1,label+" deck launch enables combat")
 	check(not g.planes.is_empty(),label+" enemy air contacts")

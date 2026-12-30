@@ -115,7 +115,7 @@ func operate(device:String,i:int):
 	elif device=="mouse":
 		mouse(MOVES[i]*370)
 	else:
-		g.controls.pad=MOVES[i]*0.89
+		g.controls.pad=MOVES[i]*Vector2(0.89,-0.89) # Pull the physical stick back to pitch up.
 	tick(18)
 	if device=="keyboard": key(KEYS[i],false)
 	g.controls.pad=Vector2.ZERO

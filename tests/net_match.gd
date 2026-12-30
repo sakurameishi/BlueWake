@@ -151,6 +151,14 @@ func full(kind:String):
 			check(seat.f.power==1,"invalid command ignored")
 	var departing:=0
 	for i in 880:
+		# The server drops stale controls. Refresh the elevator at 30 Hz
+		# for the two taxiing pilots only, leaving the next pair braked.
+		if i%2==0:
+			for seat in room.players.values():
+				if seat.f.state!="deck" or seat.f.brakes or seat.f.speed<seat.f.rotation_speed():continue
+				var rotate:=controls(seat)
+				rotate[8]=0.8
+				room.control(seat.id,rotate)
 		room.step(D)
 		departing=0
 		for seat in room.players.values():

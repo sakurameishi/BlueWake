@@ -112,12 +112,13 @@ func sortie(jp:bool)->bool:
 						g.flight_key(KEY_H)
 				point_at(atan2(aim.x-rel.x,rel.z-aim.z),aim.y)
 				if leg==FINAL and absf(f.heading)<0.34 and absf(rel.x)<150 and rel.z<2530:
-					g.flight_key(KEY_L)
+					if not g.approach.armed:g.flight_key(KEY_L)
 					if g.guidance: leg=APPROACH
 		var power:=clampf((0.45+0.085*(speed-f.speed))/maxf(0.35,0.23+0.77*f.hp.engine),0,1)
 		var throttle:=clampf((power-f.power)*6,-1,1) if not g.guidance else 0.0
 		var brake:bool=not g.guidance and f.speed>speed+7
-		g.simulate(DT,throttle,0,0,0,f.state=="deck",brake)
+		var pull:=0.8 if f.state=="deck" and rel.z-f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,throttle,0,0,pull,f.state=="deck",brake)
 		if g.mode=="victory": g.choose(1)
 		# Only player hits update last_hit. Fleet artillery must not satisfy this check.
 		if f.ammo.bomb<2 and g.war.hit_time>0 and g.war.last_hit.begins_with(cv.label): hit=true

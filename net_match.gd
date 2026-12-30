@@ -198,9 +198,12 @@ func _human(a:Dictionary,d:float):
 	if a.quiet>0.38 or c.is_empty():
 		a.shoot=false
 		a.drop=false
+		if f.state=="deck":f.target_p=0.0
 		f.step(d,home,0,0,0,0,false,false)
 	else:
-		f.step(d,home,clampf(c[19],-1,1),clampf(c[6],-1.6,1.6),clampf(c[7],-1.6,1.6),clampf(c[8],-1.6,1.6),c[9]>0,c[10]>0,c[20]>0 and not f.manual_flight and kind=="fleet")
+		var trim:bool=c[20]>0 and not f.manual_flight and f.state=="air"
+		if trim:f.manual_turn=false
+		f.step(d,home,clampf(c[19],-1,1),clampf(c[6],-1.6,1.6),clampf(c[7],-1.6,1.6),clampf(c[8],-1.6,1.6),c[9]>0,c[10]>0,trim)
 	if f.state=="parked":
 		f.begin_service(home)
 		a.shoot=false

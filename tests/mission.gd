@@ -74,7 +74,7 @@ func sortie(japanese:bool)->bool:
 					f.target_h=clampf(-home.x/580.,-0.6,0.6)
 					brake=f.speed>72
 					if home.z>275 and absf(f.heading)<0.39 and absf(home.x)<165:
-						g.toggle_ils()
+						if not g.approach.armed:g.toggle_ils()
 						if g.guidance:stage=6
 			# Allow for battle damage instead of assuming full thrust on
 			# the base leg. Stay above the loaded stall speed until lined up.
@@ -83,7 +83,9 @@ func sortie(japanese:bool)->bool:
 				var feed:float=0.48 if stage<5 else 0.39
 				f.power=clampf((feed+(reference-f.speed)*0.065)/maxf(0.23,0.23+0.77*f.hp.engine),0,1)
 			if stage<6: f.target_p=clampf((alt-f.p.y)/(f.speed*2.9),-0.17,0.19)
-		g.simulate(1.0/60,0,0,0,0,false,brake)
+		# Pull as we cross the same deck station on each seeded sortie.
+		var pull:=0.8 if f.state=="deck" and home.z-f.ground_v/60.0 < -82.0 else 0.0
+		g.simulate(1.0/60,0,0,0,pull,false,brake)
 		if g.mode=="victory": g.choose(1)
 		if i%20==0:
 			g.look(0.016)

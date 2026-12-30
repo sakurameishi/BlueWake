@@ -96,11 +96,6 @@ func command(key:int)->bool:
 		if key in [KEY_J,KEY_2,KEY_3]:
 			g.f.notify("机场空战配备机炮和火箭，降落停稳自动换机")
 			return true
-		if key==KEY_L:
-			g.navigate=true
-			g.selected=g.home
-			g.f.notify("请手动对正跑道，放轮接地后按住轮刹")
-			return true
 		if key==KEY_N:
 			g.navigate=not g.navigate
 			if g.navigate: g.selected=g.home
@@ -283,6 +278,7 @@ func _player(r):
 	if not fresh: _watch_mode()
 	if fresh or r.s in ["dead","queued","service","parked"]:g.pilot.close_aim()
 	if fresh:
+		g.approach.reset()
 		generation=int(r.gen)
 		g.pointer.reset()
 		g.drive.reset(not g.keys.classic)
@@ -329,7 +325,7 @@ func _player(r):
 		f.rpm=0
 		f.pitch=0
 	if r.s=="service": f.timer=r.w*0.001
-	if r.s!="air" or f.manual_flight: g.guidance=false
+	if g.guidance or g.approach.armed:g.approach.after_step()
 	g.war.heat=r.heat*0.01
 	g.war.overheated=r.hot
 
@@ -393,9 +389,16 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	g.t+=d
 	g.frames+=1
 	lag+=d
+	if g.guidance or g.approach.armed:
+		g.assist(d)
+		if g.guidance:
+			throttle=0
+			x=0
+			yaw=0
+			dive=0
+			boost=false
+			brake=g.approach.wheel_brake()
 	_watch_mode()
-	if f.manual_flight: g.guidance=false
-	if g.guidance: g.assist(d)
 	if leaving or (not g.headless and not g.get_window().has_focus()):
 		throttle=0
 		x=0

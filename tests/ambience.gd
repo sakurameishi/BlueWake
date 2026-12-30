@@ -25,9 +25,10 @@ func listen():
 	deck.step(g,DT)
 	mix.motor(g.f.rpm,g.mode=="flying" and g.f.state!="service" and g.f.hp.engine>0 and g.f.fuel>0)
 
-func frames(n:int):
+func frames(n:int,depart:=false):
 	for i in n:
-		g.simulate(DT)
+		var pull:=0.8 if depart and g.f.state=="deck" and g.f.p.z-g.home.pos.z-g.f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,0,0,0,pull)
 		listen()
 
 func recent(name:String)->bool:
@@ -61,7 +62,7 @@ func run():
 	g.f.power=1
 	frames(150)
 	check(deck.beds.deck.playing and mix._full.playing,"rolling on deck")
-	frames(540)
+	frames(540,true)
 	check(g.f.state=="air" and not deck.beds.deck.playing,"wheel noise stops on launch")
 	g.flight_key(KEY_G)
 	g.flight_key(KEY_F)

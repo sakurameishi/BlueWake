@@ -39,12 +39,17 @@ func _init(game,path:=PATH):
 	_layout()
 	if loaded:
 		var legacy:=not cfg.has_section_key("profile","layout")
+		# Migrate only the untouched pair. Keep user inversions and unbound slots.
+		var old_up=cfg.get_value("actions","pitch_up",[])
+		var old_down=cfg.get_value("actions","pitch_down",[])
+		var migrate_pitch:bool=cfg.get_value("profile","layout",0) in [0,1,2] and old_up is Array and old_down is Array and old_up.size()==3 and old_down.size()==3 and old_up[2]==-202 and old_down[2]==-203
 		# Bindings are keyed by stable action names, not their row positions.
 		# Ignore incompatible fields; never let a stale config alias two actions.
 		for id in _slots:
 			var saved=cfg.get_value("actions",id,[])
 			if not saved is Array or saved.size()!=3:continue
 			for c in 3:
+				if migrate_pitch and c==2 and id in ["pitch_up","pitch_down"]:continue
 				var k=saved[c]
 				if k is int and (k==0 or (is_pad(k)==(c==2) and allowed(id,k))):
 					if legacy:
@@ -63,8 +68,8 @@ func _layout():
 	_rows.clear()
 	for i in groups.size(): _rows.append([])
 	_defaults.clear()
-	_row(0,"pitch_up","抬头 / 拉杆",AIR,KEY_UP if classic else KEY_W,-202)
-	_row(0,"pitch_down","低头 / 推杆",AIR,KEY_DOWN if classic else KEY_S,-203)
+	_row(0,"pitch_up","抬头 / 拉杆",AIR,KEY_UP if classic else KEY_W,-203)
+	_row(0,"pitch_down","低头 / 推杆",AIR,KEY_DOWN if classic else KEY_S,-202)
 	_row(0,"roll_left","左倾 / 左滚",AIR,KEY_A if classic else KEY_Q,-200)
 	_row(0,"roll_right","右倾 / 右滚",AIR,KEY_D if classic else KEY_E,-201)
 	_row(0,"yaw_left","左方向舵",AIR,KEY_Q if classic else KEY_A,-204)
@@ -98,7 +103,7 @@ func _layout():
 	_row(2,"hook","尾钩",FLY,KEY_H,-103)
 	_row(2,"loadout","甲板更换挂载",FLY,KEY_J)
 	_row(2,"nav","返航导航",FLY,KEY_N,-113)
-	_row(2,"ils","进场辅助",FLY,KEY_L,-114)
+	_row(2,"ils","自动着陆 / 待命",FLY,KEY_L,-114)
 	_row(2,"info","精简仪表",FLY,KEY_I)
 	_row(2,"chart","作战图 / 联机战绩",FLY+" "+CHART,KEY_O,-104)
 	for i in 6:
@@ -230,7 +235,7 @@ func _save()->bool:
 	if not _path.is_empty():
 		var cfg:=ConfigFile.new()
 		cfg.set_value("profile","classic",classic)
-		cfg.set_value("profile","layout",2)
+		cfg.set_value("profile","layout",3)
 		for id in _slots:cfg.set_value("actions",id,_slots[id])
 		error=cfg.save(_path)!=OK
 	if g.hints!=null:g.hints.changed()

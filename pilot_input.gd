@@ -64,6 +64,8 @@ func event(ev):
 				var drag=ev.duplicate()
 				drag.button_mask=MOUSE_BUTTON_MASK_LEFT
 				g.chart.orbit_event(drag)
+		elif ctx in ["flying","online"] and g.guidance and not g.rear:
+			g.approach.mouse_takeover(ev.relative)
 		elif ctx in ["flying","online","lesson"] and not g.drive.active and not g.guidance and not g.rear:
 			var motion:Vector2=ev.relative*(0.42 if g.zoom else 1.0)
 			var horizontal:float=g.controls.mouse_gain*g.controls.roll_gain
@@ -212,10 +214,14 @@ func tick(d:float):
 	var drop:bool=(trigger and not shoot) or (not g.school.active and k.down("drop",id))
 	var boost:bool=k.down("boost",id)
 	var throttle:=clampf(float(k.held("throttle_up"))-float(k.held("throttle_down"))-right.y,-1,1)
-	if g.guidance and (boost or throttle>0.9):g.wave_off()
 	var axes:Vector2=g.steering(Vector2(float(k.held("roll_right"))-float(k.held("roll_left")),float(k.held("pitch_down"))-float(k.held("pitch_up"))),stick)
 	var rudder:=pedal_axis(k.held("yaw_left"),k.held("yaw_right"),right.x)
 	g.rear=k.down("rear",id)
+	if g.guidance:
+		if axes.length()>0.035 or absf(rudder)>0.035 or throttle< -0.15:
+			g.approach.cancel()
+		elif boost or throttle>0.5:
+			g.wave_off()
 	if not g.school.active:
 		# At rotation a digital pull would ask for several times the lift
 		# available. Ease the first few seconds of elevator travel according

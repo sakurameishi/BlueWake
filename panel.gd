@@ -199,7 +199,7 @@ func hangar():
 	var code:String=Ops.LAND[hovered-9] if hovered in [9,10] else codes[idx]
 	txt(85,303,"飞行教学   /   高空训练" if hovered==12 else "1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	var brief:String=Ops.BRIEF[code]
-	var note:="练习修正下滑线，漏索后全油门复飞。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
+	var note:="起落架和襟翼已放下。自动着陆会放钩，手动着舰需自行放钩。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
 	if code in Ops.LAND:
 		note="约 12–16 分钟，3 架飞机。亲自打击敌军或指挥地面部队推进。"
 		if g.japanese:
@@ -255,8 +255,20 @@ func manual():
 	box(94,70,1252,4,GOLD)
 	txt(152,146,"飞行暂停",36,IVORY,bold)
 	txt(153,181,"FLIGHT MANUAL    /    27",16,GOLD,digits)
-	txt(153,246,"飞 行 教 学" if g.school.active else "返 航 程 序",19,BLUE,bold)
-	var notes = ["01   "+key("nav")+" 标出母舰及舰尾进场点","02   从舰尾向北对正，航向 000°","03   减速至约 184 km/h，放轮、襟翼、钩","04   瞄准舰艉白线内侧，下沉率约 3 m/s","05   漏索全油门复飞，停稳自动换机或结算"]
+	txt(153,246,"飞 行 教 学" if g.school.active else ("起 飞 程 序" if g.f.state=="deck" else "返 航 程 序"),19,BLUE,bold)
+	var notes = [
+		"01   "+key("nav")+" 仅导航，"+key("ils")+" 自动着陆待命",
+		"02   从南侧对正 000°，向 136 米高的门飞",
+		"03   减速至 210–250 km/h，保持平翼",
+		"04   接管后自动放轮、襟翼和钩",
+		"05   再按 "+key("ils")+" 或动杆接手，加油复飞"]
+	if g.f.state=="deck":
+		notes=[
+			"01   保持襟翼放下，"+throttle_key()+" 加至全油门",
+			"02   "+key("brake")+" 松轮刹，留意滑跑进度",
+			"03   显示可拉杆时，"+key("pitch_up")+" 抬头起飞",
+			"04   离地后松杆，"+key("gear")+" 收轮",
+			"05   速度稳定后 "+key("flaps")+" 收襟翼"]
 	var lessons:=pair("lesson1","lesson2")+" / "+key("lesson3")
 	if g.school.active:
 		notes=["01   "+lessons+" 切换课程","02   "+key("retry")+" 重练当前动作","03   "+key("level")+" 将鼠标杆回中","04   %s 切换视角，%s 放大"%[key("view"),key("zoom")],"05   飞行中按 "+key("lesson_exit")+" 返回机库"]
@@ -288,7 +300,7 @@ func manual():
 			[cycle,"上一个 / 下一个武器",key("target"),"切换目标"],
 			[pair("rocket","bomb")+" / "+key("torpedo"),"火箭 / 航弹 / 鱼雷",key("loadout"),"甲板上更换挂载"],
 			[key("assist"),"光学辅助",pair("sight_minus","sight_plus"),"座舱调表"],
-			[key("ils"),"进场辅助开关",key("nav"),"返航导航"],
+			[key("ils"),"自动着陆开关",key("nav"),"返航导航"],
 			[key("info"),"精简仪表",key("sound"),"声音开关"],
 			[key("chart"),"作战图 / 派遣",throttle_key(),"全油门" if g.keys.classic else "按住加至全油门"]])
 	for i in keys.size():
@@ -391,7 +403,7 @@ func radar():
 		var delta:Vector2=Vector2(to_zone.x,to_zone.z).rotated(-f.heading)*90/op_range
 		ring(mid+delta.limit_length(83),10,GOLD)
 	if g.navigate:
-		var dest:Vector3=g.home.pos-f.p+Vector3(0,137,1600)
+		var dest:Vector3=g.approach.point()-f.p
 		var dp:=mid+(Vector2(dest.x,dest.z).rotated(-f.heading)*90/op_range).limit_length(90)
 		gem(dp,6,GOOD)
 	if g.land!=null and not g.ops.done:
@@ -681,22 +693,6 @@ func markers():
 			if not g.navigate: txt(pt.x,pt.y+32,a.label+" "+distance_text(range_m),14,BLUE,bold,1,true)
 	if not g.ops.contact and not g.navigate:
 		track(g.ops.search_point,GOLD,"搜索海域",f.p.distance_to(g.ops.search_point),2)
-	if g.navigate and f.state=="air":
-		var diff:Vector3=f.p-g.home.pos
-		if absf(diff.x)>240 or diff.z<145 or diff.z>2600 or absf(f.heading)>0.62:
-			var waypoint:Vector3=g.home.pos+Vector3(0,136,1600)
-			track(waypoint,GOOD,"进场点",f.p.distance_to(waypoint),2)
-		else:
-			for z in [1350,1000,700,470,290,166]:
-				if diff.z<z+60: continue
-				var height:float=17.55+maxf(0,z-(425 if f.runway else 98))*0.079
-				var center:Vector3=g.home.pos+Vector3(0,height,z)
-				var a:=projection(center+Vector3.LEFT*10)
-				var b:=projection(center+Vector3.RIGHT*10)
-				if inside(a) and inside(b):
-					line(a.x,a.y,a.x,a.y-7,GOOD,1.5)
-					line(a.x,a.y,b.x,b.y,Color("8ceec77e"))
-					line(b.x,b.y,b.x,b.y-7,GOOD,1.5)
 
 func optical_readout():
 	if not g.show_info: return
@@ -781,28 +777,105 @@ func sight():
 		if g.hints.visible:window="可投放  /  入水后 170 m 解保" if g.war.fish_ok() else "需平飞  ·  高度 7–65 m  ·  速度 <414 km/h"
 		txt(720,538 if g.view==1 else 637,window,16,GOOD if g.war.fish_ok() else GOLD,bold,1,true)
 
+func takeoff():
+	var f=g.f
+	var rotate:float=f.rotation_speed()
+	var speed:float=f.speed
+	var left:=maxf(0.0,f.p.z-g.home.pos.z+(f.RUNWAY_HALF_LENGTH if f.runway else 127.0))
+	var ready:bool=not f.brakes and speed>=rotate
+	var urgent:bool=f.ground_v>1 and left<maxf(24.0,f.ground_v*0.85)
+	var close:bool=not f.brakes and speed>=rotate-7.0
+	var state:="轮刹锁定" if f.brakes else ("可拉杆" if ready else ("准备拉杆" if close else "滑跑中"))
+	if urgent:state="立即拉杆" if ready else ("跑道将尽" if f.runway else "甲板将尽")
+	var color:=ALERT if urgent else (GOOD if ready else (GOLD if close else BLUE))
+	plaque(476,116,488,54)
+	box(476,116,4,54,color)
+	txt(495,141,state,17,color,bold)
+	txt(722,141,"空速  %d / %d km/h"%[roundi(speed*3.6),roundi(rotate*3.6)],16,IVORY,bold,1)
+	txt(946,141,("跑道" if f.runway else "甲板")+"余 %d m"%floori(left),16,ALERT if urgent else DIM,bold,2)
+	box(495,153,451,5,GRID)
+	box(495,153,451*clampf(speed/rotate,0,1),5,color)
+	box(944,149,2,13,GOOD)
+
+# Three-dimensional brackets, kept open in the middle to leave the deck
+# and the nose visible. Project each corner independently during banks.
+func approach_gate(at:Vector3,w:float,h:float,tone:Color):
+	var center:=projection(at)
+	if not inside(center):return
+	var span:=projection(at+Vector3.RIGHT*w)
+	if not inside(span) or center.distance_to(span)<7:return
+	for sx in [-1,1]:
+		for sy in [-1,1]:
+			var corner:=at+Vector3(sx*w,sy*h,0)
+			var p:=projection(corner)
+			if not inside(p):continue
+			var a:=projection(corner-Vector3.RIGHT*sx*w*0.38)
+			var b:=projection(corner-Vector3.UP*sy*h*0.55)
+			if not inside(a) or not inside(b):continue
+			var path:=PackedVector2Array([a,p,b])
+			draw_polyline(path,Color(INK,tone.a*0.72),4.0,true)
+			draw_polyline(path,tone,2.0,true)
+
 func landing():
 	var f=g.f
-	var diff:Vector3=f.p-g.home.pos
-	var high:float=diff.y-17.55-maxf(0,(diff.z-98)*0.079)
-	if f.runway:
-		plaque(436,129,568,76 if g.hints.visible else 43)
-		txt(720,157,"对准跑道 000°    中线 %+.1f m    下沉 %.1f m/s" % [diff.x,-f.vel.y],17,IVORY,bold,1)
-		if g.hints.visible:
-			fit(720,186,540,"%s放轮   %s放襟翼   触地后收油并按住 %s轮刹"%[g.hints.prefix("gear"),g.hints.prefix("flaps"),g.hints.prefix("brake")],16,GOLD,regular,1)
-		return
-	if diff.z>2700 or diff.z<120 or absf(diff.x)>330 or absf(f.heading)>0.64:
-		txt(720,159,"绕到舰尾绿色进场点  /  高度 136 m  ·  向北 000° 对正" if g.hints.visible else "进场点   136 m    /    航向 000°",16,GOOD,bold,1,true)
-		return
-	plaque(445,129,550,76)
-	txt(720,157,"中线 %+.1f m      下滑偏差 %+.1f m      下沉 %.1f m/s" % [diff.x,high,-f.vel.y],17,IVORY,bold,1)
-	var ref_speed:="目标空速 %d km/h" % roundi(f.approach_speed()*3.6)
-	var action:=""
-	if g.hints.visible:
-		action="%s轮   %s襟翼   %s尾钩   %s辅助"%[g.hints.prefix("gear"),g.hints.prefix("flaps"),g.hints.prefix("hook"),g.hints.prefix("ils")]
-	if f.manual_flight:action="进场辅助不可用"
-	if g.guidance:action="辅助接通"+("   ·   "+throttle_key()+" 复飞" if g.hints.visible else "")
-	fit(720,186,525,ref_speed+("   /   "+action if not action.is_empty() else ""),16,GOOD if g.guidance else GOLD,regular,1)
+	var ap=g.approach
+	var gate:Vector3=ap.point()
+	var delta:Vector3=gate-f.p
+	var q:Vector3=f.p-g.home.pos
+	var dz:float=q.z-ap.touch_z()
+	var high:float=q.y-ap.FLOOR-maxf(dz,0.0)*ap.SLOPE
+	var on_path:bool=g.guidance or (dz>0 and dz<ap.LEAD+180 and absf(q.x)<=ap.half_width() and absf(f.heading)<0.46)
+	var status:String=ap.status()
+	var tone:=ALERT if ap.going_around else (GOOD if g.guidance else (GOLD if ap.armed else BLUE))
+	var right:=""
+	var detail:=""
+	if ap.going_around:
+		right="爬升中   %+.1f m/s"%f.vel.y
+		detail="高度 %d m    ·    空速 %d km/h    ·    航向 000°"%[roundi(f.p.y),roundi(f.speed*3.6)]
+	elif on_path:
+		right=("跑道" if f.runway else "甲板")+"   距接地点 "+distance_text(maxf(0,dz))
+		var lateral:="中线" if absf(q.x)<0.5 else ("右偏" if q.x>0 else "左偏")+" %d m"%roundi(absf(q.x))
+		var slope:="下滑线上" if absf(high)<0.5 else ("偏高" if high>0 else "偏低")+" %d m"%roundi(absf(high))
+		detail="%s    ·    %s    ·    下沉 %.1f m/s    ·    目标 %d km/h"%[lateral,slope,-f.vel.y,roundi(f.approach_speed()*3.6)]
+	else:
+		var bearing:=posmod(roundi(rad_to_deg(atan2(delta.x,-delta.z))),360)
+		right="进场门   %03d°   %s"%[bearing,distance_text(delta.length())]
+		detail="高度 136 m    ·    对正 000°    ·    建议 210–250 km/h"
+	if not ap.going_around and not (g.view==1 and g.zoom):
+		if not on_path and not inside(projection(gate)):
+			track(gate,GOOD,"进场门",delta.length(),2)
+		elif dz>ap.LEAD+75 and not g.guidance:
+			approach_gate(gate,ap.half_width(),ap.GATE_HEIGHT,GOOD)
+			var mark:=projection(gate+Vector3.UP*ap.GATE_HEIGHT)
+			if inside(mark) and mark.y>203:
+				txt(mark.x,mark.y-11,"进场门   "+distance_text(delta.length()),15,GOOD,bold,1,true)
+		if on_path or (dz>ap.LEAD and absf(f.heading)<0.62):
+			for range_m in [1220,900,620,400,240,130,55]:
+				if dz<range_m+68:continue
+				var at:Vector3=g.home.pos+Vector3(0,ap.FLOOR+range_m*ap.SLOPE,ap.touch_z()+range_m)
+				approach_gate(at,10.0+range_m*0.027,5.0+range_m*0.010,Color(GOOD,0.74))
+	plaque(455,115,530,55)
+	box(455,115,4,55,tone)
+	fit(473,137,295,status,17,tone,bold)
+	fit(968,137,193,right,15,IVORY,bold,2)
+	fit(720,160,504,detail,15,IVORY,regular,1)
+
+func approach_hint()->String:
+	if not g.hints.visible:return ""
+	var ap=g.approach
+	var button:String=g.hints.key("ils")
+	if ap.going_around:return "爬升后交还操纵"
+	if g.guidance:
+		var off:="" if button.is_empty() else button+" 退出    "
+		return off+"动杆接手    "+g.hints.prefix("throttle_up")+"加油复飞"
+	if ap.armed:
+		return "进入引导门后自动接管"+("" if button.is_empty() else "    "+button+" 取消待命")
+	var missing:=PackedStringArray()
+	if g.f.gear_cmd<1:missing.append(g.hints.prefix("gear")+"放轮")
+	if g.f.flap_cmd<1:missing.append(g.hints.prefix("flaps")+"放襟翼")
+	if not g.f.runway and g.f.hook_cmd<1:missing.append(g.hints.prefix("hook")+"放钩")
+	var manual:="沿引导门下降，保持机翼水平" if missing.is_empty() else "手动   "+"    ".join(missing)
+	return manual+("" if button.is_empty() else "    "+button+" 自动着陆")
 
 # Project world down into the instrument plane. At the vertical the
 # entire dial shows sky or ground, with no arbitrary roll reference.
@@ -897,24 +970,31 @@ func instruments():
 	var tip:=""
 	match f.state:
 		"deck":
+			takeoff()
 			if not g.hints.visible:return
 			var gas:=throttle_key()
 			var source:="推满油门" if gas=="未绑定" else "按住 "+gas+" 推满油门"
-			tip=source+"，"+g.hints.prefix("brake")+"松开轮刹" if f.brakes else "保持全油门，达到离舰速度后自动抬头"
-			if f.runway and not f.brakes: tip="保持全油门，沿跑道加速后自动抬头"
+			if f.brakes:tip=source+"，"+g.hints.prefix("brake")+"松开轮刹"
+			elif f.speed>=f.rotation_speed():tip=g.hints.prefix("pitch_up")+"拉起机头，离地后松杆"
+			else:tip="保持全油门，达到起飞空速后 "+g.hints.prefix("pitch_up")+"拉杆"
 			if f.brakes and not g.practice:
 				var y:=524 if g.view==1 else 624
 				var stores_info:String="机场截击 · 机炮与火箭" if f.runway else g.hints.prefix("loadout")+"挂载 · "+g.loadout_name()
 				fit(720,y,680,stores_info+"    /    "+g.hints.prefix("chart")+("战绩" if g.online!=null and g.online.active else "战术图与友机派遣"),16,IVORY,bold,1,true)
 		"rollout":
-			if g.hints.visible:
+			if g.guidance:
+				tip=g.approach.status()+"   ·   滑跑速度 %.0f km/h"%(f.ground_v*3.6)
+			elif g.hints.visible:
 				tip="收油并按住 "+g.hints.prefix("brake")+"轮刹至停稳" if f.runway else "等待挂索   /   漏索后全油门立即复飞"
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
-		"parked": tip="阻拦完成  /  飞机已停稳"
+		"parked": tip="跑道着陆  /  飞机已停稳" if f.runway else "阻拦完成  /  飞机已停稳"
 		"air":
+			var rel:Vector3=f.p-g.home.pos
+			var landing_zone:bool=f.gear>=0.96 and absf(rel.x)<(f.RUNWAY_HALF_WIDTH if f.runway else 13.0) and absf(rel.z)<(f.RUNWAY_HALF_LENGTH if f.runway else 127.0) and f.vel.y>=-5.7
 			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
-			elif f.p.y<18 and f.vel.y< -1.8: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
+			elif f.p.y<18 and f.vel.y< -1.8 and not landing_zone: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
 			elif g.rear:tip="后视"
+			elif g.navigate and not scope:tip=approach_hint()
 			elif g.hints.visible and g.pointer.active:tip="指向横滚   /   松杆收平   ·   "+g.hints.prefix("mode")+"切换驾驶"
 			elif g.hints.visible and f.since_launch<10 and not g.navigate:
 				tip=g.hints.prefix("gear")+"收轮    "+g.hints.prefix("flaps")+"收襟翼"

@@ -81,6 +81,7 @@ func run():
 				break
 			if f.state=="deck" and f.brakes:g.flight_key(KEY_B)
 			key(KEY_SHIFT,true)
+			if f.state=="deck":key(KEY_W,f.speed>=f.rotation_speed())
 			# Confirm server ammunition through actual trigger/selector events.
 			# Fire over open water before starting the roll, in an empty room.
 			if f.state=="air" and f.p.y>45 and weapons<3:

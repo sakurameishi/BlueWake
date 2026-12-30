@@ -126,9 +126,9 @@ func run():
 	axis.axis_value=-0.18
 	controls.handle(axis)
 	check(editor.modal=="capture","ignore joystick drift")
-	axis.axis_value=-0.91
+	axis.axis_value=0.91
 	controls.handle(axis)
-	check(keys.slot("pitch_up",2)==-202 and editor.modal=="","capture axis direction")
+	check(keys.slot("pitch_up",2)==-203 and editor.modal=="","capture axis direction")
 	click(gamepad)
 	pad(JOY_BUTTON_X)
 	check(editor.modal=="conflict","pad conflict")

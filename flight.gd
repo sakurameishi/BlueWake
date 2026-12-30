@@ -92,6 +92,7 @@ var _arrival := Basis.IDENTITY
 var _settle_age := 2.0
 var _heave_v := 0.0
 var _depart_age := 1.0
+var _bow_drop := false
 var cable := -1
 var touchdown := 0.0
 var timer := 0.0
@@ -114,6 +115,7 @@ var load_g := 1.0
 
 func _reset_stick():
 	manual_flight=false
+	_bow_drop=false
 	track=Basis.IDENTITY
 	stick=Vector2.ZERO
 	load_g=1.0
@@ -214,6 +216,14 @@ func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:flo
 	# The neutral stick trims for +1g, not for holding altitude or bank.
 	var clean:=_free_clean()
 	var command:=1.0+pitch_cmd*(_pull_authority(response,clean) if pitch_cmd>0 else 4.0*tail*clean*response)
+	if _bow_drop:
+		# Without rotation, the wing at deck incidence cannot carry the
+		# whole aircraft. Gravity and actual remaining height set the window.
+		command=minf(command,0.35)
+	elif _depart_age<0.22 and command>1.0:
+		# A preloaded elevator can be fully deflected at rotation. Lift
+		# builds as the nose comes up, while the stick settles to flight trim.
+		command=lerpf(1.0,command,smoothstep(0.0,0.22,_depart_age))
 	var limit:=pow(speed/_one_g_speed(),2.0)*(1.0 if command>=0.0 else 0.62)
 	var separation:=smoothstep(0.02,0.49,(absf(command)-limit)/maxf(0.5,absf(command)))
 	stall=move_toward(stall,separation,d*(2.35 if separation>stall else 1.45))
@@ -514,6 +524,37 @@ func stall_speed() -> float:
 	if manual_flight: return _one_g_speed()*sqrt(maxf(0.15,absf(load_g)/(0.62 if load_g<0 else 1.0)))
 	return (45.8 - 7.4*flaps + 1.5*ammo.torpedo + 0.6*ammo.bomb + 0.11*ammo.rocket) / sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
 
+func rotation_speed()->float:
+	# Airspeed, including carrier headwind. A deck-edge drop must use the
+	# same threshold even if its reduced load has lowered stall_speed().
+	var vs:=_one_g_speed()
+	return maxf(50.0,vs+8.0) if runway else vs+6.0
+
+func _pulling(dive:float)->bool:
+	# Physical elevator input takes priority over a persistent pointer.
+	return dive>0.01 or (is_zero_approx(dive) and not manual_flight and target_p>0.06)
+
+func _depart(rotated:bool):
+	state="air"
+	_depart_age=0.0
+	since_launch=0.0
+	_arrival=body
+	_bow_drop=not rotated
+	if rotated:
+		launches+=1
+		target_p=clampf(maxf(target_p,0.115),0,0.24)
+		pitch=0.04
+		p.y+=0.01
+		if tips!=null and tips.visible:
+			notify(("离地" if runway else "离舰")+"  /  "+tips.prefix("gear")+"收轮   "+tips.prefix("flaps")+"收襟翼   "+tips.prefix("level")+"改平",5)
+	else:
+		# The deck ends here. Preserve the horizontal velocity and wheel
+		# height, then let the ordinary flight and water contact code run.
+		pitch=0.0
+		pitch_rate=0.0
+		notify("滑出舰艏  /  全油门拉起",2.5)
+	vel=forward()*speed
+
 # Keep the full 30–160% gain range useful even with a digital key held.
 # Above the default gain spend the remaining travel on steeper turns.
 func lateral_axis(value:float) -> float:
@@ -657,31 +698,17 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				_sweep_wire(jaw_before,p-_deck_origin+hook_eye())
 			if not runway and state == "rollout" and z < 52 and z0 >= 52: notify("漏索！立即全油门复飞",5.0)
 			if state in ["deck","rollout"]:
-				var rotate:bool
-				if runway:
-					# A runway has no bow or carrier headwind. A touchdown at
-					# approach speed alone must never trigger immediate liftoff.
-					rotate = not brakes and speed>=maxf(50.0,stall_speed()+8) and (state=="deck" or power>=0.85)
-					if z < -RUNWAY_HALF_LENGTH and not rotate:
-						die("冲出跑道")
-						return
-				else:
-					rotate = z < -126 or (speed > stall_speed()+6 and (z < -82 or target_p > 0.06) and (state=="deck" or z < 47))
-					if rotate and speed < stall_speed()+1:
-						die("离舰空速不足，坠入海面")
-						return
-				if rotate:
-					state = "air"
-					launches += 1
-					target_p = clampf(maxf(target_p,0.115),0,0.24)
-					pitch = 0.04
-					_depart_age = 0.0
-					_arrival = body
-					p.y += 0.01
-					vel = forward()*speed
-					since_launch = 0
-					if tips!=null and tips.visible:
-						notify(("离地" if runway else "离舰")+"  /  "+tips.prefix("gear")+"收轮   "+tips.prefix("flaps")+"收襟翼   "+tips.prefix("level")+"改平",5)
+				# Pilot and assisted go-arounds both apply full power.
+				# Allow the hook to pass the last wire before a bolter.
+				var rotate:=_pulling(dive)
+				if was_rolling:
+					rotate=power>=0.85 and (runway or z<47.0)
+				if runway and z < -RUNWAY_HALF_LENGTH:
+					die("冲出跑道")
+				elif not brakes and rotate and speed>=rotation_speed():
+					_depart(true)
+				elif not runway and z < -127.0:
+					_depart(false)
 		elif state == "wire":
 			ground_v = move_toward(ground_v,0,19.0*d)
 			p.z -= ground_v*d
@@ -712,6 +739,11 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	_depart_age += d
 	strut = strut.move_toward(Vector3.ZERO,d*1.6)
 	_roll_wheels(d,0.0)
+	if _bow_drop and speed>=rotation_speed() and _pulling(dive):
+		# Restore lift without resetting altitude, path angle or velocity.
+		_bow_drop=false
+		launches+=1
+		message_time=0.0
 	if manual_flight:
 		_free_step(d,turn,rudder,dive,thrust,drag,airbrake)
 	else:
@@ -731,6 +763,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		# Elevator authority and acceleration remain bounded, even with high input gain.
 		var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
 		var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
+		if _bow_drop: command=minf(command,-0.65*9.81/maxf(speed,12.0))
 		pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))
 		pitch=clampf(pitch+(pitch_rate-yaw_rate*sin(bank))*d,-1.28,1.25)
 		# Induced drag rises with the square of the load factor (n² - 1 = tan² bank).
@@ -780,7 +813,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				ground_v = maxf(0, home.vel.z-vel.z)
 				brakes = runway and airbrake
 				_ride(elapsed,ground_v)
-				if runway: notify("接地后按住轮刹，停稳换机",5.0)
+				if runway: notify("接地  /  自动刹车，停稳换机" if auto_trim else "接地后按住轮刹，停稳换机",5.0)
 				elif hook < 0.985 or hp.hook<=0.12 or loc.z<54: notify("漏索！立即全油门复飞",5.0)
 			return
 	if p.y <= 1.35: die("撞入海面")

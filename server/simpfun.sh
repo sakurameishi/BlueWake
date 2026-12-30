@@ -13,7 +13,7 @@ if [ -f startup.log ]; then mv -f startup.log startup.previous.log; fi
 : > startup.log
 notice() { printf '%s\n' "$*" | tee -a startup.log; }
 fail() { notice "BLUE WAKE ERROR  $*"; exit 1; }
-notice "Blue Wake 0.13.0-test.1 | $(date -u '+%F %T UTC') | $(uname -sm)"
+notice "Blue Wake 0.14.0-test.1 | $(date -u '+%F %T UTC') | $(uname -sm)"
 case "$(uname -m)" in x86_64|amd64) ;; *) fail "An x86_64 Linux runtime is required";; esac
 if command -v getconf >/dev/null 2>&1; then
     notice "System: $(getconf GNU_LIBC_VERSION 2>/dev/null || echo unknown)"
@@ -47,7 +47,7 @@ case "$BLUEWAKE_PASSWORD" in *[[:cntrl:]]*) fail "Invalid character in room.key"
 (set -C; : > join-info.log) || fail "Cannot create join-info.log"
 chmod 600 join-info.log || fail "Cannot protect join-info.log"
 {
-    printf '%s\n' '碧海归航 0.13.0-test.1 · 简幻欢联机信息（请勿公开终端截图或此文件）'
+    printf '%s\n' '碧海归航 0.14.0-test.1 · 简幻欢联机信息（请勿公开终端截图或此文件）'
     printf '服务器地址  play.simpfun.cn:%s\n' "$port"
     printf '服务器密码  %s\n' "$BLUEWAKE_PASSWORD"
     printf '%s\n' '1. 等待终端显示 BLUE WAKE READY，在同版本客户端的机库按 8 打开联机对战。'

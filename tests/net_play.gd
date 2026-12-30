@@ -46,11 +46,12 @@ func run():
 					break
 				continue
 			if g.f.state=="deck" and g.f.brakes: g.flight_key(KEY_B)
-			g.f.target_p=0.15
+			g.f.target_p=0.15 if g.f.state=="air" else 0.0
+			var pull:=0.8 if g.f.state=="deck" and g.f.speed>=g.f.rotation_speed() else 0.0
 			if g.f.state=="air":
 				flew=true
 				if g.f.ammo.gun<(480 if j==0 else 720): fired=true
-			net.tick(1.0/60,1,0,0,0,true,false,flew,false)
+			net.tick(1.0/60,1,0,0,pull,true,false,flew,false)
 			g.look(1.0/60)
 			g.ui.queue_redraw()
 			g.sound.field(g,1.0/60)

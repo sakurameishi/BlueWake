@@ -62,6 +62,7 @@ var support_ordered := false
 var practice := false
 var combat := false
 var guidance := false
+var approach
 var navigate := false
 var zoom := false
 var view := 0
@@ -88,6 +89,7 @@ var cable_geo:ImmediateMesh
 var cable_mat:StandardMaterial3D
 
 func _ready():
+	approach=preload("res://approach.gd").new(self)
 	seed(194503)
 	hints=preload("res://hint_policy.gd").new(self)
 	drive=preload("res://direct_flight.gd").new(self)
@@ -139,6 +141,7 @@ func flip_side():
 	pilot.cursor=last
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	approach.reset()
 	pilot.close_aim()
 	pointer.reset()
 	drive.reset(not keys.classic and not drill and not menu)
@@ -207,7 +210,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 		f.p += Vector3(44,12,0)
 		f.hook=0
 		f.hook_cmd=0
-		f.notify("训练  /  "+hints.prefix("hook")+"放尾钩，向左修正或用 "+hints.prefix("ils")+"进场辅助",8)
+		f.notify("训练  /  "+hints.prefix("ils")+"自动着陆，或手动放钩向左修正",8)
 	aircraft=Frame.new()
 	world.add_child(aircraft)
 	aircraft.build("player",japanese)
@@ -404,6 +407,7 @@ func finish_crash():
 	_debrief("reserve" if reserves>0 and not f.mission_failed else "lost")
 
 func replace_aircraft():
+	approach.reset()
 	pointer.reset()
 	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
 	reserves-=1
@@ -436,6 +440,7 @@ func replace_aircraft():
 	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else "战斗继续，另有一架备用。"))
 
 func _finish_service():
+	approach.reset()
 	pointer.reset()
 	drive.reset(not keys.classic)
 	# Keep the battle, pilot credit, remaining lives and old projectiles.
@@ -549,6 +554,11 @@ func flight_key(key:int):
 			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
 		return
 	if key in [KEY_V,KEY_C]:pilot.close_aim()
+	if key==KEY_N and (approach.armed or guidance):
+		approach.cancel()
+	elif guidance and key in [KEY_R,KEY_X,KEY_G,KEY_H,KEY_F,KEY_TAB]:
+		approach.cancel()
+		if key==KEY_R and drive.active:return
 	if key==KEY_R:
 		drive.toggle()
 		return
@@ -559,7 +569,7 @@ func flight_key(key:int):
 			drive.level()
 		else:pointer.level()
 		return
-	if online!=null and online.active and not (key==KEY_L and f.manual_flight) and online.command(key): return
+	if online!=null and online.active and online.command(key): return
 	if key in [KEY_1,KEY_2] or (key==KEY_3 and land==null): cockpit.sight.gun=false
 	match key:
 		KEY_0: cockpit.sight.gun=true
@@ -587,53 +597,13 @@ func flight_key(key:int):
 		_: f.operate(key,home)
 
 func toggle_ils():
-	if f.manual_flight:
-		f.notify("手飞时无法接通进场辅助，请先恢复指向飞行",2.5)
-		return
-	if guidance:
-		guidance=false
-		f.notify("已交还手动操纵")
-		return
-	var q:Vector3 = f.p-home.pos
-	if f.state!="air" or q.z<300 or q.z>2700 or absf(q.x)>minf(260,q.z*0.12) or absf(f.heading)>0.46 or absf(f.p.y-17.55-(q.z-98)*0.079)>55 or f.speed<43 or f.speed>86:
-		f.notify("进场辅助  /  从舰尾 0.3–2.7 km 向北对正，空速 155–310 km/h",5)
-		return
-	if f.gear_cmd!=1 or f.flap_cmd!=1 or f.hook_cmd!=1:
-		f.notify("进场前放下 "+hints.prefix("gear")+"起落架、"+hints.prefix("flaps")+"襟翼和 "+hints.prefix("hook")+"尾钩",4)
-		return
-	ops.assisted=true
-	guidance=true
-	navigate=true
-	selected=home
-	f.notify("进场辅助接通"+("  /  "+hints.prefix("ils")+"交还操纵 · "+hints.prefix("throttle_up")+"复飞" if hints.visible else ""))
+	approach.toggle()
 
-func assist(_d:float):
-	var q:Vector3 = f.p-home.pos
-	var distance:=maxf(q.z-98.0,5)
-	var relative_speed:float = maxf(1,-f.vel.z+home.vel.z)
-	var time:float = maxf(1.0,distance/relative_speed)
-	var aim:float = clampf(-q.x*1.75/maxf(120,distance),-0.24,0.24)
-	f.target_h=aim
-	# Below the glide path after a slow damaged turn, recover speed first,
-	# then permit a shallow climb. The same final wave-off limits still apply.
-	var height:float = f.p.y-17.55
-	var climb_limit := 2.5 * smoothstep(0.0,5.0,f.speed-f.stall_speed())
-	var sink := clampf(height/time + (height-0.079*distance)*0.12,-climb_limit,6.7)
-	f.target_p=-asin(sink/maxf(42.0,f.speed))+clampf((1-f.hp.tail)*0.043/(2.15*maxf(f.hp.tail,0.1)),0,0.075)
-	var feed:float = 0.24 + (f.ammo.torpedo-1)*0.022 + (f.ammo.bomb-2)*0.008 + (f.ammo.rocket-8)*0.0012
-	var speed_ref:float=f.approach_speed()
-	feed+=(2-f.hp.left-f.hp.right)*0.23+(speed_ref-51.0)*0.006
-	feed/=maxf(0.35,0.23+0.77*f.hp.engine)
-	f.power=clampf(feed+(speed_ref-f.speed)*0.085,0,1)
-	if q.z<270 and (absf(q.x)>9 or absf(f.bank)>0.28 or f.speed>62 or f.speed<44 or absf(f.p.y-17.55-0.079*distance)>10):
-		wave_off()
+func assist(d:float):
+	approach.update(d)
 
 func wave_off():
-	guidance=false
-	f.target_p=0.17
-	f.power=1
-	f.target_h=0
-	f.notify("进场不稳  /  全油门复飞",4)
+	approach.wave_off()
 
 func _physics_process(d:float):
 	if sim_only: return
@@ -675,7 +645,15 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 		wreckage.step(d,fx)
 		fx.step(d,ships,cam.position)
 		return
-	if guidance: assist(d)
+	if guidance or approach.armed:
+		assist(d)
+		if guidance:
+			throttle=0
+			turn=0
+			rudder=0
+			dive=0
+			boost=false
+			braking=approach.wheel_brake()
 	if f.launches>0 and not practice and not combat:
 		combat=true
 		raids.start(self)
@@ -695,7 +673,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	var contact:=[]
 	var before:String = f.state
 	f.step(d,home,throttle,turn,rudder,dive,boost,braking,guidance)
-	if before=="air" and f.state!="air": guidance=false
+	if guidance or approach.armed:approach.after_step()
 	if before=="service" and f.state=="deck": _finish_service()
 	if before!="air" and f.state=="air" and not practice and not ops.done:
 		navigate=false

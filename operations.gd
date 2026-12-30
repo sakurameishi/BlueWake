@@ -21,9 +21,9 @@ const HINT := {
 	"escort":"跟紧蓝色双菱形，或派护航队领航。",
 	"recon":"飞入搜索区或派侦察机，确认航母后再攻击。",
 	"fleet":"可直袭每支编队的旗舰。先命中或下令，舰炮将协同攻击。",
-	"training":"放下尾钩，沿下滑线进场。挂索停稳即评分。"
+	"training":"沿引导门手动着舰，或开启自动着陆。"
 }
-const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"六架轰炸机全部撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"未使用进场辅助"}
+const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"六架轰炸机全部撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"全程手动着舰"}
 var g
 var id:String
 var title:String
@@ -80,7 +80,8 @@ func _init(game, code:String):
 
 func briefing_hint(code:String)->String:
 	if code=="training":
-		return "%s 放尾钩，%s 接通进场辅助。挂索停稳即评分。"%[g.keys.hint("hook"),g.keys.hint("ils")]
+		var cap:String=g.keys.hint("ils")
+		return "沿引导门手动着舰，或按 %s 自动着陆。"%cap if cap!="未绑定" else HINT[code]
 	var order:int={"strike":4,"defend":1,"escort":2,"recon":3}.get(code,0)
 	var cap:String=g.hints.command(order) if order>0 else (g.hints.key("chart") if code=="iwo" else "")
 	return HINT[code]+("   "+cap if not cap.is_empty() else "")

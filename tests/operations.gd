@@ -114,9 +114,10 @@ func sortie(op:String):
 			f.target_h=atan2(aim.x-rel.x,rel.z-aim.z)
 			f.target_p=clampf((aim.y-f.p.y)*0.003,-0.15,0.13)
 			if leg==3 and absf(f.heading)<0.32 and absf(rel.x)<185 and rel.z<2520:
-				g.toggle_ils()
+				if not g.approach.armed:g.toggle_ils()
 				if g.guidance: leg=4
-		g.simulate(DT,0,0,0,0,false,brake)
+		var pull:=0.8 if f.state=="deck" and rel.z-f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,0,0,0,pull,false,brake)
 		if g.mode=="victory": g.choose(1)
 		if g.f.state=="wire": caught=true
 		if i%50==0:

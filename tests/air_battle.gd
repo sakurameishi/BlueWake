@@ -42,7 +42,8 @@ func fleet_air():
 				f.target_h=wrapf(f.heading+0.86,-PI,PI)
 				f.power=0.69
 				f.target_p=clampf((280-f.p.y)*0.002,-0.1,0.18)
-		g.simulate(DT)
+		var pull:=0.8 if f.state=="deck" and f.p.z-g.home.pos.z-f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,0,0,0,pull)
 		if g.mode!="flying": break
 		var n:=0
 		for a in g.planes:

@@ -94,7 +94,8 @@ func launch():
 	g.flight_key(KEY_B)
 	var sampled:=false
 	for tick in 720:
-		g.simulate(DT,0,0,0,0,true)
+		var pull:=0.8 if f.speed>=f.rotation_speed() else 0.0
+		g.simulate(DT,0,0,0,pull,true)
 		if f.state!="deck": break
 		if not sampled and f.ground_v>18:
 			sampled=true

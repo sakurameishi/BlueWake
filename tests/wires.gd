@@ -91,7 +91,8 @@ func takeoff():
 	var stowed:=correct_set(-1,false)
 	g.flight_key(KEY_B)
 	for i in 720:
-		g.simulate(DT,0,0,0,0,true)
+		var pull:=0.8 if f.p.z-g.home.pos.z-f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,0,0,0,pull,true)
 		stowed=stowed and correct_set(-1,false)
 		if f.state!="deck": break
 	check(stowed and f.state=="air" and f.cable==-1 and f.p.z<g.home.pos.z,"launch with pendants below deck")
@@ -131,11 +132,9 @@ func arrest(training:bool):
 	var f=g.f
 	var label:="training " if training else "combat "
 	if training:
-		g.flight_key(KEY_L)
 		check(not g.guidance and f.hook_cmd==0 and correct_set(-1,true),"training approach rigged even with hook up")
-		g.flight_key(KEY_H)
 		g.flight_key(KEY_L)
-		check(g.guidance,"approach director engaged")
+		check(g.guidance and f.hook_cmd==1,"approach director engaged")
 	else:
 		# Join a straight, unassisted final on the active combat map.
 		f.respot(g.home,true)

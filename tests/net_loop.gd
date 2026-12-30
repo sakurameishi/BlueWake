@@ -40,7 +40,8 @@ func run():
 			if i==4: continue
 			var a=state.planes[link.slot-1]
 			var airborne:bool=a.s=="air"
-			var c:=[0,0,a.gen,0.0,0.14,1.0,0,0,0,1,0,0 if airborne else 1,0 if airborne else 1,0,0,0,1,0,1 if i>=2 else 0,1,0]
+			var pull:=0.8 if a.s=="deck" and a.spd>=5000 else 0.0
+			var c:=[0,0,a.gen,0.0,0.14 if airborne else 0.0,1.0,0,0,pull,1,0,0 if airborne else 1,0 if airborne else 1,0,0,0,1,0,1 if i>=2 else 0,1,0]
 			# One extended controller and one classic 21-field controller
 			# share each arena. Check the other client's view of the roll.
 			if i%2==0:

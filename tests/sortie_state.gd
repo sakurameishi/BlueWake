@@ -71,7 +71,8 @@ func reserves():
 		else:
 			g.flight_key(KEY_B)
 			for tick in 650:
-				g.simulate(DT,0,0,0,0,true)
+				var pull:=0.8 if g.f.speed>=g.f.rotation_speed() else 0.0
+				g.simulate(DT,0,0,0,pull,true)
 				if g.f.state=="air": break
 			check(g.mode=="flying" and g.f.state=="air","replacement launches normally")
 		check(g.reserves==2-i,"correct remaining count")

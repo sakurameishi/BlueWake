@@ -221,7 +221,7 @@ func sortie(code:String)->bool:
 						g.flight_key(KEY_H)
 				point_at(atan2(aim.x-rel.x,rel.z-aim.z),aim.y)
 				if leg==FINAL and absf(f.heading)<0.34 and absf(rel.x)<150 and rel.z<2530:
-					g.flight_key(KEY_L)
+					if not g.approach.armed:g.flight_key(KEY_L)
 					if g.guidance: leg=APPROACH
 		var power:=clampf((0.45+0.085*(speed-f.speed))/maxf(0.35,0.23+0.77*f.hp.engine),0,1)
 		var throttle:=clampf((power-f.power)*6,-1,1) if not g.guidance else 0.0
@@ -232,7 +232,8 @@ func sortie(code:String)->bool:
 		var stride:=1
 		if not full_rate and leg in [LOITER,RETURN,DOWNWIND,BASE]:
 			stride=6 if tick%6==0 else 6-tick%6
-		g.simulate(DT*stride,throttle,0,0,0,f.state=="deck",brake)
+		var pull:=0.8 if f.state=="deck" and rel.z-f.ground_v*DT*stride < -82.0 else 0.0
+		g.simulate(DT*stride,throttle,0,0,pull,f.state=="deck",brake)
 		tick+=stride
 		if g.mode=="crash":
 			var battle=g.land

@@ -199,7 +199,7 @@ func run():
 	f.operate(KEY_B,home)
 	for i in 800:
 		if f.state=="air":break
-		fly()
+		fly(0.0,0.8 if f.speed>=f.rotation_speed() else 0.0)
 	check(f.state=="air" and not f.manual_flight,"engage only after liftoff")
 	var previous:String=f.message
 	fly()

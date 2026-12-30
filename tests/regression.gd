@@ -78,7 +78,9 @@ func test_deck():
 	for i in 120: game.simulate(STEP,0,0,0,0,true)
 	check(f.brakes and f.ground_v==0 and is_equal_approx((f.p-game.home.pos).z,107.0),"Held on moving deck")
 	f.operate(KEY_B,game.home)
-	for i in 600: game.simulate(STEP,0,0,0,0,true)
+	for i in 600:
+		var pull:=0.8 if f.state=="deck" and f.p.z-game.home.pos.z-f.ground_v*STEP < -82.0 else 0.0
+		game.simulate(STEP,0,0,0,pull,true)
 	check(f.state=="air" and f.speed>53 and f.p.y>20,"Deck launch")
 	f.operate(KEY_G,game.home)
 	f.operate(KEY_F,game.home)
@@ -288,7 +290,9 @@ func test_controls():
 	press(KEY_T)
 	check(game.practice and game.mode=="flying" and game.f.hook_cmd==0,"T enters offset approach with hook retracted")
 	press(KEY_L)
-	check(not game.guidance,"Approach assist requires a selected hook")
+	check(game.guidance and game.f.hook_cmd==1,"Approach assist selects the hook")
+	press(KEY_L)
+	check(not game.guidance and not game.approach.armed,"Second press releases control")
 	press(KEY_F3)
 	check(game.low_spec and game.get_viewport().msaa_3d==Viewport.MSAA_DISABLED,"Reduced graphics setting")
 	press(KEY_F3)
@@ -301,7 +305,7 @@ func test_controls():
 	press(KEY_ESCAPE)
 	press(KEY_H)
 	press(KEY_L)
-	check(game.guidance and game.f.hook_cmd==1,"H and L arm recovery")
+	check(game.guidance and game.f.hook_cmd==1,"L restores recovery configuration")
 	for i in 2800:
 		game.simulate(STEP)
 		if i%30==0:

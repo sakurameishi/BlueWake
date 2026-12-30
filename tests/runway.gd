@@ -56,7 +56,8 @@ func departure(jp:bool):
 	check(f.brakes and f.p==start and f.ground_v==0,"locked brakes")
 	f.operate(KEY_B,base)
 	for i in 960:
-		fly(f,true)
+		var pull:=0.8 if f.speed>=f.rotation_speed() else 0.0
+		f.step(DT,base,0,0,0,pull,true,false)
 		if f.state!="deck": break
 	check(f.state=="air" and f.launches==1 and f.speed>=50 and start.z-f.p.z>100 and f.p.z>base.pos.z-630,"accelerate down the runway before rotation")
 	for i in 180: fly(f,true)

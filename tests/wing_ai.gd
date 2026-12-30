@@ -151,7 +151,8 @@ func launch():
 	g.f.power=1.0
 	g.f.operate(KEY_B,g.home)
 	for k in 720:
-		g.simulate(DT)
+		var pull:=0.8 if g.f.state=="deck" and g.f.p.z-g.home.pos.z-g.f.ground_v*DT < -82.0 else 0.0
+		g.simulate(DT,0,0,0,pull)
 		if g.f.state=="air" and g.f.since_launch>0: break
 	check(g.combat and g.f.state=="air" and not g.wing.player_in_pattern(),"departure is not a recovery")
 
