@@ -97,7 +97,7 @@ func _safety(team:int):
 	var l=g.land
 	for u in l.units: u.dead=true
 	for a in g.allies+g.planes: a.gone=true
-	var p:Vector3=l.point(120,165)
+	var p:Vector3=l.point(462,165)
 	var a=_aircraft(team,true,p+Vector3(0,203,550))
 	var enemy=l.spawn("tank",g.japanese==(team==1),p,PI)
 	var friendly=l.spawn("rifle",not enemy.us,p+Vector3.RIGHT*45,0)
@@ -124,14 +124,14 @@ func _safety(team:int):
 	l.phase=l.zones.size()
 	wing.cas.guide(wing,g,D,team)
 	check(wing.cas.done and wing.cas.target==null,"no ground attacks after victory")
-	l.phase=1
+	l.phase=4
 
 func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
 	g.restart(false,false,"iwo")
-	g.land.phase=1
+	g.land.phase=4
 	g.combat=true
 	for team in [1,2]:
 		_flight(team,true)

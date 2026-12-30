@@ -24,7 +24,7 @@ func _choose(a,g,team:int):
 	var choice=null
 	var group:Array=g.allies if team==1 else g.planes
 	var center:Vector3=g.land.zones[_sector]
-	for u in g.land.units:
+	for u in g.land._near(center,485):
 		if u.dead or u.friendly==(team==1) or u.kind=="landing": continue
 		# Automatic flights suppress air defences first. A pilot can call
 		# a dedicated strike on the map to go after the armoured column.
@@ -158,7 +158,9 @@ func guide(a,g,d:float,team:int)->Vector3:
 		_out-=d
 		if _out<=0.0 and _finish: done=true
 		return _climb(a)
-	if _sector!=g.land.phase:
+	# Stay committed once rolling onto a target. A radio request from
+	# another front should not pull the pilot across the island mid-dive.
+	if _sector!=g.land.phase and (target==null or _sector<0):
 		_sector=g.land.phase
 		target=null
 		_search=0

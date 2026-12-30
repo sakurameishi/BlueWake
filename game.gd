@@ -9,6 +9,7 @@ const Surface=preload("res://surface.gd")
 var fleet
 var raids
 var land
+var field
 const IslandOps=preload("res://island_ops.gd")
 const Sea=preload("res://seascape.gd")
 const Effects=preload("res://effects.gd")
@@ -130,6 +131,11 @@ func _ready():
 func carrier_name()->String:
 	return "朝凪号" if japanese else "曙光号"
 
+func landing_base():
+	# The moving carrier remains headquarters even when we are flying
+	# circuits from an island. Only wheel and approach references change.
+	return field if field!=null and f.runway else home
+
 func record_id(id:String)->String:
 	return "jp_"+id if japanese else id
 
@@ -153,6 +159,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	sound.reset_scene()
 	ambience.reset()
 	if world!=null: world.free()
+	field=null
 	land=null
 	world = Node3D.new()
 	add_child(world)
@@ -205,6 +212,8 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 		online.build_scene()
 	else:
 		ops.deploy()
+		if land!=null:
+			field=preload("res://island_airfield.gd").new(self)
 		selected=ops.recommended()
 	if drill:
 		f.p += Vector3(44,12,0)
@@ -241,11 +250,29 @@ func add_ship(k:String,ally:bool,pos:Vector3,angle:float):
 	return ship
 
 func new_enemy(k:String,pos:Vector3,yaw:float,side:float,from_deck:=false):
-	var m=Frame.new()
-	world.add_child(m)
+	# In a long island campaign do not retain a new scene for every
+	# replacement. Keep live targets and their stable contact slots intact.
+	var slot:=-1
+	if land!=null:
+		for i in planes.size():
+			var old=planes[i]
+			if not old.gone or old==selected or old.deck_launch!=from_deck:continue
+			if not from_deck and old.kind!=k:continue
+			slot=i
+			break
+	var m
+	if slot>=0:
+		m=planes[slot].model
+		m.visible=true
+		for a in allies:
+			if a.intercept_id==slot:a.intercept_id=-1
+	else:
+		m=Frame.new()
+		world.add_child(m)
 	var enemy=Enemy.new()
-	enemy.setup(m,k,pos,yaw,side,japanese,from_deck)
-	planes.append(enemy)
+	enemy.setup(m,k,pos,yaw,side,japanese,from_deck,slot>=0)
+	if slot>=0:planes[slot]=enemy
+	else:planes.append(enemy)
 	return enemy
 
 func ship_down(ship):
@@ -310,6 +337,9 @@ func loadout_name()->String:
 
 func change_loadout():
 	if practice: return
+	if field!=null and f.runway and not field.usable():
+		f.notify("机场无法补给  /  "+field.status(),3)
+		return
 	if f.state!="deck" or not f.brakes or f.ground_v>0.1:
 		f.notify("只可在起飞位停稳并拉起轮刹后更换挂载。")
 		return
@@ -417,6 +447,9 @@ func replace_aircraft():
 	sound.reset_scene()
 	ambience.reset()
 	crash=Aftermath.new(self)
+	if field!=null:
+		field.carrier_only=false
+		f.runway=false
 	f.respot(home)
 	f.reason=""
 	f.timer=0
@@ -474,7 +507,7 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 			_debrief("clear")
 		return
 	if not ops.done:
-		if f.state=="parked" and f.begin_service(home):
+		if f.state=="parked" and f.begin_service(landing_base()):
 			guidance=false
 			guns_safe=true
 		return
@@ -580,7 +613,11 @@ func flight_key(key:int):
 		KEY_O: open_chart()
 		KEY_J: change_loadout()
 		KEY_N:
-			navigate=not navigate
+			if field!=null and f.state=="air":
+				navigate=not navigate or f.runway
+				field.carrier_only=navigate
+				if navigate:f.runway=false
+			else:navigate=not navigate
 			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
 		KEY_C: zoom=not zoom
@@ -597,6 +634,7 @@ func flight_key(key:int):
 		_: f.operate(key,home)
 
 func toggle_ils():
+	if field!=null and not approach.armed and not guidance:field.select_base()
 	approach.toggle()
 
 func assist(d:float):
@@ -635,6 +673,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	frames+=1
 	t+=d
 	seconds+=d
+	if field!=null:field.step(d)
 	if mode=="crash":
 		if fleet!=null and combat: fleet.step(d)
 		if land!=null and combat: land.step(d)
@@ -672,7 +711,7 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	var old:Vector3=f.p
 	var contact:=[]
 	var before:String = f.state
-	f.step(d,home,throttle,turn,rudder,dive,boost,braking,guidance)
+	f.step(d,landing_base(),throttle,turn,rudder,dive,boost,braking,guidance)
 	if guidance or approach.armed:approach.after_step()
 	if before=="service" and f.state=="deck": _finish_service()
 	if before!="air" and f.state=="air" and not practice and not ops.done:
@@ -712,7 +751,7 @@ func sync_model():
 	_sync_wires()
 
 func _sync_wires():
-	if f.runway: return
+	if f.runway and field==null: return
 	var lift:=0.0
 	var pull:=0.0
 	match f.state:
@@ -726,6 +765,9 @@ func _sync_wires():
 		"service":
 			pull=smoothstep(Flight.SERVICE_UNHOOK,Flight.SERVICE_TIME,f.timer)
 			lift=smoothstep(Flight.SERVICE_FLAT,Flight.SERVICE_UNHOOK,f.timer)
+	if f.runway:
+		lift=0
+		pull=0
 	var engaged:int=f.cable if pull>0.0 else -1
 	var guest:=false
 	if engaged<0 and not practice:

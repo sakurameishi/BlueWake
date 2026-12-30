@@ -4,8 +4,8 @@ const IDS := ["strike","defend","escort","recon","fleet"]
 const LAND := ["iwo","okinawa"]
 const NAMES := {"iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
-	"iwo":"攻占黑沙滩、元山机场和北部高地",
-	"okinawa":"攻占西岸村庄、谷地公路和首里山脊",
+	"iwo":"支援三路登陆，夺取元山机场和全岛九处据点",
+	"okinawa":"支援地面部队突破首里防线，夺取全岛九处据点",
 	"strike":"突破三支编队，击沉来援航母",
 	"defend":"拦截八波空袭，守住母舰",
 	"escort":"护送三批轰炸机，每批护回一架",
@@ -14,7 +14,7 @@ const BRIEF := {
 	"training":"修正航迹，挂住阻拦索并停稳"
 }
 const HINT := {
-	"iwo":"打开陆战图指挥装甲推进，呼叫舰炮开路。",
+	"iwo":"优先打掉滩头高炮和反击装甲，掩护步兵推进。",
 	"okinawa":"房屋和石墙会阻挡射击。炸开缺口，改变地面交火。",
 	"strike":"击沉航母后拦截反击，可派机接力轰炸。",
 	"defend":"亲自截击或派遣巡逻队，注意低空雷击机。",

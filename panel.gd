@@ -201,10 +201,10 @@ func hangar():
 	var brief:String=Ops.BRIEF[code]
 	var note:="起落架和襟翼已放下。自动着陆会放钩，手动着舰需自行放钩。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
 	if code in Ops.LAND:
-		note="约 12–16 分钟，3 架飞机。亲自打击敌军或指挥地面部队推进。"
+		note="限时 32 分钟，3 架飞机。占稳九区 90 秒，防止敌军反扑。"
 		if g.japanese:
-			brief="分区防守"+Ops.NAMES[code]+"，战役结束时至少守住一处阵地"
-			note="约 12–16 分钟，3 架飞机。一处失守可转移到下一处，三处全失则战败。"
+			brief="支援"+Ops.NAMES[code]+"守军，掩护反攻，夺回机场"
+			note="限时 32 分钟，3 架飞机。阻止美军占稳九区，守住最后据点。"
 	if hovered==11:
 		brief="航母决战或机场空战，双方各四架，AI 补位"
 		note="输入服务器地址和房间口令加入。"
@@ -335,7 +335,7 @@ func result():
 	if offer:
 		var outcome:="战果已保存"
 		if g.land!=null:
-			outcome=("守住 %d 处，失守 %d 处"%[g.land.results.count("held"),g.land.results.count("lost")]) if g.japanese else "已攻占全部三处据点"
+			outcome=("守住 %d 处，失守 %d 处"%[g.land.results.count("held"),g.land.results.count("lost")]) if g.japanese else "已控制全岛九处据点"
 		fit(720,301,646,outcome+"。可直接结算，或继续飞回母舰。",18,IVORY,regular,1)
 		txt(720,332,"挂索停稳且接地下沉率不超过 3.8 m/s，可再获一星。",16,GOLD,regular,1)
 	elif win:
@@ -407,6 +407,13 @@ func radar():
 		var dp:=mid+(Vector2(dest.x,dest.z).rotated(-f.heading)*90/op_range).limit_length(90)
 		gem(dp,6,GOOD)
 	if g.land!=null and not g.ops.done:
+		for i in g.land.zones.size():
+			var rel:Vector3=g.land.zones[i]-f.p
+			var pin:=Vector2(rel.x,rel.z).rotated(-f.heading)*90/op_range
+			if pin.length()<87:
+				var tone:=BLUE if g.land.owners[i]!=g.japanese else ALERT
+				if i==4:box(mid.x+pin.x-4,mid.y+pin.y-4,8,8,tone)
+				else:draw_circle(mid+pin,3,tone)
 		var goal:Vector3=g.land.locked-f.p
 		var land_mark:=Vector2(goal.x,goal.z).rotated(-f.heading)*90/op_range
 		gem(mid+land_mark.limit_length(89),7,GOLD,2.4)
@@ -541,13 +548,14 @@ func status_panel():
 	if not g.practice:
 		var stock:="已获胜" if g.ops.stars>0 else ("备用机 × %d"%g.reserves if g.reserves>0 else "最后一架")
 		txt(260,56,stock,15,GOOD if g.ops.stars>0 else (IVORY if g.reserves>0 else ALERT),bold,2)
-	txt(350,56,"%02d:%02d" % [int(g.seconds/60),int(g.seconds)%60],17,DIM,digits,2)
+	var shown:=int(g.seconds)
+	txt(350,56,"%02d:%02d" % [int(shown/60),shown%60],17,GOLD if g.land!=null else DIM,digits,2)
 	var objective:String=g.ops.objective()
 	fit(53,85,302,objective,17,IVORY,bold)
 	var score:="击落 %02d   合计击沉 %02d"%[f.aces,w.sinks]
 	if g.land!=null:
-		var secured:String="守住 %d"%g.land.results.count("held") if g.japanese else "已占 %d"%g.land.results.count("taken")
-		score=secured+"   击毁 %02d   破坏 %03d"%[g.land.knocked_out,g.land.broken]
+		var secured:String="我方 %d/9"%g.land.owners.count(not g.japanese)
+		score=secured+"   歼敌 %02d   易手 %d"%[g.land.knocked_out,g.land.flips]
 	var shortcut:String=g.hints.key("pause" if g.practice else "chart")
 	if not shortcut.is_empty():
 		score+="   /   "+shortcut+(" 操纵指南" if g.practice else (" 陆战图" if g.land!=null else " 战术图"))
@@ -567,6 +575,17 @@ func status_panel():
 			plaque(32,172,width,42)
 			box(32,172,3,42,ALERT if "警报" in msg or "鱼雷" in msg else BLUE)
 			fit(47,199,width-30,msg,sz,IVORY)
+	if g.field!=null and not g.ops.done:
+		var base_color:=GOOD if g.field.usable() else (GOLD if not g.field.operational() else ALERT)
+		plaque(32,220,337,32)
+		box(32,220,3,32,base_color)
+		fit(48,242,306,g.field.label+"   /   "+g.field.status(),15,base_color,bold)
+	if g.field!=null and o==g.home and f.runway:
+		plaque(1100,28,305,84)
+		txt(1117,56,g.field.label,17,BLUE,bold)
+		txt(1387,56,distance_text(f.p.distance_to(g.field.center)),16,IVORY,digits,2)
+		fit(1117,95,266,g.field.status(),16,IVORY,bold)
+		return
 	if not g.ops.visible_target(o): return
 	if g.land!=null and o==g.land:
 		plaque(1100,28,305,108 if g.hints.visible else 83)
@@ -647,7 +666,7 @@ func markers():
 	if g.land!=null and not g.ops.done and not g.navigate:
 		var at:Vector3=g.land.locked
 		track(at,GOLD,g.land.sector() if not g.land.pending else "标定点",f.p.distance_to(at),2)
-		for ground in g.land.units:
+		for ground in g.land._near(f.p,1050):
 			if ground.dead or ground.kind=="rifle" or ground.pos.distance_to(f.p)>1050: continue
 			var screen:=projection(ground.aim_point())
 			if not inside(screen): continue
@@ -657,6 +676,10 @@ func markers():
 		var ship:bool=o in g.ships
 		if not g.ops.visible_target(o): continue
 		var distance:float = f.p.distance_to(o.pos)
+		if o==g.home and f.runway and g.field!=null:
+			var range_m:float=f.p.distance_to(g.field.center)
+			if range_m>210:track(g.field.center,BLUE,g.field.label,range_m,2)
+			continue
 		if o==g.home and distance<200: continue
 		if o!=g.selected and distance>5500: continue
 		var c:=BLUE if ship and o.friendly else ALERT
@@ -781,7 +804,7 @@ func takeoff():
 	var f=g.f
 	var rotate:float=f.rotation_speed()
 	var speed:float=f.speed
-	var left:=maxf(0.0,f.p.z-g.home.pos.z+(f.RUNWAY_HALF_LENGTH if f.runway else 127.0))
+	var left:=maxf(0.0,f.p.z-g.landing_base().pos.z+(f.RUNWAY_HALF_LENGTH if f.runway else 127.0))
 	var ready:bool=not f.brakes and speed>=rotate
 	var urgent:bool=f.ground_v>1 and left<maxf(24.0,f.ground_v*0.85)
 	var close:bool=not f.brakes and speed>=rotate-7.0
@@ -821,7 +844,7 @@ func landing():
 	var ap=g.approach
 	var gate:Vector3=ap.point()
 	var delta:Vector3=gate-f.p
-	var q:Vector3=f.p-g.home.pos
+	var q:Vector3=f.p-g.landing_base().pos
 	var dz:float=q.z-ap.touch_z()
 	var high:float=q.y-ap.FLOOR-maxf(dz,0.0)*ap.SLOPE
 	var on_path:bool=g.guidance or (dz>0 and dz<ap.LEAD+180 and absf(q.x)<=ap.half_width() and absf(f.heading)<0.46)
@@ -840,7 +863,7 @@ func landing():
 	else:
 		var bearing:=posmod(roundi(rad_to_deg(atan2(delta.x,-delta.z))),360)
 		right="进场门   %03d°   %s"%[bearing,distance_text(delta.length())]
-		detail="高度 136 m    ·    对正 000°    ·    建议 210–250 km/h"
+		detail="高度 %d m    ·    对正 000°    ·    建议 210–250 km/h"%roundi(gate.y)
 	if not ap.going_around and not (g.view==1 and g.zoom):
 		if not on_path and not inside(projection(gate)):
 			track(gate,GOOD,"进场门",delta.length(),2)
@@ -852,7 +875,7 @@ func landing():
 		if on_path or (dz>ap.LEAD and absf(f.heading)<0.62):
 			for range_m in [1220,900,620,400,240,130,55]:
 				if dz<range_m+68:continue
-				var at:Vector3=g.home.pos+Vector3(0,ap.FLOOR+range_m*ap.SLOPE,ap.touch_z()+range_m)
+				var at:Vector3=g.landing_base().pos+Vector3(0,ap.FLOOR+range_m*ap.SLOPE,ap.touch_z()+range_m)
 				approach_gate(at,10.0+range_m*0.027,5.0+range_m*0.010,Color(GOOD,0.74))
 	plaque(455,115,530,55)
 	box(455,115,4,55,tone)
@@ -979,7 +1002,7 @@ func instruments():
 			else:tip="保持全油门，达到起飞空速后 "+g.hints.prefix("pitch_up")+"拉杆"
 			if f.brakes and not g.practice:
 				var y:=524 if g.view==1 else 624
-				var stores_info:String="机场截击 · 机炮与火箭" if f.runway else g.hints.prefix("loadout")+"挂载 · "+g.loadout_name()
+				var stores_info:String="机场截击 · 机炮与火箭" if f.runway and g.land==null else g.hints.prefix("loadout")+"挂载 · "+g.loadout_name()
 				fit(720,y,680,stores_info+"    /    "+g.hints.prefix("chart")+("战绩" if g.online!=null and g.online.active else "战术图与友机派遣"),16,IVORY,bold,1,true)
 		"rollout":
 			if g.guidance:
@@ -989,7 +1012,7 @@ func instruments():
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
 		"parked": tip="跑道着陆  /  飞机已停稳" if f.runway else "阻拦完成  /  飞机已停稳"
 		"air":
-			var rel:Vector3=f.p-g.home.pos
+			var rel:Vector3=f.p-g.landing_base().pos
 			var landing_zone:bool=f.gear>=0.96 and absf(rel.x)<(f.RUNWAY_HALF_WIDTH if f.runway else 13.0) and absf(rel.z)<(f.RUNWAY_HALF_LENGTH if f.runway else 127.0) and f.vel.y>=-5.7
 			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
 			elif f.p.y<18 and f.vel.y< -1.8 and not landing_zone: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"

@@ -19,6 +19,7 @@ var next_wave := 0.0
 var launch_gap := 0.0
 var launches := 0
 var recoveries := 0
+var reserve_clock:=0.0
 var go_arounds := 0
 var _turn := 0
 var _last_automatic := false
@@ -37,6 +38,7 @@ func _deny(text:String) -> bool:
 	return false
 
 func player_in_pattern() -> bool:
+	if g.land!=null and g.f.runway:return false
 	if g.f.state in ["wire","rollout","parked","service"]: return true
 	if g.f.state!="air": return false
 	var r:Vector3 = g.f.p - g.home.pos
@@ -45,7 +47,7 @@ func player_in_pattern() -> bool:
 	return r.z>-150 and r.z<1650 and absf(r.x)<180 and r.y<150 and absf(g.f.heading)<0.56 and g.f.gear_cmd>0
 
 func deck_reserved()->bool:
-	return g.f.state=="deck" or player_in_pattern()
+	return (g.f.state=="deck" and not g.f.runway) or player_in_pattern()
 
 func wire_index()->int:
 	if final_plane==null or final_plane.dead: return -1
@@ -222,7 +224,7 @@ func _add(order:String, target, i:int, vip:bool, automatic:=false, heavy:=true):
 	var plane=Wingman.new()
 	for n in g.allies.size():
 		var old=g.allies[n]
-		if old.ready and not old.vip:
+		if (old.ready or (g.land!=null and old.dead and old.gone)) and not old.vip:
 			slot=n
 			plane.model=old.model
 			break
@@ -263,10 +265,19 @@ func _recover(a, cancelled:bool):
 	servicing.append({"plane":a,"time":16.0 if a.bomber else 12.0})
 	recoveries+=1
 	g.ops.radio(a.label+" · 已回收，转入整备")
-	final_plane=null
-	deck_cd=maxf(deck_cd,2.0)
+	if final_plane==a:final_plane=null
+	if not a.airbase:deck_cd=maxf(deck_cd,2.0)
 
 func step(d:float):
+	if g.land!=null and g.combat and not g.ops.done:
+		reserve_clock+=d
+		if reserve_clock>=48:
+			reserve_clock-=48
+			# Replace some losses on long campaigns, respecting the cap
+			# on active flights and keeping manual orders available.
+			if fighters<4:fighters+=1
+			if bombers<2:bombers+=1
+			if bombs<8:bombs+=2
 	deck_cd=maxf(0,deck_cd-d)
 	launch_gap=maxf(0,launch_gap-d)
 	for i in range(servicing.size()-1,-1,-1):

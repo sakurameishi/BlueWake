@@ -164,6 +164,7 @@ func _chart(act:String,ev,inspecting:bool):
 			wheel.pressed=true
 			wheel.button_index=MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
 			g.chart.orbit_event(wheel)
+		elif g.land!=null:g.chart.map_zoom(up)
 		else:g.chart.scroll=clampi(g.chart.scroll+(1 if up else -1),0,maxi(0,g.ops.messages.size()-3))
 	elif not inspecting:
 		if act.begins_with("order"):g.chart.key(KEY_1+int(act.right(1))-1)
@@ -182,7 +183,7 @@ func cycle_weapon(step:int):
 	var i:int=g.cockpit.sight.selected(g)
 	for n in range(1,WEAPONS.size()+1):
 		var w:String=WEAPONS[posmod(i+step*n,WEAPONS.size())]
-		if (g.f.runway and w not in ["gun","rocket"]) or (g.land!=null and w=="torpedo"):continue
+		if (g.f.runway and g.land==null and w not in ["gun","rocket"]) or (g.land!=null and w=="torpedo"):continue
 		if g.f.ammo[w]>0:
 			g.cockpit.sight.gun=w=="gun"
 			if w!="gun":g.war.weapon=w

@@ -60,6 +60,13 @@ func build(kind: String, us: bool, mg:=false) -> Node3D:
 		else:
 			var body := MeshInstance3D.new()
 			body.mesh = entry[3]
+			# Keep silhouettes where the aircraft can still distinguish them.
+			if kind=="rifle":
+				body.visibility_range_end=1180
+				body.visibility_range_end_margin=80
+			elif kind in ["tank","aa"]:
+				body.visibility_range_end=3100
+				body.visibility_range_end_margin=160
 			part = body
 		part.name = entry[0]
 		part.position = entry[2]

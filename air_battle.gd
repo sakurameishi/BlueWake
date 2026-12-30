@@ -5,6 +5,7 @@ var active:=false
 var elapsed:=0.0
 var next_check:=0.0
 var land_reserve:=14
+var land_restock:=0.0
 var reinforcements:=0
 var patrols:=0
 
@@ -31,6 +32,12 @@ func _patrol(g,center:Vector3,index:int):
 func _land_flight(g,index:int,ground:bool):
 	var center:Vector3=g.land.zones[g.land.phase]
 	var side:=1.0 if index%2==0 else -1.0
+	if index>=6 and g.field!=null and g.field.cleared(false):
+		var launch=g.new_enemy("bomber" if ground else "fighter",g.field.pos,0.0,side,true)
+		launch.ground_attack=ground
+		if ground:launch.label="对地攻击机"
+		g.field.depart(launch,false)
+		return
 	var from_sea:bool=g.japanese
 	var depth:=1.0 if from_sea else -1.0
 	var p:=center+Vector3(side*(770+index%3*380),355+index%4*79,depth*(2110+index%3*630))
@@ -65,8 +72,19 @@ func step(g,d:float):
 	if not active: return
 	elapsed+=d
 	if g.ops.done or g.mode=="crash" or g.ops.id=="defend": return
-	if g.land==null or land_reserve<=0 or g.land.phase>=3 or elapsed<next_check: return
-	var n:=mini(2,mini(land_reserve,limit(g)-count(g)))
+	if g.land==null or g.land.phase>=g.land.zones.size(): return
+	land_restock+=d
+	if land_restock>=29.0:
+		land_restock-=29.0
+		land_reserve=mini(14,land_reserve+2)
+	if land_reserve<=0 or elapsed<next_check:return
+	# Losing the airfield leaves a slower off-island reserve; a closed
+	# runway still held by the enemy stops their launches until repaired.
+	var distant:bool=g.field!=null and g.field.us!=g.japanese
+	if not distant and g.field!=null and not g.field.operational():
+		next_check=elapsed+4.0
+		return
+	var n:=mini(1 if distant else 2,mini(land_reserve,limit(g)-count(g)))
 	if n<=0:
 		next_check=elapsed+5.0
 		return
@@ -74,7 +92,7 @@ func step(g,d:float):
 		_land_flight(g,reinforcements+6,count(g,true)<(1 if g.low_spec else 2))
 		land_reserve-=1
 		reinforcements+=1
-	next_check=elapsed+24.0
+	next_check=elapsed+(36.0 if distant else 24.0)
 	g.ops.radio("前线观察哨  /  敌机正飞向"+g.land.sector()+"。")
 
 func carrier_launch(g,ship):

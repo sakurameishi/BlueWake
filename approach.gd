@@ -27,20 +27,20 @@ func touch_z()->float:
 	return 425.0 if g.f.runway else 98.0
 
 func point()->Vector3:
-	return g.home.pos+Vector3(0,136,touch_z()+LEAD)
+	return g.landing_base().pos+Vector3(0,136,touch_z()+LEAD)
 
 func half_width()->float:
-	return clampf((g.f.p.z-g.home.pos.z)*0.12,30.0,145.0)
+	return clampf((g.f.p.z-g.landing_base().pos.z)*0.12,30.0,145.0)
 
 func _available()->bool:
 	var f=g.f
-	return g.home.usable() and f.hp.gear>=0.12 and (f.runway or f.hp.hook>0.12)
+	return g.landing_base().usable() and f.hp.gear>=0.12 and (f.runway or f.hp.hook>0.12)
 
 func _reason()->String:
 	var f=g.f
 	if f.state!="air":return "离地后可用"
 	if not _available():return "检查起落架或跑道" if f.runway else "检查轮、钩或甲板"
-	var q:Vector3=f.p-g.home.pos
+	var q:Vector3=f.p-g.landing_base().pos
 	var range_z:=q.z-touch_z()
 	var configured:bool=f.gear>=0.96 and f.flaps>=0.95 and (f.runway or f.hook>=0.985)
 	if range_z<(200.0 if configured else 450.0):return "绕回进场点"
@@ -153,14 +153,15 @@ func update(d:float):
 	if going_around:
 		_climb(d)
 		return
-	var q:Vector3=f.p-g.home.pos
+	var base=g.landing_base()
+	var q:Vector3=f.p-base.pos
 	if f.state=="rollout":
 		f.power=0
 		if not f.runway and q.z<52:wave_off()
 		return
 	f.manual_turn=false
 	var distance:=maxf(q.z-touch_z(),5.0)
-	var relative_speed:=maxf(1,-f.vel.z+g.home.vel.z)
+	var relative_speed:=maxf(1,-f.vel.z+base.vel.z)
 	var time:=maxf(1.0,distance/relative_speed)
 	f.target_h=clampf(-q.x*1.75/maxf(120,distance),-0.24,0.24)
 	var height:=q.y-FLOOR

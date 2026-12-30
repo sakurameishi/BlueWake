@@ -2,7 +2,9 @@ extends Node3D
 # Island structures in simulation coordinates. Local -Z is the front.
 # Intact copies share one mesh per design, but never share health or wrecks.
 const LABELS := {"bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
-	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍"}
+	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍",
+	"tower":"机场管制塔","revetment":"防炮掩体",
+	"post":"野战营地","shed":"军用仓舍","airframe":"停放飞机","trench":"交通壕"}
 const CELL := 80.0
 const SIDES := [-1.0,1.0]
 const IRON := Color("455257")
@@ -75,6 +77,12 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 			"sandbags": _sandbags()
 			"stores": _stores()
 			"obstacle": _obstacle()
+			"post": _post()
+			"shed": _shed()
+			"airframe": _parked()
+			"trench": _trench()
+			"tower": _tower()
+			"revetment": _revetment()
 		_flush()
 		var bounds:AABB=_parts[0].bounds
 		for part in _parts: bounds=bounds.merge(part.bounds)
@@ -86,6 +94,18 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	var node:=MeshInstance3D.new()
 	node.mesh=proto.mesh
 	node.transform=frame
+	# Collision and damage stay active after small details leave view.
+	# Keep the navigational landmarks visible over a whole return leg.
+	var light:bool=g!=null and g.low_spec
+	var reach:=2400.0
+	match kind:
+		"sandbags","stores","wall","obstacle":reach=1180.0
+		"tree","revetment":reach=1930.0
+		"hangar","tower":reach=5600.0
+		"shed","airframe":reach=3400.0
+	node.visibility_range_end=reach*(0.78 if light else 1.0)
+	node.visibility_range_end_margin=80.0
+	if kind in ["sandbags","obstacle"] or light:node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
 	var members:=[]
 	var adapted:=false
@@ -674,7 +694,7 @@ func _break(site:Dictionary,part:Dictionary,impact:Vector3,power:float):
 		_ignite(p,site.id,2.1,31.0)
 	elif site.kind=="stores" and power>0.6:
 		_ignite(p,site.id,0.84,8.0)
-	elif site.kind in ["house","hangar"] and power>=0.7:
+	elif site.kind in ["house","hangar","tower","airframe","post","shed"] and power>=0.7:
 		_ignite(p,site.id,1.22 if site.kind=="house" else 1.56,13.0)
 	_scatter(p,impact,site,part,power)
 
@@ -798,7 +818,7 @@ func _remains(site:Dictionary,part:Dictionary):
 	_chips.seed=9125+site.id*211+part.id
 	var box:AABB=part.bounds
 	var p:=_ground(site,box.get_center())
-	var steel:bool=site.kind in ["hangar","fuel","obstacle"]
+	var steel:bool=site.kind in ["hangar","fuel","obstacle","tower","airframe","shed"]
 	var wood:bool=site.kind in ["house","stores"]
 	var axis:=Vector3.RIGHT if box.size.x>box.size.z else Vector3.BACK
 	var material:=IRON if steel else (TEAK if wood else DRAB)
@@ -1006,3 +1026,166 @@ func _obstacle():
 			for h:float in [0.23,0.43]:
 				_rod(p+axes.y*h+axes.z*0.18*side,p+axes.y*h+axes.z*0.23*side,0.037,ZINC,5)
 			_detail=false
+
+# A timber-and-soil gun revetment. Gaps between these emplacements
+# stay open for infantry and mobile armour. Each bay can be breached.
+func _revetment():
+	var earth:=Color("857050")
+	for j in range(-2,3):
+		var facing:=Basis(Vector3.UP,-j*0.47)
+		var p:=facing*Vector3(0,0,-6.6)
+		_begin("防爆土堤",1.03)
+		_box(p+Vector3.UP*0.18,Vector3(3.4,1.63,2.66),earth.darkened(0.17),facing)
+		_box(p+Vector3.UP*1.24,Vector3(3.32,0.76,1.95),earth,facing)
+		var slope:=facing*Basis(Vector3.RIGHT,-0.59)
+		_box(p+facing*Vector3(0,0.59,-1.39),Vector3(3.8,2.05,0.82),earth,slope)
+		_detail=true
+		for k in 5:
+			var line:=p+facing*Vector3(0,0.22+k*0.29,1.21)
+			_rod(line-facing.x*1.51,line+facing.x*1.51,0.16,TEAK,6)
+		for side:float in SIDES:
+			var post:=p+facing*Vector3(side,0,1.39)
+			_rod(post,post+Vector3.UP*1.63,0.13,PLANK,6)
+
+# The cabin, balcony, concrete feet and signal mast follow the same
+# structural load paths as the hangar so unsupported spans collapse.
+func _tower():
+	for x:float in SIDES:
+		for z:float in SIDES:
+			_begin("塔基立柱",1.38)
+			var foot:=Vector3(x*2.68,0,z*2.68)
+			_box(foot+Vector3.UP*0.48,Vector3(1.81,2.16,1.81),STONE)
+			_box(foot+Vector3.UP*5.14,Vector3(0.67,10.42,0.67),DRAB)
+			_detail=true
+			for step in 2:
+				var start:=foot+Vector3.UP*(1.45+4.31*step)
+				_beam(start,start+Vector3(-x*5.36,4.3,0),0.21,IRON)
+				_beam(start,start+Vector3(0,4.3,-z*5.36),0.21,IRON)
+				_box(start,Vector3(0.88,0.32,0.88),ZINC)
+	_begin("环形观察台",1.04,"truss")
+	_box(Vector3.UP*10.51,Vector3(9.38,0.54,9.38),DRAB)
+	_detail=true
+	for j in 4:
+		var rot:=Basis(Vector3.UP,PI*0.5*j)
+		for k in 7:
+			_box(rot*Vector3(k*1.52-4.56,11.22,4.59),Vector3(0.09,1.0,0.09),IRON,rot)
+		for y:float in [11.13,11.74]:
+			_box(rot*Vector3(0,y,4.59),Vector3(9.24,0.09,0.09),ZINC,rot)
+	# A stair wraps around the inside of the tower.
+	for j in 4:
+		var rot:=Basis(Vector3.UP,PI*0.5*j)
+		for k in 11:
+			var step:=rot*Vector3(-2.1+k*0.4,0.16+j*2.58+k*0.235,-1.84)
+			_box(step,Vector3(0.48,0.18,1.17),TEAK,rot)
+	for j in 4:
+		var rot:=Basis(Vector3.UP,PI*0.5*j)
+		_begin("指挥室玻璃窗",0.58,"truss")
+		_box(rot*Vector3(0,11.41,3.0),Vector3(6.15,1.29,0.33),LIME,rot)
+		_box(rot*Vector3(0,13.06,3.09),Vector3(6.34,2.13,0.17),GLASS,rot*Basis(Vector3.RIGHT,0.092))
+		_detail=true
+		for k in 6:
+			_box(rot*Vector3(k*1.244-3.11,13.06,3.12),Vector3(0.14,2.16,0.31),IRON,rot*Basis(Vector3.RIGHT,0.092))
+		_box(rot*Vector3(0,12.04,3.08),Vector3(6.3,0.14,0.48),DRAB,rot)
+	_begin("管制室顶棚",0.72,"roof")
+	_box(Vector3.UP*14.25,Vector3(7.42,0.39,7.42),IRON)
+	_box(Vector3.UP*14.52,Vector3(6.53,0.24,6.53),ZINC)
+	_begin("信号桅杆",0.46,"truss")
+	_rod(Vector3.UP*14.54,Vector3.UP*20.4,0.17,IRON,8)
+	_box(Vector3.UP*18.88,Vector3(4.65,0.13,0.15),ZINC)
+	_detail=true
+	for x:float in SIDES:
+		_beam(Vector3(x*2.61,14.61,0),Vector3.UP*19.4,0.052,IRON)
+		_box(Vector3(x*1.97,18.15,0),Vector3(0.61,1.31,0.083),RUST)
+		_box(Vector3(x*1.97,18.15,0),Vector3(0.63,0.45,0.097),LIME)
+
+# Staggered toe boards, stockpiled soil and a covered bay. Keep each 6 m
+# stretch independent so a shell tears a gap in a single firing position.
+func _trench():
+	for j in range(-2,3):
+		var angle:=float(j%2)*0.39
+		var facing:=Basis(Vector3.UP,angle)
+		var offset:=Vector3(5.78*j,0,0 if j%2==0 else 1.05*signi(j))
+		for side:float in SIDES:
+			_begin("壕堑土垒",0.79)
+			var at:=offset+facing.z*(side*1.91)
+			var h:=1.28 if side<0 else 0.85
+			_box(at+Vector3.UP*(h*0.5-0.28),Vector3(6.16,h+0.56,1.61),Color("675846"),facing)
+			var slope:=facing*Basis(Vector3.RIGHT,-side*0.53)
+			_box(at+facing.z*side*1.05+Vector3.UP*0.22,Vector3(6.11,0.73,2.2),Color("796b50"),slope)
+			_box(at-facing.z*side*0.83+Vector3.UP*0.38,Vector3(5.96,1.1,0.16),TEAK,facing)
+			_detail=true
+			for u in range(-2,3):
+				var post:=at+facing.x*(u*1.23)-facing.z*side
+				_box(post+Vector3.UP*0.47,Vector3(0.16,1.1,0.14),PLANK,facing)
+			if side<0:
+				for k in 7:
+					var bag:=at+facing.x*(k-3)*0.82
+					_box(bag+Vector3.UP*(h+0.09),Vector3(0.78,0.29,0.62),Color("998663"),facing)
+		if j==0:
+			_begin("遮蔽木棚",0.41,"roof")
+			_box(offset+Vector3.UP*1.22,Vector3(4.51,0.34,3.18),TEAK)
+
+func _post():
+	# A canvas squad camp. Each tent and its supplies disappear separately.
+	for j in 3:
+		_begin("帆布营帐",0.32)
+		var at:=Vector3((j-1)*8.3,0,1.1*(j%2))
+		var cloth:=Color("697455") if j==1 else Color("7c8062")
+		_box(at+Vector3.UP*0.54,Vector3(5.62,1.68,8.2),cloth.darkened(0.21))
+		for side:float in SIDES:
+			_box(at+Vector3(side*1.44,2.29,0),Vector3(3.74,0.19,8.73),cloth,Basis(Vector3.BACK,-0.54*side))
+			var corner:=at+Vector3(2.88*side,1.39,-4.18)
+			_tri(corner,at+Vector3(0,3.11,-4.15),at+Vector3(0,1.39,-4.16),cloth)
+			_detail=true
+			_beam(corner,corner+Vector3(0.75*side,-1.62,0),0.056,TEAK)
+			_detail=false
+		_detail=true
+		_box(at+Vector3(0,0.97,-4.21),Vector3(1.36,1.94,0.05),Color("302e26"))
+		for k in 3:_box(at+Vector3(k*0.88-1.1,0.44,5.12),Vector3(0.84,1.04,0.74),TEAK)
+	_begin("补给木箱",0.34)
+	for k in 5:
+		_box(Vector3(k*1.7-3.4,0.62,-8),Vector3(1.6,1.28,1.27),PLANK.darkened(0.14*k))
+
+func _shed():
+	# Corrugated ammunition sheds with independent bays and arch ribs.
+	for bay in range(-2,3):
+		_begin("钢板棚跨",0.51)
+		var root:=Vector3(0,0,bay*5.4)
+		for j in 8:
+			var rot:=Basis(Vector3.BACK,(j-3.5)*PI/8.0)
+			var p:=root+rot.y*5.03+Vector3.UP*0.36
+			_box(p,Vector3(2.06,0.21,5.4),Color("70796f").darkened(0.055*(bay+2)),rot)
+			_detail=true
+			_box(p+Vector3.BACK*2.58,Vector3(2.07,0.34,0.17),IRON,rot)
+			_detail=false
+		for side:float in SIDES:
+			_box(root+Vector3(side*5.04,0.14,0),Vector3(0.45,1.38,5.43),STONE)
+	for side:float in SIDES:
+		_begin("仓舍门",0.57)
+		_box(Vector3(0,1.79,side*13.44),Vector3(7.66,4.24,0.22),TEAK)
+		_box(Vector3(0,4.44,side*13.44),Vector3(4.46,1.15,0.22),DRAB)
+		_detail=true
+		_box(Vector3(0,1.73,side*13.59),Vector3(3.44,3.45,0.18),IRON)
+
+func _parked():
+	# Grounded, unmarked airframes under maintenance have no live AI slot.
+	var skin:=Color("626e66")
+	_begin("机身",0.39)
+	_rod(Vector3(0,1.62,-3.93),Vector3(0,1.16,2.02),0.72,skin,10)
+	_rod(Vector3(0,1.24,1.05),Vector3(0,0.73,5.38),0.38,skin,8)
+	_rod(Vector3(0,1.66,-4.37),Vector3(0,1.54,-3.36),0.88,IRON,10)
+	_rod(Vector3(0,2.12,-1.06),Vector3(0,1.91,0.77),0.44,GLASS,8)
+	_box(Vector3(0,1.52,4.86),Vector3(0.19,2.02,1.54),skin,Basis(Vector3.RIGHT,-0.22))
+	_box(Vector3(0,0.87,4.46),Vector3(4.22,0.18,1.42),skin)
+	_detail=true
+	_box(Vector3(0,1.63,-4.46),Vector3(3.37,0.13,0.15),ASH,Basis(Vector3.BACK,0.43))
+	_rod(Vector3(-0.12,0.23,5.02),Vector3(0.12,0.23,5.02),0.25,ASH)
+	for side:float in SIDES:
+		_begin("主翼",0.36,"roof")
+		var rot:=Basis(Vector3.UP,-side*0.076)*Basis(Vector3.BACK,side*0.094)
+		_box(Vector3(side*2.29,1.38,-0.86),Vector3(4.61,0.32,2.13),skin,rot)
+		_box(Vector3(side*5.07,1.64,-0.64),Vector3(1.46,0.21,1.54),skin,rot)
+		_rod(Vector3(side*1.81,0.41,-1.49),Vector3(side*1.52,1.33,-1.16),0.09,IRON)
+		_rod(Vector3(side*1.65,0.42,-1.49),Vector3(side*1.97,0.42,-1.49),0.44,ASH,10)
+		_detail=true
+		_box(Vector3(side*3.52,1.68,-0.75),Vector3(0.42,0.036,2.03),Color("be9240"),rot)

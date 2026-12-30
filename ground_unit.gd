@@ -17,6 +17,7 @@ var turret:=1.0
 var dead:=false
 var target
 var reload:=0.0
+var volley:=0
 var gait:=0.0
 var burn_time:=0.0
 var smoke_time:=0.0

@@ -30,12 +30,13 @@ var patrol_offset:=Vector3.ZERO
 var roll_ship
 var roll_time:=0.0
 var deck_launch:=false
+var airbase:=false
 var _retarget := 0.0
 var _withdraw := 0.0
 var _break_vector := Vector3.ZERO
 var _abort_after := 0.0
 
-func setup(mesh, type:String, xyz:Vector3, direction:float, side:float, swap_sides:=false, from_deck:=false):
+func setup(mesh, type:String, xyz:Vector3, direction:float, side:float, swap_sides:=false, from_deck:=false, refit:=false):
 	model = mesh
 	kind = type
 	bomber = type=="bomber"
@@ -45,7 +46,7 @@ func setup(mesh, type:String, xyz:Vector3, direction:float, side:float, swap_sid
 	heading = direction
 	vel = -Basis(Vector3.UP,-heading).z*(85 if bomber else 103)
 	deck_launch=from_deck
-	model.build("player" if from_deck else type,not swap_sides if from_deck else swap_sides)
+	if not refit:model.build("player" if from_deck else type,not swap_sides if from_deck else swap_sides)
 	model.transform = Transform3D(Basis(Vector3.UP,-heading),pos)
 	attack_time = randf_range(1.0,4.0)
 	model.pose(0,0.9,0,0,0,0,0,{},hp)
@@ -68,7 +69,7 @@ func hit(pt:Vector3, weapon:String, player:bool, g, damage_scale:=1.0):
 
 func _station(g)->Vector3:
 	if g.land!=null:
-		return g.land.zones[mini(g.land.phase,2)]
+		return g.land.zones[mini(g.land.phase,g.land.zones.size()-1)]
 	if g.ops.id=="defend": return g.home.pos
 	return g.flagship.pos if g.ops.contact else g.ops.search_point
 
@@ -248,6 +249,9 @@ func _attack_run(g,d:float,speed:float) -> Vector3:
 
 func update(d:float,g):
 	if gone: return
+	if airbase and g.land!=null and not dead:
+		if age>134:returning=true
+		if g.field.cycle(self,d,false):return
 	if roll_ship!=null and not dead:
 		_roll(d,g)
 		return
@@ -268,8 +272,11 @@ func update(d:float,g):
 		var desired:Vector3
 		var speed := 87.0 if bomber else 113.0
 		speed *= (0.68+0.32*hp.engine)
-		if ground_attack:
-			if g.land==null or g.land.phase>=3: returning=true
+		if returning and deck_launch and g.land!=null:
+			desired=_outbound(d)
+			if gone:return
+		elif ground_attack:
+			if g.land==null or g.land.phase>=g.land.zones.size(): returning=true
 			if returning: desired=_outbound(d)
 			else:
 				desired=cas.guide(self,g,d,2)

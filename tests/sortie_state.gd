@@ -171,13 +171,14 @@ func run():
 	g.restart(false,false,"okinawa")
 	airborne()
 	g.land.phase=1
-	g.land.capture_time=3.0
+	g.land.control[1]=0.4
 	g.land.wave_ready=true
 	down()
-	var progress:float=g.land.capture_time
+	var progress:float=g.land.control[1]
 	var battle=g.land
+	var zone:int=battle.phase
 	g.choose(0)
-	check(g.land==battle and g.land.phase==1 and g.land.capture_time==progress and progress>0,"ground battle and partial capture persist")
+	check(g.land==battle and g.land.phase==zone and g.land.control[1]==progress and progress>0,"ground battle and partial capture persist")
 	check(g.f.ammo.torpedo==0 and g.f.ammo.bomb==2,"island loadout restored")
 	print("SORTIE STATE ",checks-failures," / ",checks)
 	g.queue_free()

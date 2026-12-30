@@ -95,7 +95,7 @@ func run():
 			if u.kind=="rifle":
 				rifles+=1
 				if u.mg_ready(): armed+=1
-		check(armed>0 and armed<rifles and rifles==(18 if low else 24),"mixed rifle squads")
+		check(armed>0 and armed<rifles and rifles>=(132 if low else 220) and rifles<=(168 if low else 280),"mixed rifle squads")
 		check(land.column[1].mg_ready() and not land.column[0].mg_ready(),"mixed tank platoon")
 		for kind in ["rifle","tank"]:
 			exercise(kind,true)

@@ -204,6 +204,12 @@ func update(d:float, g):
 			sinking = true
 			sink_trim=clampf(_trim_moment()*0.86,-0.47,0.47)
 			g.ship_down(self)
+		# Keep the carrier on the western supply route for the full
+		# island action, accelerating into wind for actual deck launches.
+		if home_deck and g.land!=null:
+			var launching:bool=g.f.state=="deck" and not g.f.runway
+			var ordered:=1.0 if launching or pos.z> -1550 else 0.26
+			speed_order=move_toward(speed_order,ordered,d*0.18)
 		vel = -course.z * cruise * speed_order * (0.17+0.83*parts.engine) * (0.72+0.28*parts.stern) * (1-0.18*flood)
 		if parts.engine<=0: vel = Vector3.ZERO
 		if g.fleet!=null and not g.combat and not home_deck: vel = g.home.vel

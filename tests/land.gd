@@ -30,161 +30,151 @@ func draw():
 	await process_frame
 	await process_frame
 
-func clear_front(l):
+func composition(l,low:bool):
+	var rifles:=0
+	var tanks:=0
+	var armed:=0
+	var guns:=0
 	for u in l.units:
-		if u.post<=l.phase:u.dead=true
+		if u.kind=="rifle":
+			rifles+=1
+			armed+=int(u.mg_ready())
+		if u.kind=="tank":tanks+=1
+		if u.kind=="aa":guns+=1
+		if u.kind not in ["landing"]:
+			check(u.pos.y>0 and (absf(u.pos.x-l.center.x-320)>50 or absf(u.pos.z-l.center.z)>650),"battery and troops clear of runway")
+	check(rifles==(144 if low else 252) and armed>0 and armed<rifles,"selective MG issue and infantry scale")
+	check(tanks==(18 if low else 30) and guns==(12 if low else 22),"armoured and AA scale")
+	check(l.zones.size()==9 and l.objectives.size()==9,"nine posts and their cover")
+	for i in 9:
+		check(l.strength_us[i]>0 and l.strength_jp[i]>0 and not l.owners[i],"every front has contact at launch")
+		check(l.point(l.POSTS[i].x,l.POSTS[i].y).distance_to(l.zones[i])<0.05,"zone aligned with terrain")
+	check(l.zones[0].distance_to(l.zones[7])>4700,"expanded front")
+	print(l.code," low=",low," men=",rifles," tanks=",tanks," guns=",guns)
 
-func breach(l):
-	var old:int=l.phase
-	clear_front(l)
-	l.spawn("rifle",true,l.zones[old],0.0).post=old
-	l._progress(l.BREAKTHROUGH*0.5)
-	check(l.attackers==1 and "50%" in l.status_line(),"unopposed infantry telegraph breakthrough")
-	l._progress(l.BREAKTHROUGH*0.5)
-	check(l.phase==old+1 and l.results[old]=="lost","breakthrough costs exactly one sector")
-
-func rally(l,kind:String):
-	var tank:=kind=="armor"
-	var u=l.spawn("tank" if tank else "rifle",not g.japanese,l.zones[l.phase],0)
-	u.post=l.phase
-	check(l.command(kind,l.zones[l.phase]),"valid command")
-	l.clock+=6.2
-	l._progress(0.1)
-	return u
-
-func finish_waves(l):
-	for _wave_index in 3:
-		if l.push>=4:break
-		var before:int=l.units.size()
-		l._progress(maxf(0.1,l.THRUSTS[l.code][l.push]+0.1-l.assault_clock))
-		check(l.units.size()>before,"enemy advances outside the circle")
-
-func defend(l):
-	clear_front(l)
-	rally(l,"infantry")
-	finish_waves(l)
-	l._progress(l.HOLD)
-	check(not l.reinforced and not g.ops.done,"a single order cannot hold the front")
-	rally(l,"armor")
-	l._progress(0.2)
+func empty(l):
+	for u in l.units:u.dead=true
+	l._index_units()
 
 func control_checks(code:String):
 	var l=g.land
+	composition(l,false)
+	var before:int=l.units.size()
+	for i in 500:l._landings(0.1)
+	check(l.units.size()==before+24,"three transports unload whole squads")
+	for boat in l.transports:
+		check(boat.cargo.is_empty() and boat.model.get_node("Ramp").rotation.x< -1.3,"shore ramp and disembark")
 	l._wave()
-	l._progress(5.0)
-	check(l.attackers==0 and l.capture_time==0.0,"no unopposed capture at range")
-	clear_front(l)
-	var counter=l.spawn("tank",false,l.zones[0],PI)
-	var armor=l.spawn("tank",true,l.zones[0],0)
-	armor.post=0
+	check(l.column.size()==3 and l.column[1].mg_ready(),"mixed tank reinforcements")
+	var b=l._batteries[0]
+	var old_pos:Vector3=b.mount.pos
+	b.mount.hurt(2,old_pos,l.models)
+	l._cleanup()
+	check(b.mount==null and b.due>l.clock+80,"destroyed AA stays out of action")
+	l.clock=b.due+0.1
+	l._cleanup()
+	check(b.mount!=null and not b.mount.dead and b.mount.pos.distance_to(old_pos)>10,"replacement battery in alternate position")
+	empty(l)
 	l._progress(1.0)
-	check(l.attackers==3 and l.defenders==3 and l.capture_time==0,"equal strength contests sector")
-	counter.dead=true
-	l._progress(l.CAPTURE*0.5)
-	check(not l.committed and l.capture_time==0,"numerical advantage alone cannot launch assault")
-	check(l.command("armor",l.zones[1]) and not l.committed,"wrong-sector order cannot authorize assault")
-	check(l.command("infantry",l.zones[0]) and not l.committed,"orders alone do not count as arrival")
-	l.clock+=7.0
-	l._progress(0.1)
-	check(not l.committed,"missing squad cannot report arrival")
-	var soldier=rally(l,"infantry")
-	check(l.committed,"soldier reaches the actual objective")
-	l._progress(l.CAPTURE*0.5)
-	check("50%" in l.objective() and "攻占" in l.objective(),"visible capture percentage")
-	armor.pos=l.zones[0]+Vector3.RIGHT*(l.RADIUS+2)
-	soldier.dead=true
+	check(l.strength_us.count(0)==9 and l.strength_jp.count(0)==9 and l.control.count(0.0)==9,"no capture from afar")
+	var v=l.spawn("tank",false,l.zones[0]+Vector3.RIGHT*44,PI)
+	var u=l.spawn("tank",true,l.zones[0]-Vector3.RIGHT*44,0)
 	l._progress(1.0)
-	check(l.capture_time<l.CAPTURE*0.5,"leaving the ring costs progress")
-	for phase in 3:
-		check(l.phase==phase and l.sector() in l.objective(),"direct objective is place name")
-		if phase>0:
-			if code=="okinawa" and phase==1:
-				check(l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional")
-			check(not l.committed and not l.reinforced and l.destinations.is_empty(),"fresh front")
-			var target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*67,0.0)
-			l.hit([target.aim_point(),target],"gun",1,true)
-			l.designated_hit([l.zones[phase]+Vector3.UP*45],"gun",1,false)
-			check(not l.committed,"automatic air strikes and missed orders are not pilot credit")
-			target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*69,0.0)
-			if phase==1:
-				l.hit([target.aim_point(),target],"gun",0)
-				check(l.committed and l.committed_by=="pilot","direct strike")
-			else:
-				l.designated_hit([target.aim_point(),target],"gun",1,true)
-				check(l.committed and l.committed_by=="ground","ordered air support hits")
-		clear_front(l)
-		l.spawn("tank",true,l.zones[phase],0).post=phase
-		l._progress(l.CAPTURE)
-		check(l.phase==phase and not g.ops.done,"early control is not victory")
-		finish_waves(l)
-		if phase==0:
-			rally(l,"infantry")
-			check(not l.reinforced,"unchanged marker cannot count twice")
-		var enemy=l.spawn("tank",false,l.zones[phase]+Vector3.RIGHT*92,PI)
-		l.designated_hit([enemy.aim_point(),enemy],"shell",1,false)
-		check(l.reinforced,"impact by the cruiser during counterattack")
-		l._progress(l.HOLD)
-	check(g.ops.done and l.phase==3 and l.wave_total==12 and l.results.count("taken")==3,"secure all three sectors after four pushes")
-	g.japanese=true
-	for preserved in [-1,0,2]:
+	check(l.strength_us[0]==3 and l.strength_jp[0]==3 and l.control[0]==0,"equal forces contest")
+	v.turret=0
+	l._progress(10.0)
+	check(l.strength_jp[0]==0 and l.control[0]>0,"disabled enemy tank cannot halt unassisted advance")
+	var base:float=l.control[0]
+	check(l.command("infantry",l.zones[0]),"request local reinforcements")
+	check(l.command("armor",l.zones[2]),"second front simultaneously directed")
+	check(l.rally_until[0]<0 and l.orders[0].has("rifle") and l.orders[2].has("tank"),"click does not count as arrival")
+	l.clock+=8.0
+	l._progress(1.0)
+	check(l.rally_until[0]<0,"missing unit cannot claim an order")
+	l.spawn("rifle",true,l.zones[0]+Vector3.LEFT*48,0).post=0
+	l._progress(1.0)
+	check(l.rally_until[0]>l.clock and l.rally_until[2]<0,"actual arrival only on affected front")
+	var target=l.spawn("rifle",false,l.zones[0]+Vector3.RIGHT*68,PI)
+	l.hit([target.aim_point(),target],"gun",1,true)
+	l.designated_hit([l.zones[0]+Vector3.UP*45],"gun",1,false)
+	check(l.support_until[0]<0,"automatic strike and misses do not claim support")
+	target=l.spawn("rifle",false,l.zones[0]+Vector3.RIGHT*68,PI)
+	l.hit([target.aim_point(),target],"gun",0)
+	check(l.support_until[0]>l.clock and l.support_until[1]<0,"pilot suppresses local reinforcements")
+	var old:float=l.control[0]
+	l._progress(10.0)
+	check(l.control[0]-old>base,"physical air strikes hasten the advance")
+	var gun=l.spawn("tank",false,l.zones[1]+Vector3.RIGHT*64,PI)
+	l.designated_hit([gun.aim_point(),gun],"shell",1,false)
+	check(l.support_until[1]>l.clock,"directed cruiser strike")
+	var early:float=l.support_until[1]-l.clock
+	l.clock=1125
+	target=l.spawn("rifle",false,l.zones[1]+Vector3.RIGHT*68,PI)
+	l.hit([target.aim_point(),target],"gun",0)
+	check(l.support_until[1]-l.clock>early*2 and not l.owners[1],"late reinforcements stay longer but must take the ground")
+	u.pos=l.zones[0]+Vector3.LEFT*(l.RADIUS+3)
+	l._progress(1)
+	check(l.strength_us[0]==1,"out of circle armor does not count")
+	empty(l)
+	for i in 9:
+		l.spawn("tank",true,l.zones[i]+Vector3.LEFT*42,0).post=i
+	l._progress(l.CAPTURE*2)
+	check(l.owners.count(true)==9 and not g.ops.done and l.flips==9,"all nine fall, consolidation still needed")
+	l._progress(l.SECURE-1)
+	check(not g.ops.done,"no premature victory")
+	empty(l)
+	l.spawn("tank",false,l.zones[6]+Vector3.LEFT*42,PI).post=6
+	l._progress(l.CAPTURE*2)
+	check(l.flips==10 and not l.owners[6] and l.hold_time==0,"counterattack restores control and resets timer")
+	empty(l)
+	l.spawn("tank",true,l.zones[6]+Vector3.LEFT*42,0).post=6
+	l._progress(l.CAPTURE*2)
+	l._progress(l.SECURE)
+	check(g.ops.done and l.flips==11 and l.phase==9 and l.results.count("taken")==9,"recapture completes attack")
+	for jp in [false,true]:
+		g.japanese=jp
+		g.low_spec=true
 		g.restart(false,false,code)
 		l=g.land
-		l._wave()
-		for phase in 3:
-			check("守住" in l.objective() and l.phase==phase,"defend the named sector")
-			if phase==preserved: defend(l)
-			else: breach(l)
-			if phase<2:
-				check(not g.ops.done and not g.f.mission_failed and l.capture_time==0 and l.push==1,"retreat or transfer to fresh sector without failing mission")
-				check(l.pending_orders.is_empty() and l.destinations.is_empty() and not l.pending,"clear stale markers")
-		if preserved<0:
-			check(g.f.mission_failed and not g.ops.done and "全部失守" in g.f.reason,"only loss of all three fronts defeats defenders")
-		else:
-			check(not g.f.mission_failed and g.ops.done and l.results.count("held")==1,"surviving a single sector preserves the defense")
+		composition(l,true)
+		empty(l)
+		for i in 8:
+			l.spawn("tank",true,l.zones[i]+Vector3.LEFT*42,0).post=i
+		l._progress(l.CAPTURE*2)
+		l.clock=l.LIMIT-1
+		l._progress(1.0)
+		check(l.owners.count(true)==8 and not g.ops.done and not g.f.mission_failed,"eighth loss cannot end battle")
+		l.clock=l.LIMIT
+		l._progress(1)
+		check(g.ops.done==jp and g.f.mission_failed!=jp,"one sector surviving time limit")
 	g.restart(false,false,code)
 	l=g.land
-	l._wave()
-	l.command("armor",l.zones[0])
-	var rear_armor:=0
-	var front_armor:=0
-	for u in l.units:
-		if u.friendly and u.kind=="tank":
-			var before:Vector3=u.pos
-			l._drive(u,0.1)
-			if u.post>0 and before==u.pos: rear_armor+=1
-			if u.post==0 and before!=u.pos: front_armor+=1
-	check(rear_armor==4 and front_armor>0,"rear garrisons stay on station")
-	# When no surviving ground unit can answer a rally, a last reserve
-	# must still be able to march to the zone, never spawn on top of it.
-	clear_front(l)
-	l.committed=true
-	l.reinforced=true
-	l._count_forces()
-	var before:int=l.units.size()
-	check(l.command("infantry",l.zones[0]) and l.units.size()>before and not l.rally_reserve,"last formation can still answer")
-	l._count_forces()
-	check(l.defenders==0,"last formation enters from outside")
-	before=l.units.size()
-	l.command("infantry",l.zones[0])
-	check(l.units.size()==before,"no duplicate reserves")
+	empty(l)
+	for i in 9:l.spawn("tank",true,l.zones[i]+Vector3.LEFT*42,0).post=i
+	l._progress(l.CAPTURE*2)
+	l._progress(l.SECURE)
+	check(g.f.mission_failed and not g.ops.done and l.results.count("lost")==9,"full sustained loss defeats defenders")
+	g.low_spec=false
 	g.japanese=false
 
 func armor_checks():
 	# A clear runway keeps line of sight identical for all target choices.
 	var l=g.land
 	for u in l.units: u.dead=true
-	var gun=l.spawn("tank",true,l.point(140,90),0)
-	var soldier=l.spawn("rifle",false,l.point(165,54),PI)
-	var enemy=l.spawn("tank",false,l.point(140,-85),PI)
-	var screen=l.spawn("tank",true,l.point(140,12),0)
+	var gun=l.spawn("tank",true,l.point(320,90),0)
+	var soldier=l.spawn("rifle",false,l.point(345,54),PI)
+	var enemy=l.spawn("tank",false,l.point(320,-85),PI)
+	var screen=l.spawn("tank",true,l.point(320,12),0)
 	l._scan(gun)
 	check(gun.target==enemy and not soldier.dead,"friendly armour prioritises a dangerous tank")
 	gun.reload=0
+	var sent:int=l.ground_rounds[1]
 	l._fire(gun,1.0)
-	check(gun.reload==0,"hold when ally blocks shot")
+	check(l.ground_rounds[1]==sent and gun.reload<0.4,"hold when ally blocks shot and retry shortly")
 	screen.dead=true
+	gun.reload-=0.4
 	l._fire(gun,1.0)
-	check(gun.reload>0,"shoot as soon as line is clear")
+	check(l.ground_rounds[1]==sent+1 and gun.reload>3.0,"fire on first clear retry")
 	enemy.dead=true
 	l._scan(gun)
 	check(gun.target==soldier,"retarget after threat destroyed")
@@ -193,6 +183,7 @@ func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
+	g.low_spec=false
 	for code in ["iwo","okinawa"]:
 		g.restart(false,true)
 		var slot:=9 if code=="iwo" else 10
@@ -214,6 +205,7 @@ func run():
 		key(KEY_V)
 		check(not g.chart.inspect_site and at.distance_to(g.cam.position)<0.02,"restore flight camera")
 		key(KEY_R)
+		g.chart.click(g.chart.map_point(l.zones[1]))
 		key(KEY_1)
 		key(KEY_2)
 		key(KEY_3)
@@ -221,12 +213,12 @@ func run():
 		check(not l.command("fire",l.zones[0]),"salvo cooldown")
 		key(KEY_O)
 		check(g.mode=="flying" and g.t==0,"orders do not advance time")
-		for i in 630:
+		for i in 830:
 			l._salvos(D)
 			g.war.step(D)
 			l.forts.step(D)
 			g.fx.step(D,g.ships,g.cam.position)
-		check(l.broken>0 and l.objectives[0].dead and l.scars>0,"three naval shells hit beach positions")
+		check(l.broken>0 and l.objectives[1].dead and l.scars>0,"three naval shells hit beach positions")
 		var terrain=l.terrain
 		var rng:=RandomNumberGenerator.new()
 		rng.seed=1234
@@ -237,7 +229,7 @@ func run():
 			var contact:Array=terrain.trace(p+Vector3.UP*225,p-Vector3.UP*22)
 			if contact.is_empty() or p.distance_to(contact[0])>0.015: valid=false
 		check(valid,"height and swept collision")
-		var pt:Vector3=l.point(140,-93) if code=="iwo" else l.point(16,261)
+		var pt:Vector3=l.point(320,-93)
 		var n:int=l.scars
 		g.war.spawn("bomb",pt+Vector3.UP*120,Vector3.DOWN*107,0,6)
 		for i in 90:
@@ -246,8 +238,9 @@ func run():
 		var y:float=terrain.height_at(pt)
 		var crater:Array=terrain.trace(pt+Vector3.UP*8,pt-Vector3.UP*12)
 		check(l.scars==n+1 and y<pt.y-3.6 and absf(crater[0].y-y)<0.02,"live bomb crater updates real collision")
+		check(g.field.repairs>0 and l.support_until[4]>l.clock and l.hits>0,"closing an enemy airstrip supports the airfield assault")
 		check(terrain.trace(pt-Vector3.UP*2-Vector3.RIGHT,pt-Vector3.UP*2+Vector3.RIGHT).is_empty(),"shot inside crater")
-		var coast:Array=terrain.trace(l.center+Vector3(0,-0.57,1130),l.center+Vector3(0,-0.57,780))
+		var coast:Array=terrain.trace(l.center+Vector3(0,-0.57,3270),l.center+Vector3(0,-0.57,2550))
 		check(not coast.is_empty(),"submerged torpedo hits shore")
 		var aa
 		for u in l.units:
@@ -259,7 +252,7 @@ func run():
 		check(hit.size()==2 and hit[1]==aa,"AA gun hit volume")
 		l.hit(hit,"rocket",0)
 		check(aa.dead and aa.model.has_meta("scorched") and l.hits>0,"AA destroyed, no longer firing")
-		var ridge:Vector3=l.point(-478,582) if code=="iwo" else l.point(-30,-510)
+		var ridge:Vector3=l.point(-1434,1746) if code=="iwo" else l.point(-90,-1530)
 		var swept:Array=g.crash.sweep(ridge+Vector3.UP*51,ridge-Vector3.UP*0.1,D,false)
 		check(ridge.y>64 and not swept.is_empty() and swept[1]=="ground","airframe collides above naval ceiling")
 		if not swept.is_empty():
