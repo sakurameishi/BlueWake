@@ -16,6 +16,22 @@ var _rng := RandomNumberGenerator.new()
 var _particles: Array = []
 var _batches: Array[MultiMesh] = []
 var _wakes: Array[MeshInstance3D] = []
+var _aa_batches:Array[MultiMesh]=[]
+var _aa_tracks:Array[TracerPath]=[]
+const AA_CAP:=256
+
+# A pair of delayed streaks shares the actual round's cleared trajectory.
+# Keep only its resolved head position, including the last clipped segment.
+class TracerPath:
+	var head:MeshInstance3D
+	var muzzle:Vector3
+	var axis:Vector3
+	var frame:Basis
+	var speed:float
+	var light:bool
+	var side:int
+	var distance:=0.0
+	var overrun:=0.0
 
 class Puff:
 	var kind: int
@@ -369,6 +385,7 @@ func foam(pos: Vector3, size: float) -> void:
 
 func step(d: float, ships: Array, eye: Vector3) -> void:
 	_ensure()
+	if not _aa_batches.is_empty(): _draw_aa(d,eye)
 	_update_wakes(ships,d)
 	var counts := [0,0,0,0]
 	# Blend older soot before fresh spray so the entry plume isn't buried.
@@ -486,6 +503,67 @@ func _update_wakes(ships: Array, d: float) -> void:
 		var mat: StandardMaterial3D = wake.material_override
 		mat.uv1_offset.y = fposmod(mat.uv1_offset.y-speed/38.0*d,1.0)
 		mat.albedo_color.a = clampf(speed/5.1,0.0,1.0)
+
+# These two batches are created lazily for the island campaigns only.
+# Following the rendered head rather than integrating a second trajectory
+# prevents a tail from extending beyond an obstruction or behind its gun.
+func follow_aa(head:MeshInstance3D,origin:Vector3,velocity:Vector3,team:int,light:bool):
+	if velocity.is_zero_approx() or _aa_tracks.size()>=AA_CAP:return
+	if _aa_batches.is_empty():
+		for kind in ["escort","aa"]:
+			if not _shots.has(kind):_shots[kind]=_shot_mesh(kind)
+			var batch:=MultiMesh.new()
+			batch.transform_format=MultiMesh.TRANSFORM_3D
+			batch.mesh=_shots[kind]
+			batch.instance_count=AA_CAP*2
+			batch.visible_instance_count=0
+			var node:=MultiMeshInstance3D.new()
+			node.multimesh=batch
+			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+			_aa_batches.append(batch)
+	var path:=TracerPath.new()
+	path.head=head
+	path.muzzle=origin
+	path.speed=velocity.length()
+	path.axis=velocity/path.speed
+	path.frame=Basis.looking_at(path.axis,Vector3.RIGHT if absf(path.axis.y)>0.999 else Vector3.UP)
+	path.side=team-1
+	path.light=light
+	_aa_tracks.append(path)
+
+func _draw_aa(d:float,eye:Vector3):
+	var counts:=[0,0]
+	var alive:=0
+	for path in _aa_tracks:
+		if is_instance_valid(path.head):
+			path.distance=path.muzzle.distance_to(path.head.position)
+			if path.head.is_queued_for_deletion():path.head=null
+		else:
+			path.overrun+=path.speed*d
+		# Two regular AA shots are 0.10 s apart. Space the followers
+		# within that interval, leaving daylight between the streaks.
+		var spacing:=path.speed*(0.028 if path.light else 0.033)
+		if path.overrun>=2.0*spacing:continue
+		_aa_tracks[alive]=path
+		alive+=1
+		var batch:MultiMesh=_aa_batches[path.side]
+		for i in [1,2]:
+			var lag:float=spacing*i-path.overrun
+			var travel:float=path.distance-lag
+			if lag<=0 or travel<=0.01:continue
+			var pos:Vector3=path.muzzle+path.axis*travel
+			var distance:=eye.distance_to(pos)
+			var width:=clampf(distance/735.0,0.058,0.52) if path.light else clampf(distance/460.0,0.28,1.8)
+			var length:=0.34 if path.light else (0.78 if i==1 else 0.71)
+			var frame:Basis=path.frame
+			frame.x*=width
+			frame.y*=width
+			frame.z*=minf(length,travel/12.7)
+			batch.set_instance_transform(counts[path.side],Transform3D(frame,pos))
+			counts[path.side]+=1
+	_aa_tracks.resize(alive)
+	for side in 2:_aa_batches[side].visible_instance_count=counts[side]
 
 # A shot owns one cheap transform. Identical ammunition shares the same mesh.
 func tracer(k: String) -> Node3D:

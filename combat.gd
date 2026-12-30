@@ -1,6 +1,7 @@
 extends RefCounted
 # Projectiles are integrated in world space. Each frame tests a swept segment.
 const Muzzle=preload("res://muzzle.gd")
+const Effects=preload("res://effects.gd")
 var g
 var shots := []
 var _flashes := []
@@ -235,6 +236,11 @@ func step(d:float):
 	if heat<0.29: overheated = false
 	for i in range(shots.size()-1,-1,-1):
 		var s = shots[i]
+		# Only island AA carries aa_scale. The effect observes the mesh,
+		# never creates another projectile, and uses no simulation RNG.
+		if s.has("aa_scale") and not s.has("traced") and g.fx is Effects:
+			g.fx.follow_aa(s.model,s.pos,s.v,s.team,s.get("field_mg",false))
+			s.traced=true
 		if advance(s,d):
 			s.model.queue_free()
 			shots.remove_at(i)

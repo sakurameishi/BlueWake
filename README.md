@@ -4,7 +4,7 @@
 
 ## 下载与试玩
 
-从 [v0.12.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.12.0-test.1) 下载 `BlueWake-0.12.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
+从 [v0.12.1-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.12.1-test.1) 下载 `BlueWake-0.12.1-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。仅开服者需要另下 Linux 服务端包。
 
 ## 默认操作
 
@@ -19,6 +19,10 @@
 | 着舰训练 | 机库按 T，默认指向飞行。H 放尾钩，L 接通进场辅助，挂索停稳后结算 |
 | 联机对战 | 机库按 8，填地址和房间口令，选模式和阵营偏好，Enter 连接 |
 | 界面 | F1 单人暂停，M 开关声音，F3 切换画质。游戏默认静音 |
+
+## v0.12.1-test.1 岛战曳光
+
+硫磺岛和冲绳的高炮、步兵与坦克防空机枪、支援巡洋舰每发实弹后多两道跟进曳光。新增曳光只表现连续射击，不判伤，不增加空爆和炮声。单发命中威力、机体各部件损伤和海空战规则维持上版。
 
 ## v0.12.0-test.1 岛屿攻防
 
@@ -125,7 +129,7 @@
 
 推荐先玩「长空警戒」。按 2 进入防空任务，起飞后巡逻机自动跟进。注意低空来袭的鱼雷攻击机，完成八波防御后可结算或返舰。
 
-v0.12.0-test.1 客户端沿用 v0.11.0-test.1 的联机服务端。以往开发记录可查看 Git 提交历史。
+v0.12.1-test.1 客户端沿用 v0.11.0-test.1 的联机服务端。以往开发记录可查看 Git 提交历史。
 
 ## 飞行与战损
 
@@ -239,7 +243,7 @@ python tools/test_network.py --godot $godot --script net_play
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.12.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.12.1-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。
