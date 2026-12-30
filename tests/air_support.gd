@@ -97,7 +97,9 @@ func _safety(team:int):
 	var l=g.land
 	for u in l.units: u.dead=true
 	for a in g.allies+g.planes: a.gone=true
-	var p:Vector3=l.point(462,165)
+	# Keep both vehicles inside the active airfield's 485 m search area.
+	var approach:Vector3=l.zones[4]-l.center
+	var p:Vector3=l.point(approach.x+38,approach.z+54)
 	var a=_aircraft(team,true,p+Vector3(0,203,550))
 	var enemy=l.spawn("tank",g.japanese==(team==1),p,PI)
 	var friendly=l.spawn("rifle",not enemy.us,p+Vector3.RIGHT*45,0)

@@ -220,9 +220,11 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 func _scan(u):
 	var closest:=600.0 if u.kind=="tank" else 235.0
 	var candidate=null
-	var best:=INF
 	var a:Vector3=u.aim_point()
-	for other in _near(a,closest):
+	var nearby:=_near(a,closest)
+	var ranked:=PackedVector2Array()
+	for i in nearby.size():
+		var other=nearby[i]
 		if other.us==u.us or other.dead or a.distance_squared_to(other.pos)>closest*closest+32.0: continue
 		var b:Vector3=other.aim_point()
 		var range_m:=a.distance_to(b)
@@ -235,11 +237,17 @@ func _scan(u):
 			if other.kind=="tank" and other.turret>0: score-=360.0
 			elif other.kind=="aa" and other.turret>0: score-=85.0
 			elif other.kind=="landing" and other.cargo.is_empty(): continue
-		if score>=best: continue
+		ranked.append(Vector2(score,i))
+	# Check cover in order of threat. Once the highest-ranked visible
+	# target is found, the rest cannot change the outcome of this scan.
+	ranked.sort()
+	for pair in ranked:
+		var other=nearby[int(pair.y)]
+		var b:Vector3=other.aim_point()
 		if not terrain.trace(a,b).is_empty(): continue
 		if not forts.trace(a,b).is_empty(): continue
-		best=score
 		candidate=other
+		break
 	u.target=candidate
 
 func _fire(u,d:float)->bool:

@@ -289,7 +289,7 @@ func advance(s,d:float) -> bool:
 		var length:=1.0
 		if s.get("field_mg",false) or k=="rifle":
 			width=clampf(distance/535.0,0.08,0.83)
-			length=0.54 if k=="rifle" else 0.43
+			length=lerpf(0.36,0.54 if k=="rifle" else 0.43,smoothstep(55.0,260.0,distance))
 		elif k=="gun":
 			width=clampf(distance/350.0,0.46,1.9)*(0.44 if s.team==2 else 1.0)
 			if s.team==2: length=0.66

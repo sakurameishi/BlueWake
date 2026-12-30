@@ -804,7 +804,7 @@ func takeoff():
 	var f=g.f
 	var rotate:float=f.rotation_speed()
 	var speed:float=f.speed
-	var left:=maxf(0.0,f.p.z-g.landing_base().pos.z+(f.RUNWAY_HALF_LENGTH if f.runway else 127.0))
+	var left:=maxf(0.0,g.approach.delta().z+(f.strip_length if f.runway else 127.0))
 	var ready:bool=not f.brakes and speed>=rotate
 	var urgent:bool=f.ground_v>1 and left<maxf(24.0,f.ground_v*0.85)
 	var close:bool=not f.brakes and speed>=rotate-7.0
@@ -825,14 +825,15 @@ func takeoff():
 func approach_gate(at:Vector3,w:float,h:float,tone:Color):
 	var center:=projection(at)
 	if not inside(center):return
-	var span:=projection(at+Vector3.RIGHT*w)
+	var edge:Vector3=g.f.strip_basis.x*w
+	var span:=projection(at+edge)
 	if not inside(span) or center.distance_to(span)<7:return
 	for sx in [-1,1]:
 		for sy in [-1,1]:
-			var corner:=at+Vector3(sx*w,sy*h,0)
+			var corner:Vector3=at+edge*sx+Vector3.UP*sy*h
 			var p:=projection(corner)
 			if not inside(p):continue
-			var a:=projection(corner-Vector3.RIGHT*sx*w*0.38)
+			var a:=projection(corner-edge*sx*0.38)
 			var b:=projection(corner-Vector3.UP*sy*h*0.55)
 			if not inside(a) or not inside(b):continue
 			var path:=PackedVector2Array([a,p,b])
@@ -844,17 +845,17 @@ func landing():
 	var ap=g.approach
 	var gate:Vector3=ap.point()
 	var delta:Vector3=gate-f.p
-	var q:Vector3=f.p-g.landing_base().pos
+	var q:Vector3=ap.delta()
 	var dz:float=q.z-ap.touch_z()
 	var high:float=q.y-ap.FLOOR-maxf(dz,0.0)*ap.SLOPE
-	var on_path:bool=g.guidance or (dz>0 and dz<ap.LEAD+180 and absf(q.x)<=ap.half_width() and absf(f.heading)<0.46)
+	var on_path:bool=g.guidance or (dz>0 and dz<ap.LEAD+180 and absf(q.x)<=ap.half_width() and absf(ap.heading_error())<0.46)
 	var status:String=ap.status()
 	var tone:=ALERT if ap.going_around else (GOOD if g.guidance else (GOLD if ap.armed else BLUE))
 	var right:=""
 	var detail:=""
 	if ap.going_around:
 		right="爬升中   %+.1f m/s"%f.vel.y
-		detail="高度 %d m    ·    空速 %d km/h    ·    航向 000°"%[roundi(f.p.y),roundi(f.speed*3.6)]
+		detail="高度 %d m    ·    空速 %d km/h    ·    航向 %03d°"%[roundi(f.p.y),roundi(f.speed*3.6),ap.bearing()]
 	elif on_path:
 		right=("跑道" if f.runway else "甲板")+"   距接地点 "+distance_text(maxf(0,dz))
 		var lateral:="中线" if absf(q.x)<0.5 else ("右偏" if q.x>0 else "左偏")+" %d m"%roundi(absf(q.x))
@@ -863,7 +864,7 @@ func landing():
 	else:
 		var bearing:=posmod(roundi(rad_to_deg(atan2(delta.x,-delta.z))),360)
 		right="进场门   %03d°   %s"%[bearing,distance_text(delta.length())]
-		detail="高度 %d m    ·    对正 000°    ·    建议 210–250 km/h"%roundi(gate.y)
+		detail="高度 %d m    ·    对正 %03d°    ·    建议 210–250 km/h"%[roundi(gate.y),ap.bearing()]
 	if not ap.going_around and not (g.view==1 and g.zoom):
 		if not on_path and not inside(projection(gate)):
 			track(gate,GOOD,"进场门",delta.length(),2)
@@ -872,10 +873,10 @@ func landing():
 			var mark:=projection(gate+Vector3.UP*ap.GATE_HEIGHT)
 			if inside(mark) and mark.y>203:
 				txt(mark.x,mark.y-11,"进场门   "+distance_text(delta.length()),15,GOOD,bold,1,true)
-		if on_path or (dz>ap.LEAD and absf(f.heading)<0.62):
+		if on_path or (dz>ap.LEAD and absf(ap.heading_error())<0.62):
 			for range_m in [1220,900,620,400,240,130,55]:
 				if dz<range_m+68:continue
-				var at:Vector3=g.landing_base().pos+Vector3(0,ap.FLOOR+range_m*ap.SLOPE,ap.touch_z()+range_m)
+				var at:Vector3=g.landing_base().pos+f.strip_basis*Vector3(0,ap.FLOOR+range_m*ap.SLOPE,ap.touch_z()+range_m)
 				approach_gate(at,10.0+range_m*0.027,5.0+range_m*0.010,Color(GOOD,0.74))
 	plaque(455,115,530,55)
 	box(455,115,4,55,tone)
@@ -1012,8 +1013,8 @@ func instruments():
 		"wire": tip="第 %d 道索受力  ·  相对甲板速度 %.0f km/h" % [f.cable+1,f.ground_v*3.6]
 		"parked": tip="跑道着陆  /  飞机已停稳" if f.runway else "阻拦完成  /  飞机已停稳"
 		"air":
-			var rel:Vector3=f.p-g.landing_base().pos
-			var landing_zone:bool=f.gear>=0.96 and absf(rel.x)<(f.RUNWAY_HALF_WIDTH if f.runway else 13.0) and absf(rel.z)<(f.RUNWAY_HALF_LENGTH if f.runway else 127.0) and f.vel.y>=-5.7
+			var rel:Vector3=g.approach.delta()
+			var landing_zone:bool=f.gear>=0.96 and absf(rel.x)<(f.strip_width if f.runway else 13.0) and absf(rel.z)<(f.strip_length if f.runway else 127.0) and f.vel.y>=-5.7
 			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
 			elif f.p.y<18 and f.vel.y< -1.8 and not landing_zone: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
 			elif g.rear:tip="后视"

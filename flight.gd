@@ -50,6 +50,12 @@ var slip := 0.0
 var yaw_rate := 0.0
 var japanese := false
 var runway := false
+# Solo strips can be offset and rotated. Online airfields and both carriers
+# keep their north-facing default geometry and use the same Flight code.
+var strip_basis:=Basis.IDENTITY
+var strip_heading:=0.0
+var strip_length:=RUNWAY_HALF_LENGTH
+var strip_width:=RUNWAY_HALF_WIDTH
 var mission_failed := false
 # Keys and stick fly a continuous turn. While rolling out the pointer rides
 # the current track, until the mouse or approach director gives a new course.
@@ -259,9 +265,21 @@ func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:flo
 	target_p=pitch
 	target_h=heading
 
+func use_strip(field=null):
+	runway=field!=null
+	strip_basis=field.basis if runway else Basis.IDENTITY
+	strip_heading=field.heading if runway else 0.0
+	strip_length=field.half_length if runway else RUNWAY_HALF_LENGTH
+	strip_width=field.half_width if runway else RUNWAY_HALF_WIDTH
+
+func strip_delta(v:Vector3)->Vector3:
+	return strip_basis.transposed()*v if runway else v
+
 func respot(home, practice := false):
+	if not runway:use_strip()
+	elif home is Object and home.has_method("operational"):use_strip(home)
 	_reset_stick()
-	p = home.pos + Vector3(0, HEIGHT, 525 if runway else 107)
+	p = home.pos + strip_basis*Vector3(0, HEIGHT, strip_length-105 if runway else 107)
 	timer = 0.0
 	reason = ""
 	pitch = 0
@@ -274,8 +292,8 @@ func respot(home, practice := false):
 	pedal_hold = false
 	pedal_bank = 0
 	mission_failed = false
-	heading = 0
-	target_h = 0
+	heading = strip_heading
+	target_h = heading
 	target_p = 0
 	power = 0
 	gear = 1
@@ -308,7 +326,7 @@ func respot(home, practice := false):
 	since_launch = 0
 	if practice:
 		state = "air"
-		p = home.pos + Vector3(0, HEIGHT + 89.6, 1230)
+		p = home.pos + strip_basis*Vector3(0, HEIGHT + 89.6, 1230)
 		speed = 51
 		power = 0.24
 		pitch = deg_to_rad(-3.55)
@@ -316,7 +334,7 @@ func respot(home, practice := false):
 		hook_cmd = 0 if runway else 1
 		hook = hook_cmd
 		brakes = false
-		vel = Vector3(0, sin(pitch), -cos(pitch)) * speed
+		vel = forward() * speed
 		launches = 1
 	rpm = power
 	attitude()
@@ -353,8 +371,8 @@ func begin_service(home) -> bool:
 	# same arrestment physics but have a separate tow and service queue.
 	if state != "parked" or recoveries < 1: return false
 	if runway:
-		var loc:Vector3=p-home.pos
-		if absf(loc.x)>RUNWAY_HALF_WIDTH or absf(loc.z)>RUNWAY_HALF_LENGTH: return false
+		var loc:Vector3=strip_delta(p-home.pos)
+		if absf(loc.x)>strip_width or absf(loc.z)>strip_length: return false
 	elif cable < 0 or cable >= WIRES.size(): return false
 	if not brakes or not is_zero_approx(ground_v) or mission_failed or not home.usable(): return false
 	timer = SERVICE_TIME
@@ -663,7 +681,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			# The pointer sets a departure direction. Keep small heading
 			# corrections in the same wings-level sector as flight.
 			if is_zero_approx(turn) and not manual_turn:
-				aileron = signf(target_h)*smoothstep(deg_to_rad(5.5),0.38,absf(target_h))
+				aileron = signf(target_h-strip_heading)*smoothstep(deg_to_rad(5.5),0.38,absf(target_h-strip_heading))
 			if is_zero_approx(dive): elevator = target_p*4.0
 		_move_surfaces(d,aileron if free_controls else 0.0,elevator if free_controls else 0.0)
 		_travel(d,lateral_axis(rudder) if free_controls else 0.0)
@@ -678,15 +696,15 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 			else:
 				ground_v = maxf(0, ground_v - 9.0*d)
 			speed = ground_v - home.vel.z
-			vel = Vector3(0,0,-speed)
-			p.z -= ground_v*d
-			var z:float = p.z - home.pos.z
+			vel = -strip_basis.z*speed
+			p -= strip_basis.z*ground_v*d
+			var z:float = strip_delta(p-home.pos).z
 			_ride(d,ground_v)
 			if runway and was_rolling:
-				if absf(p.x-home.pos.x)>RUNWAY_HALF_WIDTH or z>RUNWAY_HALF_LENGTH:
+				if absf(strip_delta(p-home.pos).x)>strip_width or z>strip_length:
 					die("滑出跑道")
 					return
-				if z>=-RUNWAY_HALF_LENGTH and brakes and ground_v<=0.05:
+				if z>=-strip_length and brakes and ground_v<=0.05:
 					ground_v = 0.0
 					speed = 0.0
 					vel = Vector3.ZERO
@@ -703,7 +721,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				var rotate:=_pulling(dive)
 				if was_rolling:
 					rotate=power>=0.85 and (runway or z<47.0)
-				if runway and z < -RUNWAY_HALF_LENGTH:
+				if runway and z < -strip_length:
 					die("冲出跑道")
 				elif not brakes and rotate and speed>=rotation_speed():
 					_depart(true)
@@ -711,9 +729,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 					_depart(false)
 		elif state == "wire":
 			ground_v = move_toward(ground_v,0,19.0*d)
-			p.z -= ground_v*d
+			p -= strip_basis.z*ground_v*d
 			speed = ground_v - home.vel.z
-			vel = Vector3(0,0,-speed)
+			vel = -strip_basis.z*speed
 			if ground_v <= 0.05:
 				ground_v = 0.0
 				state = "parked"
@@ -774,9 +792,9 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		vel.y -= stall * 8
 		p += vel*d
 		attitude()
-	var loc:Vector3 = p-home.pos
+	var loc:Vector3 = strip_delta(p-home.pos)
 	var over_surface:bool=absf(loc.x)<18.4 and absf(loc.z)<=127 and not home.sinking
-	if runway: over_surface=absf(loc.x)<=AIRFIELD_HALF_WIDTH and absf(loc.z)<=AIRFIELD_HALF_LENGTH
+	if runway: over_surface=absf(loc.x)<=AIRFIELD_HALF_WIDTH and absf(loc.z)<=strip_length+AIRFIELD_HALF_LENGTH-RUNWAY_HALF_LENGTH
 	if over_surface:
 		if not runway and loc.x > 10.0 and loc.z > -24 and loc.z < 9 and p.y<37:
 			die("撞击舰岛")
@@ -784,13 +802,13 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		var contact := contact_height()
 		if loc.y <= contact:
 			touchdown = -vel.y
-			if runway and (absf(loc.x)>RUNWAY_HALF_WIDTH or absf(loc.z)>RUNWAY_HALF_LENGTH or old.y-home.pos.y<HEIGHT-0.05 or not home.usable()):
+			if runway and (absf(loc.x)>strip_width or absf(loc.z)>strip_length or old.y-home.pos.y<HEIGHT-0.05 or not home.usable()):
 				die("撞击机场地面或损毁的跑道")
 			elif not runway and (old.y < HEIGHT-0.05 or not home.usable() or absf(loc.x)>13.3):
 				die("撞击舰体或破损甲板")
 			elif gear<0.96 or hp.gear < 0.12: die("起落架未锁定或已损毁")
 			elif touchdown > 5.7 or absf(bank)>0.22: die("重着陆  /  下沉过快或坡度过大" if runway else "重着舰  /  下沉过快或坡度过大")
-			elif absf(heading)>0.17 or speed>68: die("跑道偏航或超速" if runway else "偏航或超速冲出甲板")
+			elif absf(wrapf(heading-strip_heading,-PI,PI))>0.17 or speed>68: die("跑道偏航或超速" if runway else "偏航或超速冲出甲板")
 			else:
 				state = "rollout"
 				_reset_stick()
@@ -806,11 +824,11 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 				slip = 0
 				pedal_hold = false
 				pedal_bank = 0
-				heading = 0
+				heading = strip_heading
 				pitch = 0
-				target_h = 0
+				target_h = heading
 				target_p = 0
-				ground_v = maxf(0, home.vel.z-vel.z)
+				ground_v = maxf(0, strip_basis.z.dot(home.vel-vel))
 				brakes = runway and airbrake
 				_ride(elapsed,ground_v)
 				if runway: notify("接地  /  自动刹车，停稳换机" if auto_trim else "接地后按住轮刹，停稳换机",5.0)

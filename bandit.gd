@@ -30,7 +30,7 @@ var patrol_offset:=Vector3.ZERO
 var roll_ship
 var roll_time:=0.0
 var deck_launch:=false
-var airbase:=false
+var airbase:=-1
 var _retarget := 0.0
 var _withdraw := 0.0
 var _break_vector := Vector3.ZERO
@@ -249,9 +249,9 @@ func _attack_run(g,d:float,speed:float) -> Vector3:
 
 func update(d:float,g):
 	if gone: return
-	if airbase and g.land!=null and not dead:
+	if airbase>=0 and g.land!=null and not dead:
 		if age>134:returning=true
-		if g.field.cycle(self,d,false):return
+		if g.fields[airbase].cycle(self,d,false):return
 	if roll_ship!=null and not dead:
 		_roll(d,g)
 		return

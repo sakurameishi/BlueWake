@@ -41,15 +41,28 @@ func composition(l,low:bool):
 			armed+=int(u.mg_ready())
 		if u.kind=="tank":tanks+=1
 		if u.kind=="aa":guns+=1
-		if u.kind not in ["landing"]:
-			check(u.pos.y>0 and (absf(u.pos.x-l.center.x-320)>50 or absf(u.pos.z-l.center.z)>650),"battery and troops clear of runway")
+		if u.kind!="landing":
+			check(u.pos.y>0,"troops on land")
+			for field in g.fields:
+				var p:Vector3=field.local(u.pos)
+				check(absf(p.x)>field.half_width+16 or absf(p.z)>field.half_length,"troops start clear of both runways")
+		if u.us:check(u.post in l.front.axes[1],"no US units behind inland strongpoints")
 	check(rifles==(144 if low else 252) and armed>0 and armed<rifles,"selective MG issue and infantry scale")
 	check(tanks==(18 if low else 30) and guns==(12 if low else 22),"armoured and AA scale")
 	check(l.zones.size()==9 and l.objectives.size()==9,"nine posts and their cover")
+	var posts:=preload("res://theatre.gd").posts(l.code)
 	for i in 9:
-		check(l.strength_us[i]>0 and l.strength_jp[i]>0 and not l.owners[i],"every front has contact at launch")
-		check(l.point(l.POSTS[i].x,l.POSTS[i].y).distance_to(l.zones[i])<0.05,"zone aligned with terrain")
-	check(l.zones[0].distance_to(l.zones[7])>4700,"expanded front")
+		check(l.strength_jp[i]>0 and not l.owners[i],"all posts initially garrisoned")
+		if not l.front.axes[1].has(i):check(l.strength_us[i]==0,"uncaptured inland post has no US strength")
+		check(l.point(posts[i].x,posts[i].y).distance_to(l.zones[i])<0.05,"zone aligned with terrain")
+	check(l.zones[0].distance_to(l.zones[8])>5000,"expanded front")
+	check(l.front.axes[1].size()==(2 if l.code=="iwo" else 3),"landing axes")
+	l.owners[1]=true
+	l.front.rebuild()
+	check(1 in l.front.axes[1][0] and not l.front.axes[1].has(8),"only linked roads open")
+	l.owners[1]=false
+	l.front.rebuild()
+	check(not l.front.axes[1].has(0),"counterattack closes roads")
 	print(l.code," low=",low," men=",rifles," tanks=",tanks," guns=",guns)
 
 func empty(l):
@@ -161,10 +174,10 @@ func armor_checks():
 	# A clear runway keeps line of sight identical for all target choices.
 	var l=g.land
 	for u in l.units: u.dead=true
-	var gun=l.spawn("tank",true,l.point(320,90),0)
-	var soldier=l.spawn("rifle",false,l.point(345,54),PI)
-	var enemy=l.spawn("tank",false,l.point(320,-85),PI)
-	var screen=l.spawn("tank",true,l.point(320,12),0)
+	var gun=l.spawn("tank",true,g.fields[0].world(Vector3(0,0,90)),g.fields[0].heading)
+	var soldier=l.spawn("rifle",false,g.fields[0].world(Vector3(25,0,54)),PI)
+	var enemy=l.spawn("tank",false,g.fields[0].world(Vector3(0,0,-85)),PI)
+	var screen=l.spawn("tank",true,g.fields[0].world(Vector3(0,0,12)),0)
 	l._scan(gun)
 	check(gun.target==enemy and not soldier.dead,"friendly armour prioritises a dangerous tank")
 	gun.reload=0
@@ -229,7 +242,8 @@ func run():
 			var contact:Array=terrain.trace(p+Vector3.UP*225,p-Vector3.UP*22)
 			if contact.is_empty() or p.distance_to(contact[0])>0.015: valid=false
 		check(valid,"height and swept collision")
-		var pt:Vector3=l.point(320,-93)
+		var pt:Vector3=g.fields[1].world(Vector3(0,0,-93))
+		pt.y=terrain.height_at(pt)
 		var n:int=l.scars
 		g.war.spawn("bomb",pt+Vector3.UP*120,Vector3.DOWN*107,0,6)
 		for i in 90:
@@ -238,9 +252,11 @@ func run():
 		var y:float=terrain.height_at(pt)
 		var crater:Array=terrain.trace(pt+Vector3.UP*8,pt-Vector3.UP*12)
 		check(l.scars==n+1 and y<pt.y-3.6 and absf(crater[0].y-y)<0.02,"live bomb crater updates real collision")
-		check(g.field.repairs>0 and l.support_until[4]>l.clock and l.hits>0,"closing an enemy airstrip supports the airfield assault")
+		check(g.fields[1].repairs>0 and g.fields[0].repairs==0 and l.support_until[4]>l.clock and l.hits>0,"closing an enemy airstrip supports the airfield assault")
 		check(terrain.trace(pt-Vector3.UP*2-Vector3.RIGHT,pt-Vector3.UP*2+Vector3.RIGHT).is_empty(),"shot inside crater")
-		var coast:Array=terrain.trace(l.center+Vector3(0,-0.57,3270),l.center+Vector3(0,-0.57,2550))
+		var beach:Dictionary=l.front.beaches[0]
+		var water:Vector3=beach.edge-Vector3.UP*0.57
+		var coast:Array=terrain.trace(water-beach.inland*220,water+beach.inland*180)
 		check(not coast.is_empty(),"submerged torpedo hits shore")
 		var aa
 		for u in l.units:
@@ -252,7 +268,11 @@ func run():
 		check(hit.size()==2 and hit[1]==aa,"AA gun hit volume")
 		l.hit(hit,"rocket",0)
 		check(aa.dead and aa.model.has_meta("scorched") and l.hits>0,"AA destroyed, no longer firing")
-		var ridge:Vector3=l.point(-1434,1746) if code=="iwo" else l.point(-90,-1530)
+		var ridge:=Vector3.ZERO
+		for x in range(-2700,1500,280):
+			for z in range(-2600,3000,340):
+				var test:Vector3=l.point(x,z)
+				if test.y>ridge.y:ridge=test
 		var swept:Array=g.crash.sweep(ridge+Vector3.UP*51,ridge-Vector3.UP*0.1,D,false)
 		check(ridge.y>64 and not swept.is_empty() and swept[1]=="ground","airframe collides above naval ceiling")
 		if not swept.is_empty():

@@ -2,9 +2,10 @@ extends Node3D
 ## Island coordinates are local to the map. All public queries use simulation
 ## coordinates, so the camera's floating origin never moves the collision grid.
 const TERRAIN=preload("res://island.gdshader")
-# Preserve the original tile count over nine times the area. Air strikes
-# replace only intersected patches with 2 m triangles, including collision.
-const MAP_SCALE:=3.0
+const Survey=preload("res://iwo_survey.gd")
+const Theatre=preload("res://theatre.gd")
+# World-space grid. Air strikes replace only intersected sectors with
+# 2 m triangles. The same triangles are used by the collision queries.
 const CELL:=24.0
 const TILE:=32
 const LEFT:=-3840.0
@@ -18,38 +19,70 @@ const PATCH:=2
 const DETAIL:=12
 const STEPS:=PATCH*DETAIL
 const STRIDE:=STEPS+1
-const CONE:=Vector2(-1680,1755)
-const STRIP_X:=320.0
-const STRIP_ALT:=26.0
-const STRIP_HALF:=Vector2(36,630)
-const IWO_EDGE:=[
-	Vector2(0,960),Vector2(163,956),Vector2(305,948),Vector2(408,862),
-	Vector2(544,790),Vector2(630,714),Vector2(743,501),Vector2(904,333),
-	Vector2(980,182),Vector2(979,11),Vector2(1045,-151),Vector2(966,-349),
-	Vector2(941,-540),Vector2(980,-825),Vector2(834,-1030),Vector2(750,-1101),
-	Vector2(678,-1258),Vector2(514,-1370),Vector2(307,-1448),Vector2(174,-1498),
-	Vector2(67,-1467),Vector2(-89,-1510),Vector2(-297,-1439),Vector2(-457,-1285),
-	Vector2(-611,-1240),Vector2(-819,-1131),Vector2(-934,-946),Vector2(-881,-756),
-	Vector2(-943,-640),Vector2(-987,-507),Vector2(-913,-336),Vector2(-835,-109),
-	Vector2(-775,24),Vector2(-769,224),Vector2(-844,430),Vector2(-947,569),
-	Vector2(-954,704),Vector2(-923,798),Vector2(-828,924),Vector2(-717,1010),
-	Vector2(-598,1050),Vector2(-417,1016),Vector2(-269,969),Vector2(-160,953)
-]
+const CORNER:=Vector2(LEFT,NORTH)
+const ATLAS_SIZE:=Vector2i(1920,2304)
+# Compressed central and southern Okinawa. The Bishi estuary opens west.
+# The northern mountains fall outside the playable sector.
 const OKINAWA_EDGE:=[
-	Vector2(0,960),Vector2(144,977),Vector2(318,941),Vector2(469,980),
-	Vector2(592,944),Vector2(751,1044),Vector2(902,965),Vector2(948,863),
-	Vector2(874,710),Vector2(963,551),Vector2(924,414),Vector2(844,328),
-	Vector2(963,182),Vector2(1067,131),Vector2(1064,-62),Vector2(1133,-188),
-	Vector2(1104,-376),Vector2(1006,-423),Vector2(999,-594),Vector2(1096,-710),
-	Vector2(1112,-978),Vector2(1011,-1276),Vector2(775,-1330),Vector2(618,-1503),
-	Vector2(281,-1539),Vector2(90,-1470),Vector2(-115,-1559),Vector2(-373,-1488),
-	Vector2(-544,-1289),Vector2(-708,-1293),Vector2(-906,-1358),Vector2(-1048,-1219),
-	Vector2(-1035,-990),Vector2(-928,-780),Vector2(-1108,-634),Vector2(-1079,-431),
-	Vector2(-1131,-192),Vector2(-1080,26),Vector2(-1018,118),Vector2(-907,143),
-	Vector2(-843,293),Vector2(-945,433),Vector2(-1004,610),Vector2(-915,733),
-	Vector2(-907,959),Vector2(-767,1041),Vector2(-643,1024),Vector2(-575,951),
-	Vector2(-441,914),Vector2(-352,965),Vector2(-212,957),Vector2(-106,971)
+	Vector2(-2560,-4300),Vector2(-2340,-4440),Vector2(-1750,-4350),Vector2(-1280,-4530),
+	Vector2(-610,-4410),Vector2(-110,-4660),Vector2(210,-4590),Vector2(660,-4750),
+	Vector2(890,-4590),Vector2(1680,-4880),Vector2(2340,-4720),Vector2(2540,-4070),
+	Vector2(2250,-3690),Vector2(1990,-3650),Vector2(1880,-3560),Vector2(1880,-3220),
+	Vector2(1690,-2960),Vector2(1900,-2700),Vector2(2190,-2790),Vector2(2400,-2630),
+	Vector2(2780,-2600),Vector2(3070,-2240),Vector2(3430,-2100),Vector2(3500,-1940),
+	Vector2(3080,-1870),Vector2(2800,-2030),Vector2(2190,-2120),Vector2(2000,-2200),
+	Vector2(1860,-1930),Vector2(1380,-1860),Vector2(1210,-1540),Vector2(1240,-1200),
+	Vector2(1060,-1090),Vector2(1050,-700),Vector2(1210,-350),Vector2(1090,20),
+	Vector2(1180,340),Vector2(960,700),Vector2(1010,1150),Vector2(1090,1290),
+	Vector2(1070,1570),Vector2(1470,1820),Vector2(1560,1700),Vector2(1810,1780),
+	Vector2(2350,2160),Vector2(2110,2480),Vector2(1900,2450),Vector2(1750,2840),
+	Vector2(1430,3030),Vector2(810,3130),Vector2(590,3370),Vector2(230,3270),
+	Vector2(-480,3490),Vector2(-860,3440),Vector2(-1200,3630),Vector2(-1590,3560),
+	Vector2(-1910,3390),Vector2(-2120,3180),Vector2(-2460,3070),Vector2(-2570,2750),
+	Vector2(-2840,2640),Vector2(-3020,2410),Vector2(-2890,2210),Vector2(-2600,2200),
+	Vector2(-2790,1990),Vector2(-2640,1860),Vector2(-2550,1560),Vector2(-2400,1510),
+	Vector2(-2260,1220),Vector2(-2090,1160),Vector2(-2140,1020),Vector2(-1800,910),
+	Vector2(-1770,620),Vector2(-1510,310),Vector2(-1440,30),Vector2(-1550,-200),
+	Vector2(-1400,-360),Vector2(-1320,-630),Vector2(-1520,-770),Vector2(-1410,-960),
+	Vector2(-1690,-1210),Vector2(-1620,-1490),Vector2(-1825,-1745),Vector2(-1870,-2040),
+	Vector2(-1920,-2350),Vector2(-2000,-2500),Vector2(-2010,-2560),Vector2(-2050,-2760),
+	Vector2(-2088,-2890),Vector2(-2110,-3070),Vector2(-2137,-3300),Vector2(-2270,-3480),
+	Vector2(-2240,-3820),Vector2(-2460,-4030)
 ]
+# A short paved section and two crossing taxi strips at Motoyama No. 1.
+# Detached road segments are traced on Map II in addition to the land AI
+# movement paths. They connect the western coast, mine and eastern villages.
+const IWO_SPURS:=[
+	[Vector2(167,600),Vector2(171,556),Vector2(193,497),Vector2(223,449),Vector2(282,382),Vector2(347,379),Vector2(379,383),Vector2(416,409),Vector2(474,410),Vector2(484,393),Vector2(488,351),Vector2(499,270)],
+	[Vector2(162,561),Vector2(254,560),Vector2(294,565),Vector2(292,529),Vector2(292,478),Vector2(286,381)],
+	[Vector2(269,636),Vector2(275,610),Vector2(294,565),Vector2(321,575)],
+	[Vector2(359,381),Vector2(363,400),Vector2(403,441),Vector2(417,451),Vector2(443,451),Vector2(480,437),Vector2(489,448),Vector2(462,475),Vector2(463,490),Vector2(476,516),Vector2(490,523)],
+	[Vector2(365,539),Vector2(382,489),Vector2(384,457),Vector2(403,441)],
+	[Vector2(476,437),Vector2(471,424),Vector2(484,393),Vector2(506,415),Vector2(540,451),Vector2(574,461),Vector2(619,490),Vector2(693,504),Vector2(728,539),Vector2(755,544)],
+	[Vector2(356,678),Vector2(377,647),Vector2(367,611),Vector2(368,581),Vector2(400,546)]
+]
+
+class Field:
+	var centre:Vector2
+	var right:Vector2
+	var back:Vector2
+	var half_length:float
+	var half_width:float
+	var altitude:float
+	var heading:float
+	var index:int
+	func _init(spec:Dictionary):
+		centre=Vector2(spec.center.x,spec.center.z)
+		altitude=spec.center.y
+		half_length=spec.half_length
+		half_width=spec.half_width
+		heading=spec.heading
+		right=Vector2(cos(heading),sin(heading))
+		back=Vector2(-right.y,right.x)
+		index=spec.index
+	func local(p:Vector2)->Vector2:
+		var d:=p-centre
+		return Vector2(d.dot(right),d.dot(back))
 
 class Patch:
 	var highest_rim:=0.0
@@ -62,7 +95,9 @@ class Patch:
 var outline:=PackedVector3Array()
 var _grid:=PackedFloat32Array()
 var _biome:=PackedVector2Array()
-var _radius:=PackedFloat32Array()
+var _shoreline:=PackedVector2Array()
+var _fields:Array[Field]=[]
+var _paving:=PackedByteArray()
 var _ceilings:=PackedFloat32Array()
 var _noise:=FastNoiseLite.new()
 var _earth:=ShaderMaterial.new()
@@ -103,139 +138,237 @@ func build(code:String,center:Vector3):
 	_grass=_grass_mesh()
 	_chips=_chips_mesh()
 	_clump=_clump_mesh()
-	_make_radius(OKINAWA_EDGE if _okinawa else IWO_EDGE)
-	_grid.resize(PITCH*(NZ+1))
+	_shoreline=PackedVector2Array(OKINAWA_EDGE) if _okinawa else Survey.path(Survey.COAST,1.0)
+	var coast:=Survey.shore(PITCH,NZ+1,CORNER,CELL,1.0,328.0,_shoreline)
+	_grid.resize(coast.size())
 	_biome.resize(_grid.size())
 	_ceilings.resize(_grid.size())
 	_ceilings.fill(SEA_FLOOR)
+	for def in Theatre.fields(code):
+		var f:=Field.new(def)
+		var n:=str(_fields.size())
+		_earth.set_shader_parameter("strip_"+n,Vector4(f.centre.x,f.centre.y,f.right.x,f.right.y))
+		# A bit per occupied dispersal, grouped by side and fore/aft.
+		var bays:=0
+		for h:Vector2 in def.hangars:
+			var bay:=0 if absf(h.y)<230 else (1 if absf(h.y)<400 else 2)
+			if h.x<0:bay+=6
+			if h.y<0:bay+=3
+			bays|=1<<bay
+		_earth.set_shader_parameter("size_"+n,Vector4(f.half_width,f.half_length,roundf(rad_to_deg(f.heading)*0.1),bays))
+		_fields.append(f)
 	for j in NZ+1:
 		var z:=NORTH+j*CELL
-		for i in NX+1:
+		for i in PITCH:
 			var x:=LEFT+i*CELL
 			var k:=j*PITCH+i
-			if _okinawa: _sample_okinawa(x/MAP_SCALE,z/MAP_SCALE,k)
-			else: _sample_iwo(x/MAP_SCALE,z/MAP_SCALE,k)
-			if _grid[k]>0:
-				_biome[k].x*=MAP_SCALE
-				if absf(x-STRIP_X)<525.0:_grade_field(x,z,k)
+			var d:=coast[k]
+			if d<=0:
+				_grid[k]=maxf(SEA_FLOOR,d*0.13)
+				_biome[k]=Vector2(d,0)
+			elif _okinawa:_sample_okinawa(x,z,k,d)
+			else:_sample_iwo(x,z,k,d)
+	for j in NZ+1:
+		for i in PITCH:
+			var k:=j*PITCH+i
+			if _grid[k]<=0:continue
+			var point:=CORNER+Vector2(i,j)*CELL
+			for f in _fields:_grade_field(f,point,k)
+	_build_paths(code)
 	for z in range(0,NZ,TILE):
 		for x in range(0,NX,TILE):
 			_tile(x,z)
 	_coast()
 
-# Cut the runway into the valley. Beyond the paved overrun, continue
-# blending the two departure corridors into the natural ground.
-func _grade_field(x:float,z:float,k:int):
-	var side:=absf(x-STRIP_X)
-	var along:=absf(z)
-	var apron:float=(1.0-smoothstep(234,452,side))*(1.0-smoothstep(705,1060,along))
-	var clear:float=1.0-smoothstep(119,245,side)
-	var ceiling:=STRIP_ALT+maxf(0,along-690)*0.051
+func _grade_field(f:Field,at:Vector2,k:int):
+	var p:=f.local(at).abs()
+	if p.x>390 or p.y>f.half_length+2140:return
+	var inland:=smoothstep(7,166,_biome[k].x)
+	var apron:float=(1.0-smoothstep(208,390,p.x))*(1.0-smoothstep(f.half_length+54,f.half_length+310,p.y))*inland
+	var clear:float=1.0-smoothstep(118,223,p.x)
+	var ceiling:=f.altitude+maxf(0,p.y-f.half_length-50)*0.052
 	var grade:=lerpf(_grid[k],minf(_grid[k],ceiling),clear)
-	_grid[k]=lerpf(grade,STRIP_ALT,apron)
+	_grid[k]=lerpf(grade,f.altitude,apron)
 	_biome[k].y*=1.0-apron
 
-# Interpolate the hand drawn coastline once, then look it up by bearing.
-func _make_radius(points:Array):
-	_radius.resize(1025)
-	var segment:=0
-	for i in 1024:
-		var a:=TAU*i/1024.0
-		var next:=points.size()
-		while segment+1<points.size():
-			var b:Vector2=points[segment+1]
-			if fposmod(atan2(b.x,b.y),TAU)>a:
-				next=segment+1
-				break
-			segment+=1
-		var p:Vector2=points[segment]
-		var q:Vector2=points[next%points.size()]
-		var dir:=Vector2(sin(a),cos(a))
-		_radius[i]=p.cross(q-p)/dir.cross(q-p)
-	_radius[1024]=_radius[0]
+func _near_strip(point:Vector2,margin:float)->bool:
+	for f in _fields:
+		var p:=f.local(point).abs()
+		if p.x<margin and p.y<f.half_length+92:return true
+	if not _paving.is_empty():
+		var loc:=Vector2i((point-CORNER)*0.25)
+		if loc.x>=0 and loc.x<ATLAS_SIZE.x and loc.y>=0 and loc.y<ATLAS_SIZE.y:
+			var index:=(loc.y*ATLAS_SIZE.x+loc.x)*2
+			return _paving[index+1]>20 or _paving[index]>42
+	return false
 
-func _edge(x:float,z:float)->float:
-	var t:=fposmod(atan2(x,z),TAU)*(1024.0/TAU)
-	var i:=mini(1023,int(t))
-	return lerpf(_radius[i],_radius[i+1],t-i)-sqrt(x*x+z*z)
-
-func _sample_iwo(x:float,z:float,k:int):
-	var d:=_edge(x,z)
-	if d< -100:
-		_grid[k]=SEA_FLOOR
-		return
-	var flank:=smoothstep(255,560,absf(x))
-	var ash:=_noise.get_noise_2d(x,z)
-	var rock:=_noise.get_noise_2d(x*3.5+86,z*3.5)
-	var beach:float=(1.0-flank)*smoothstep(460,830,z)
-	d+=(ash*52+rock*19)*(1.0-0.86*beach)
-	_biome[k]=Vector2(d,0)
-	if d<=0:
-		_grid[k]=maxf(SEA_FLOOR,d*0.13)
-		return
-	# Successive low ash benches give way to broken high country.
-	# Keep the eastern foot of Suribachi passable for armour.
-	var ramp:=z+ash*21+rock*6
-	var h:=5.6+smoothstep(-835,-760,-ramp)*3.1+smoothstep(-694,-659,-ramp)*4.6
-	h+=smoothstep(-530,-492,-ramp)*4.1+smoothstep(-420,-190,-ramp)*8.6
-	var high:=smoothstep(359,1070,-z+ash*73)
-	h+=high*(51+ash*33+rock*12)+flank*(17+ash*20+rock*13)
-	h+=flank*(18+15*ash)*smoothstep(-130,570,-z)
-	h+=ash*2.7+rock*1.1
-	var apron:=smoothstep(0,150+flank*97,d)
-	h=maxf(0.35,h)*apron+minf(d*0.041,2.1)*(1.0-apron)
-	# Eroded asymmetric cone, steep fluted walls and a recessed summit caldera.
-	var dx:=x-CONE.x/MAP_SCALE
-	var dz:=z-CONE.y/MAP_SCALE
-	var radius:=sqrt(dx*dx*0.92+dz*dz*1.12)
-	var vent:float=1.0-smoothstep(270,423,radius)
-	if vent>0:
-		var theta:=atan2(dz,dx)
-		var ribs:=_noise.get_noise_2d(sin(theta)*410+radius*0.39,cos(theta)*410)
-		var r:=radius+11*rock+6.0*sin(theta*3.0)+5.0*cos(theta*5.0)
-		var crown:=smoothstep(24,87,r)
-		var relief:float=1.0-smoothstep(61,362,r+23*ribs)
-		var cone:=11+relief*(83+crown*(61+8*sin(theta*2)+11*ribs+8*rock))
-		cone+=relief*(1.0-relief)*4*(14*rock+12*ribs)
-		h=lerpf(h,maxf(h,cone*1.19*smoothstep(0,66,d)),vent*smoothstep(228,349,-x))
-	var cover:=smoothstep(-0.49,0.52,ash+rock*0.34+0.12*high)
-	cover*=smoothstep(62,202,d)*(1.0-vent*0.85)
+func _sample_iwo(x:float,z:float,k:int,d:float):
+	var ash:=_noise.get_noise_2d(x*0.48,z*0.48)
+	var rock:=_noise.get_noise_2d(x*1.64+86,z*1.64)
+	var shelf:=smoothstep(10.0,385.0,480.0-z+0.33*x+74*ash)
+	var north:=smoothstep(450.0,1680.0,-z)
+	var isthmus:=1.0-smoothstep(-2160.0,-1080.0,x-0.22*z)
+	var beach:=smoothstep(1100.0,1840.0,0.75*x+z+560)
+	var inland:=d+8.0*ash+5.0*rock
+	# Low black-sand terraces on the southeast landing beaches.
+	var steps:=4.1*smoothstep(32,55,inland)+4.3*smoothstep(81,109,inland)
+	steps+=5.0*smoothstep(147,176,inland)
+	var apron:=smoothstep(0,lerpf(118,284,beach),d)
+	var h:=17.0+26.0*smoothstep(480,1740,1840.0-z)+shelf*34.0+12*north
+	h+=5.0*ash+2.0*rock+(ash*14.0+rock*6.0)*shelf
+	h=lerpf(h,17+8.0*ash+3.0*rock,isthmus)
+	h=lerpf(h,4.5+steps+ash*1.7+rock*0.8,beach*(1.0-smoothstep(140,305,d)))
+	# Broken plateau with isolated high points and a steep quarry face
+	# set back from the East Boat Basin. Grid mountains are in metres.
+	if z<1160:
+		var pt:=Vector2(x,z)
+		h+=28.0*(1.0-smoothstep(25,330,pt.distance_to(Vector2(1093,-268))))
+		h+=17.0*(1.0-smoothstep(35,338,pt.distance_to(Vector2(-67,-1152))))
+		h+=19.0*(1.0-smoothstep(27,365,pt.distance_to(Vector2(1197,-1940))))
+		h+=21.0*(1.0-smoothstep(23,384,pt.distance_to(Vector2(1963,-1137))))
+		var ledge:=1.0-smoothstep(116,410,pt.distance_to(Vector2(675,655)))
+		h+=ledge*(14.0+28.0*(1.0-smoothstep(739,793,z+ash*17.0)))
+		h-=19.0*(1.0-smoothstep(32,170,pt.distance_to(Vector2(762,-907))))
+	h=maxf(1,h)*apron+minf(d*0.078,4.9)*(1.0-apron)
+	var vent:=0.0
+	if x< -1750.0 and z>2120:
+		# Suribachi rises directly above the narrow southwest shore. Preserve
+		# the inner bowl and an irregular high rim around its map position.
+		var delta:=Vector2(x,z)-Survey.local(Survey.PLACES.suribachi_crater,1.0)
+		var radius:=Vector2(delta.x*1.12,delta.y*0.96).length()
+		vent=1.0-smoothstep(295,605,radius)
+		var theta:=atan2(delta.y,delta.x)
+		var ribs:=_noise.get_noise_2d(sin(theta)*430+radius*0.39,cos(theta)*430)
+		var r:=radius+9*rock+7.0*sin(theta*3.0)+6.0*cos(theta*5.0)
+		var crown:=smoothstep(28,106,r)
+		var relief:float=1.0-smoothstep(98,515,r+23*ribs)
+		var cone:=7+relief*(91+crown*(65+3*sin(theta*2)+4*ribs+5*rock))
+		cone+=relief*(1.0-relief)*4*(9*rock+14*ribs)
+		h=lerpf(h,maxf(h,cone*smoothstep(0,92,d)),vent)
+	var cover:=smoothstep(-0.39,0.58,ash+rock*0.34+0.08*shelf)
+	cover*=smoothstep(62,202,d)*(1.0-vent*0.86)
 	_grid[k]=h
 	_biome[k]=Vector2(d,cover)
 
-func _sample_okinawa(x:float,z:float,k:int):
-	var d:=_edge(x,z)
-	if d< -100:
-		_grid[k]=SEA_FLOOR
-		return
-	var flank:=smoothstep(230,630,absf(x))
-	var ridge:=_noise.get_noise_2d(x,z)
-	var stone:=_noise.get_noise_2d(x*3.1,z*3.1+145)
-	var landing:=smoothstep(690,855,z)*(1.0-flank)
-	d+=(ridge*43+stone*21)*(1.0-0.84*landing)
-	_biome[k]=Vector2(d,0)
-	if d<=0:
-		_grid[k]=maxf(SEA_FLOOR,d*0.16)
-		return
-	# The road from the beach winds between cultivated limestone benches.
-	# An elongated, steep-edged ridge overlooks the whole central valley.
-	var bend:=z+sin(x*0.009)*23+ridge*(21+flank*97)
-	var inland:=smoothstep(144,483,-bend)
-	var wall:=smoothstep(317,447,-bend)
-	var h:=7.4+6.6*smoothstep(-819,-721,-bend)+11.0*smoothstep(-481,-311,-bend)
-	h+=7.0*smoothstep(-259,-190,-bend)+6.0*smoothstep(65,140,-bend)
-	h+=inland*14+wall*36+smoothstep(645,798,-bend)*19
-	h+=flank*(19+ridge*39+stone*15+11.0*sin(x*0.011+z*0.004))
-	h+=ridge*5+stone*1.6+smoothstep(598,973,-bend)*(ridge*36+stone*11)
-	var village:float=1.0-smoothstep(90,178,Vector2(x+90,z-600).length())
-	var fields:float=1.0-smoothstep(110,223,Vector2(x-120,z-50).length())
-	var fortress:float=1.0-smoothstep(81,147,Vector2(x+30,z+510).length())
-	h=lerpf(lerpf(lerpf(h,14,village),32,fields),88,fortress)
-	var ramp:=smoothstep(0,178+flank*72,d)
-	var cover:=smoothstep(-0.74,0.3,ridge+stone*0.3)
-	cover*=smoothstep(32,120,d)*(1.0-0.75*maxf(village,fields))
-	_grid[k]=maxf(1.0,h)*ramp+minf(d*0.057,2.4)*(1.0-ramp)
+func _sample_okinawa(x:float,z:float,k:int,d:float):
+	var ridge:=_noise.get_noise_2d(x*0.44,z*0.44)
+	var stone:=_noise.get_noise_2d(x*1.27,z*1.27+145)
+	var spine:=smoothstep(-790,370,x+ridge*190)
+	var south:=smoothstep(-420,440,z)
+	var h:=15.0+smoothstep(10,490,d)*14.0+8.0*ridge+3.0*stone
+	h+=spine*(42+36*ridge+10*stone)
+	h+=south*(9.0+12.0*ridge+6.0*stone)
+	# Kakazu, Urasoe and the Shuri ridges run across the southbound
+	# advance. Low saddles, rather than parallel rows, connect the valleys.
+	if z> -310:
+		var bend:=z-0.19*(x+780)+ridge*72+stone*17
+		h+=39.0*(1.0-smoothstep(35,216,absf(bend-360)))*(1.0-smoothstep(300,840,absf(x+780)))
+		var escarpment:=z+0.28*(x+1110)+ridge*64
+		h+=58.0*(1.0-smoothstep(73,294,absf(escarpment-980)))*(1.0-smoothstep(310,920,absf(x+1110)))
+		h+=68.0*(1.0-smoothstep(119,665,Vector2((x+1350)*0.54,z-1970+117*sin(x*0.003)).length()))
+		h+=38.0*(1.0-smoothstep(22,345,Vector2(x-310,z-1430).length()))
+		h*=0.41+0.59*smoothstep(-2580,-1670,x)
+	# Shallow ford at the Bishi. The channel widens toward the west.
+	if z< -1860 and z> -3140 and x<0:
+		var bank:=absf(z-_river_z(x))
+		var ford:=1.0-smoothstep(24,47,absf(x+1510))
+		var valley:=1.0-smoothstep(13,192,bank)
+		var depth:=1.0+ford*4.4+smoothstep(-1800,-410,x)*23
+		h=lerpf(h,depth+smoothstep(14,69,bank)*5.0,valley*(1.0-smoothstep(-560,0,x)))
+	var ramp:=smoothstep(0,201+spine*58,d)
+	var cover:=smoothstep(-0.67,0.38,ridge+stone*0.31)*smoothstep(32,135,d)
+	_grid[k]=maxf(1,h)*ramp+minf(d*0.067,2.4)*(1.0-ramp)
 	_biome[k]=Vector2(d,cover)
+
+func _river_z(x:float)->float:
+	var t:=x+1510
+	return -2490.0+sin(t*0.011)*24.0+sin(t*0.0045)*42.0-0.041*t
+
+# A single map for roads and secondary airstrips. Draw it once per island,
+# at 4 m per texel, rather than evaluating every road at every fragment.
+func _build_paths(code:String):
+	_paving.resize(2*ATLAS_SIZE.x*ATLAS_SIZE.y)
+	var widths:=PackedFloat32Array()
+	widths.resize(_grid.size())
+	for line:PackedVector2Array in Theatre.lines(code):
+		_draw_path(line,12.0,0)
+		for i in range(1,line.size()):
+			_grade_path(widths,line[i-1],line[i],116,0)
+	if _okinawa:
+		_draw_path(PackedVector2Array([Vector2(-2410,2150),Vector2(-1940,2050),Vector2(-1710,1885),Vector2(-1350,1970),Vector2(-910,2030),Vector2(-217,1910),Vector2(540,2030),Vector2(1110,2140)]),11.0,0)
+		_draw_path(PackedVector2Array([Vector2(-780,360),Vector2(-355,110),Vector2(-169,-295),Vector2(-280,-680),Vector2(-185,-1220),Vector2(125,-1780),Vector2(-115,-2450),Vector2(-42,-2870),Vector2(-420,-3180),Vector2(-961,-3030)]),9.0,0)
+	else:
+		for pixels in IWO_SPURS:_draw_path(Survey.path(pixels,1.0),9.5,0)
+		_draw_path(Survey.path(Survey.TAXIWAY,1.0),18.0,1)
+		for id:String in Survey.AIRSTRIPS:
+			if id.ends_with("_main"):continue
+			var ends:=Survey.path(Survey.AIRSTRIPS[id],1.0)
+			var unfinished:=id.begins_with("AF3")
+			var altitude:float=99.0 if unfinished else _fields[0 if id.begins_with("AF1") else 1].altitude
+			_draw_path(ends,31.0 if unfinished else 39.0,1)
+			_grade_path(widths,ends[0],ends[1],146,altitude)
+	# Condition steep road sections after cutting the airfields. Lock the
+	# runway, hangars and shoulders to their published landing elevation.
+	var lanes:=PackedInt32Array()
+	for k in widths.size():
+		if widths[k]<=0 or _biome[k].x<58:continue
+		var pt:=CORNER+Vector2(k%PITCH,k/PITCH)*CELL
+		var locked:=false
+		for f in _fields:
+			var p:=f.local(pt).abs()
+			if p.x<=205 and p.y<=f.half_length+43:
+				locked=true
+				break
+		if not locked:lanes.append(k)
+	for iteration in (15 if _okinawa else 12):
+		var copy:=_grid.duplicate()
+		for k in lanes:
+			var h:float=(copy[k-1]+copy[k+1]+copy[k-PITCH]+copy[k+PITCH])*0.18
+			h+=(copy[k-PITCH-1]+copy[k-PITCH+1]+copy[k+PITCH-1]+copy[k+PITCH+1])*0.07
+			_grid[k]=lerpf(copy[k],h,widths[k])
+	var atlas:=Image.create_from_data(ATLAS_SIZE.x,ATLAS_SIZE.y,false,Image.FORMAT_RG8,_paving)
+	atlas.generate_mipmaps()
+	_earth.set_shader_parameter("paths",ImageTexture.create_from_image(atlas))
+
+func _draw_path(line:PackedVector2Array,width:float,channel:int):
+	var radius:=0.25*width
+	var brush:=Vector2.ONE*radius
+	for i in range(1,line.size()):
+		var a:=(line[i-1]-CORNER)*0.25-Vector2.ONE*0.5
+		var b:=(line[i]-CORNER)*0.25-Vector2.ONE*0.5
+		var steps:=maxi(1,ceili(a.distance_to(b)/17.0))
+		var vector:=(b-a)/steps
+		var inv:=1.0/maxf(vector.length_squared(),0.00001)
+		for j in steps:
+			var first:=(a.min(a+vector)-brush).ceil()
+			var last:=(a.max(a+vector)+brush).floor()
+			for z in range(maxi(0,first.y),mini(ATLAS_SIZE.y,last.y+1)):
+				for x in range(maxi(0,first.x),mini(ATLAS_SIZE.x,last.x+1)):
+					var p:=Vector2(x,z)-a
+					var r:=(p-vector*clampf(p.dot(vector)*inv,0,1)).length()
+					if r>=radius:continue
+					var index:=(z*ATLAS_SIZE.x+x)*2+channel
+					var strength:=1.0-r/radius if channel==0 else 1.0-smoothstep(radius-2.5,radius,r)
+					_paving[index]=maxi(_paving[index],roundi(strength*255.0))
+			a+=vector
+
+func _grade_path(widths:PackedFloat32Array,a:Vector2,b:Vector2,width:float,altitude:float):
+	var first:=((a.min(b)-CORNER-Vector2.ONE*width)/CELL).ceil()
+	var last:=((a.max(b)-CORNER+Vector2.ONE*width)/CELL).floor()
+	var delta:=b-a
+	var inv:=1.0/maxf(delta.length_squared(),0.00001)
+	for j in range(maxi(1,first.y),mini(NZ,last.y+1)):
+		for i in range(maxi(1,first.x),mini(NX,last.x+1)):
+			var k:=j*PITCH+i
+			if _grid[k]<=0:continue
+			var pt:=CORNER+Vector2(i,j)*CELL-a
+			var r:=(pt-delta*clampf(pt.dot(delta)*inv,0,1)).length()
+			if r>=width:continue
+			var f:=1.0-smoothstep(width*0.42,width,r)
+			if altitude>0:
+				_grid[k]=lerpf(_grid[k],altitude,f*smoothstep(5.0,115.0,_biome[k].x))
+				_biome[k].y*=1.0-f
+			else:widths[k]=maxf(widths[k],f)
 
 # Diagonal from (1,0) to (0,1), identical to the two rendered triangles.
 func _ground(x:float,z:float)->float:
@@ -545,22 +678,26 @@ func crater(p:Vector3,radius:float,depth:float):
 
 # Engineers re-grade only the runway and a feathered shoulder. Leave all
 # impact scars on the neighbouring apron and other objectives intact.
-func repair_strip():
-	var restore:=STRIP_HALF+Vector2(3,3)
-	for patch:Patch in _patches.values():
-		var origin:Vector3=patch.vertices[0]
-		if absf(origin.x-STRIP_X)>restore.x+CELL*PATCH+8 or absf(origin.z)>restore.y+CELL*PATCH+8:continue
-		var changed:=false
-		for i in patch.vertices.size():
-			var v:=patch.vertices[i]
-			var outside:=Vector2(absf(v.x-STRIP_X),absf(v.z))-restore
-			var factor:=smoothstep(0.0,8.0,maxf(outside.x,outside.y))
-			if factor>=1.0:continue
-			v.y=lerpf(STRIP_ALT,v.y,factor)
-			patch.vertices[i]=v
-			patch.scorch[i]*=factor
-			changed=true
-		if changed:_resurface(patch)
+func repair_strip(index:int):
+	for f in _fields:
+		if f.index!=index:continue
+		var restore:=Vector2(f.half_width+3,f.half_length+3)
+		for patch:Patch in _patches.values():
+			var c:=patch.vertices[STEPS*(STRIDE+1)/2]
+			var delta:=f.local(Vector2(c.x,c.z)).abs()-restore
+			if maxf(delta.x,delta.y)>CELL*PATCH+8:continue
+			var changed:=false
+			for i in patch.vertices.size():
+				var v:=patch.vertices[i]
+				var outside:=f.local(Vector2(v.x,v.z)).abs()-restore
+				var factor:=smoothstep(0.0,8.0,maxf(outside.x,outside.y))
+				if factor>=1.0:continue
+				v.y=lerpf(f.altitude,v.y,factor)
+				patch.vertices[i]=v
+				patch.scorch[i]*=factor
+				changed=true
+			if changed:_resurface(patch)
+		return
 
 # Small plants and scree have no collision. Keep a compact list per 768 m
 # block, so a crater can remove nearby instances without rebuilding a mesh.
@@ -606,26 +743,23 @@ func _chips_mesh()->Mesh:
 func _dress_ground(x:int,z:int):
 	var ox:=LEFT+x*CELL
 	var oz:=NORTH+z*CELL
-	if absf(ox+384)>2440 or absf(oz+384)>3380: return
+	if absf(ox+384)>3370 or oz+384>3550: return
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=x*7291+z*1277+1031
 	var grass:Array[Transform3D]=[]
 	var stones:Array[Transform3D]=[]
-	var field_tile:=_okinawa and oz>=-1536 and oz<=1536
+	var field_tile:=_okinawa and oz>=-3840 and oz<=1536
 	for _i in (1540 if field_tile else 690):
 		var u:=ox+CELL*TILE*rng.randf()
 		var v:=oz+CELL*TILE*rng.randf()
 		var edge:=false
-		if absf(u-STRIP_X)<226 and absf(v)<680:continue
-		if absf(u)>2510 or v>2950 or v< -3450: continue
-		if _okinawa:
-			# Soil ridges and field margins share the shader's crop grid.
-			if v> -804 and v<1980:
-				var gx:=fposmod(u+0.24*v+4.7*sin(v*0.014),86.0)
-				var gz:=fposmod(v-0.19*u+5.2*sin(u*0.018),63.0)
-				var lane:=minf(minf(gx,86-gx),minf(gz,63-gz))
-				if lane<0.92: continue
-				edge=lane<3.41
+		if _near_strip(Vector2(u,v),226):continue
+		if absf(u)>3370 or v>3640 or v< -4940: continue
+		if field_tile:
+			# Only clump tall grasses on the valley floor. The high karst
+			# retains scrub and rock outcrops, independent of farm plots.
+			var height:=_base((u-LEFT)/CELL,(v-NORTH)/CELL)
+			edge=height>6 and height<39 and _noise.get_noise_2d(u,v)>0.42
 		if not edge and rng.randf()>(0.12 if field_tile else 0.29): continue
 		var rock:=rng.randf()<(0.09 if edge else (0.32 if _okinawa else 0.58))
 		var count:=rng.randi_range(2,5) if edge else rng.randi_range(1,3)
@@ -713,7 +847,7 @@ func _scatter(x:int,z:int):
 		var u:=x+rng.randf()*TILE
 		var v:=z+rng.randf()*TILE
 		var location:=Vector2(LEFT+u*CELL,NORTH+v*CELL)
-		if absf(location.x-STRIP_X)<235 and absf(location.y)<719:continue
+		if _near_strip(location,235):continue
 		var k:=floori(v)*PITCH+floori(u)
 		if _grid[k]<0.5: continue
 		var scrub:bool=rng.randf()<_biome[k].y*1.35
@@ -753,21 +887,23 @@ uniform sampler2D grain : filter_linear_mipmap,repeat_enable;
 varying vec2 world_xz;
 void vertex(){world_xz=VERTEX.xz;}
 void fragment(){
-	float n=texture(grain,world_xz/170.0).r;
-	float grit=texture(grain,world_xz/41.0+vec2(TIME*0.004,0.0)).r;
-	float shoal=1.0-smoothstep(12.0,52.0+n*19.0,UV.x);
-	float phase=UV.x+TIME*1.32+n*9.5+grit*3.1;
-	float surge=0.5+0.5*cos(phase*0.49);
-	float wave=smoothstep(0.70,1.0,surge*0.68+grit*0.59);
-	float froth=clamp(wave+(1.0-smoothstep(0.0,7.0,UV.x))*grit,0.0,1.0);
-	vec3 aqua=mix(vec3(0.11,0.51,0.52),vec3(0.24,0.64,0.61),n);
-	ALBEDO=mix(aqua,vec3(0.89,0.93,0.88),froth);
-	ALPHA=(0.26+0.61*froth)*shoal*smoothstep(-3.0,0.5,UV.x);
+	vec2 drift=vec2(TIME*0.005,-TIME*0.007);
+	float n=texture(grain,world_xz/398.0+drift*0.3).r;
+	float chop=texture(grain,world_xz/127.0+drift).r;
+	float flecks=texture(grain,world_xz.yx/34.0-drift*1.5).r;
+	float foam=texture(grain,world_xz/11.0+drift*2.2).r;
+	float edge=UV.x+23.0*(chop-0.5)+11.0*(flecks-0.5);
+	float shoal=1.0-smoothstep(3.0,29.0+29.0*n,edge);
+	float surge=0.5+0.5*cos(0.24*edge+TIME*1.5+15.0*n+12.0*chop);
+	float froth=smoothstep(0.46,0.70,0.32*chop+0.31*flecks+0.22*foam+0.15*surge);
+	float nearshore=1.0-smoothstep(-1.0,15.0,edge);
+	vec3 aqua=mix(vec3(0.092,0.365,0.413),vec3(0.193,0.534,0.491),n);
+	ALBEDO=mix(aqua,vec3(0.857,0.906,0.867),clamp(froth+nearshore*0.22,0.0,1.0));
+	ALPHA=(0.31+0.58*froth+0.08*nearshore)*shoal*smoothstep(-3.0,0.4,UV.x);
 }
 """
 
 func _coast():
-	const COUNT=512
 	var surf:=SurfaceTool.new()
 	surf.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var shader:=Shader.new()
@@ -776,21 +912,32 @@ func _coast():
 	breaker.shader=shader
 	breaker.set_shader_parameter("grain",_grain)
 	surf.set_material(breaker)
-	for i in COUNT+1:
-		var a:=TAU*i/COUNT
-		var ray:=Vector3(sin(a),0,cos(a))
-		var lo:=0.0
-		var hi:=1800.0*MAP_SCALE
-		for j in 17:
-			var r:=(lo+hi)*0.5
-			if height_at(position+ray*r)>0: lo=r
-			else: hi=r
-		var base:=ray*lo
+	# Follow every segment, including the re-entrant shoreline around the
+	# neck of Suribachi. Project the foam back to the actual zero crossing.
+	var path:=PackedVector2Array()
+	var a:=_shoreline[-1]
+	for b:Vector2 in _shoreline:
+		var count:=maxi(1,ceili(a.distance_to(b)/34.0))
+		for s in count:path.append(a.lerp(b,float(s)/count))
+		a=b
+	for i in path.size()+1:
+		var u:=i%path.size()
+		var tangent:=(path[(u+1)%path.size()]-path[u-1]).normalized()
+		var ray:=Vector2(tangent.y,-tangent.x)
+		var lo:= -48.0
+		var hi:=48.0
+		for j in 14:
+			var mid:=(lo+hi)*0.5
+			var uv:=(path[u]+ray*mid-CORNER)/CELL
+			if _base(uv.x,uv.y)>0:lo=mid
+			else:hi=mid
+		var beach:=path[u]+ray*(lo+hi)*0.5
+		var base:=Vector3(beach.x,0,beach.y)
 		outline.append(base+position)
 		for shift in [-4.0,72.0]:
 			surf.set_uv(Vector2(shift,0))
 			surf.set_normal(Vector3.UP)
-			surf.add_vertex(base+ray*shift+Vector3.UP*0.17)
+			surf.add_vertex(base+Vector3(ray.x,0,ray.y)*shift+Vector3.UP*0.17)
 		if i>0:
 			var k:=i*2
 			for v in [k-2,k-1,k,k,k-1,k+1]: surf.add_index(v)
@@ -807,9 +954,12 @@ func dress_battlefield(zones:Array,sites:Array):
 	var wear:=Image.create(1920,2304,false,Image.FORMAT_L8)
 	wear.fill(Color.BLACK)
 	var sheet:=Rect2i(0,0,1920,2304)
+	var footprints:Array[Rect2]=[]
 	for site in sites:
 		var bounds:AABB=site.bounds
 		var midpoint:=bounds.get_center()-position
+		var corner:=bounds.position
+		footprints.append(Rect2(corner.x,corner.z,bounds.size.x,bounds.size.z))
 		var centre:=Vector2i(roundi((midpoint.x-LEFT)*0.25),roundi((midpoint.z-NORTH)*0.25))
 		var dx:=maxi(1,ceili(bounds.size.x*0.125))
 		var dz:=maxi(1,ceili(bounds.size.z*0.125))
@@ -824,9 +974,20 @@ func dress_battlefield(zones:Array,sites:Array):
 	var random:=RandomNumberGenerator.new()
 	random.seed=245962
 	for i in zones.size():
-		if i==4:continue
+		if i==_fields[0].index or i==_fields[1].index:continue
 		for side:float in [-1.0,1.0]:
 			for loc in [Vector2(56,152),Vector2(145,-76),Vector2(216,-185),Vector2(11,211),Vector2(279,-148)]:
 				var p:Vector3=zones[i]+Vector3(side*(loc.x+random.randf_range(-3,3)),0,loc.y+random.randf_range(-15,15))
-				if absf(p.x-position.x-STRIP_X)<100:continue
-				crater(p,random.randf_range(5.0,11.0),random.randf_range(1.0,2.1))
+				if _near_strip(Vector2(p.x-position.x,p.z-position.z),100):continue
+				var radius:=random.randf_range(5.0,11.0)
+				var depth:=random.randf_range(1.0,2.1)
+				# These impacts predate construction. Never remove ground under
+				# a standing wall without also running live structural damage.
+				var blast:=Rect2(Vector2(p.x,p.z),Vector2.ZERO).grow(1.32*radius+2)
+				var blocked:=false
+				for footprint:Rect2 in footprints:
+					if blast.intersects(footprint):
+						blocked=true
+						break
+				if not blocked:crater(p,radius,depth)
+	_paving.clear()

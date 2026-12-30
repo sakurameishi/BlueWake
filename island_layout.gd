@@ -1,194 +1,261 @@
 extends RefCounted
-# Local metre coordinates. A private seed keeps art variations independent
-# of the streams used for the battle, shell dispersion and air patrols.
-const SIDES:=[-1.0,1.0]
+# The terrain, flight deck, ground commander and map all share this survey.
+const T=preload("res://theatre.gd")
+const S=preload("res://iwo_survey.gd")
+const RAD:={"bunker":8.6,"cave":10.0,"wall":6.1,"tree":3.0,"post":13.3,"obstacle":2.5,
+	"hangar":21.0,"airframe":8.0,"fuel":10.0,"house":8.1,"tower":6.5,"shed":8.0,
+	"sandbags":4.0,"stores":4.4,"trench":15.6,"revetment":9.2}
 var _land
 var _rng:=RandomNumberGenerator.new()
-var _okinawa:=false
+var _oki:=false
+var _sites:={}
+var _fields:Array
+var _taxi:=[]
+var _lanes:=[]
+var _guns:=[]
+var _roads:=[]
+var _reserved:=[]
+var _posts:Array
 
 func build(land):
 	_land=land
-	_okinawa=land.code=="okinawa"
-	_rng.seed=19450417 if _okinawa else 19450227
-	for i in land.zones.size():
-		var zone:Vector3=land.zones[i]-land.center
-		var kind:="tower" if i==4 else "bunker"
-		if _okinawa and i in [0,5]:kind="house"
-		land.objectives.append(land.forts.place(kind,land.zones[i],PI))
-		if i==4:_airfield()
-		else:_strongpoint(i,zone.x,zone.z)
-	_beaches()
-	_outposts()
+	_oki=land.code=="okinawa"
+	_rng.seed=19450401 if _oki else 19450219
+	_posts=T.posts(land.code)
+	_fields=T.fields(land.code)
+	_roads=T.lines(land.code)
+	_guns=T.batteries(land.code)
+	for f in _fields:
+		var n:=Vector2.UP.rotated(f.heading)
+		var p:=Vector2(f.center.x,f.center.z)
+		_lanes.append([p,n,f.half_length])
+	if not _oki:
+		for key in S.AIRSTRIPS:
+			if not key.ends_with("_main"):_taxi.append(S.path(S.AIRSTRIPS[key],1.0))
+	for b in T.beaches(land.code):
+		_roads.append(PackedVector2Array([b[0],b[0]+b[1]*108,_posts[b[2]]]))
+	for path in _roads:
+		for j in range(1,path.size()):
+			var a:Vector2=path[j-1]
+			var b:Vector2=path[j]
+			_reserved.append([Rect2(a,Vector2.ZERO).expand(b).grow(46.0),a,b])
+	# The capture position is an actual observation post at the side of
+	# the approach. Movement lanes do not pass through its footprint.
+	for i in _posts.size():
+		var site:Dictionary={}
+		var target:Vector2=_posts[1] if i!=1 else T.beaches(land.code)[1][0]
+		var kind:="tower" if i in [2,4] else ("house" if _oki and i in [0,5] else "bunker")
+		for j in 110:
+			var p:Vector2=_posts[i]+Vector2.RIGHT.rotated(i*1.7+j*2.4)*(15+0.92*j)
+			site=_place(kind,p,p.direction_to(target))
+			if not site.is_empty():break
+		if site.is_empty():
+			for k in 84:
+				var alt:Vector2=_posts[i]+Vector2.RIGHT.rotated(k*2.4)*(26+k)
+				site=_place("sandbags",alt,alt.direction_to(target))
+				if not site.is_empty():break
+		assert(not site.is_empty(),"Unavailable observation site "+str(i))
+		land.objectives.append(site)
+	for f in _fields:_field(f)
+	if _oki:_okinawa()
+	else:_iwo()
+	_littoral()
+	for gun in _guns:
+		var pos:Vector2=gun[0]
+		var facing:=pos.direction_to(_posts[1])
+		_place("revetment",pos-facing*17,-facing)
+		_place("stores",pos+facing.orthogonal()*15.5,facing)
+		_place("sandbags",pos+facing*14.2,facing)
 	_land.terrain.dress_battlefield(land.zones,land.forts.sites)
 
-func _place(kind:String,x:float,z:float,yaw:=0.0):
-	# Both threshold approaches remain free of structures and vegetation.
-	if absf(x-320)<94 and absf(z)<2060:return
-	var ground:Vector3=_land.point(x,z)
-	if ground.y<0.83:return
-	_land.forts.place(kind,ground,yaw)
+func _height(p:Vector2)->float:
+	return _land.point(p.x,p.y).y
 
-func _airfield():
-	# A gated command compound behind the tower leaves the taxiways open.
-	for side:float in SIDES:
-		_place("house",527,side*36,PI/2)
-		_place("house",625,side*55,PI/2)
-		_place("stores",625,side*39,PI/2)
-		_place("revetment",584,side*91,PI*0.5*side)
-		for k in 5:
-			_place("wall",578,side*(15+k*12),PI/2)
-			_place("sandbags",640,side*(21+k*7.4),PI/2)
-		var x:=320+side*163
-		for z:float in [-480,-310,-150,150,310,480]:
-			_place("hangar",x,z,side*PI/2)
-			_place("airframe",320+side*119,z+9,side*1.34)
-			_place("airframe",320+side*119,z-10,side*1.34)
-			for k in 3:
-				_place("wall",x+side*23,z+(k-1)*12,PI/2)
-			_place("stores",x,z+26)
-			_place("stores",x+side*8,z+26)
-		for sign_z:float in SIDES:
-			_place("fuel",x+side*54,sign_z*392)
-			_place("house",x+side*34,sign_z*212)
-			_place("bunker",x+side*43,sign_z*571,PI if sign_z>0 else 0.0)
-			_place("revetment",x+side*8,sign_z*596,PI if sign_z>0 else 0.0)
-			_place("sandbags",x,sign_z*64,0)
-			# The maintenance line runs outwards from the taxi lanes to
-			# arched stores, fuel revetments and a staggered supply camp.
-			for j in 3:
-				_place("shed",320+side*(137+j*15),sign_z*398,0)
-				_place("wall",320+side*(193+j*12),sign_z*370,0)
-				_place("shed",320+side*232,sign_z*(437+j*34))
-				_place("house",320+side*256,sign_z*(420+j*29),PI*0.5)
-			for j in 4:
-				_place("airframe",320+side*(117+j*20),sign_z*259,side*0.48)
-				_place("post",320+side*(266+_rng.randf_range(-3,3)),sign_z*(209+j*23),0.07)
-				_place("stores",320+side*225,sign_z*(220+j*13))
-				_place("sandbags",320+side*(224+j*7),sign_z*200)
-			for j in 11:
-				_place("tree",320+side*(299+_rng.randf_range(-5,5)),sign_z*(218+j*24),_rng.randf_range(0,TAU))
-			for j in 5:
-				_place("revetment",320+side*(153+22*j),sign_z*647,PI if sign_z>0 else 0.0)
-			for j in 3:_place("trench",320+side*(116+35*j),sign_z*696,0.15*side)
-		_place("bunker",x+side*112,0,PI)
-		for k in 6:
-			_place("tree",x+side*130,260+k*17,_rng.randf_range(0,TAU))
+func _free(p:Vector2,r:float,furniture:bool)->bool:
+	for line in _lanes:
+		var d:Vector2=p-line[0]
+		var along:=absf(d.dot(line[1]))
+		if along<line[2]+1030 and absf(d.cross(line[1]))<r+(68.0 if along<line[2]+95 else 85.0):return false
+	for line in _taxi:
+		if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,line[0],line[1]))<pow(29+r,2):return false
+	if not furniture:
+		for segment in _reserved:
+			if not segment[0].has_point(p):continue
+			if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,segment[1],segment[2]))<pow(r+9,2):return false
+		for gun in _guns:
+			if p.distance_squared_to(gun[0])<pow(r+6,2):return false
+	var cell:=Vector2i((p/56).floor())
+	for a in range(cell.x-1,cell.x+2):
+		for b in range(cell.y-1,cell.y+2):
+			for item in _sites.get(Vector2i(a,b),[]):
+				if p.distance_squared_to(item[0])<pow(r+item[1],2):return false
+	return true
 
-func _strongpoint(i:int,x:float,z:float):
-	# Keep corridors at ±42 and ±88 m on both sides of every
-	# objective. They serve as tank routes and AA deployment sites.
-	var village:=_okinawa and i in [0,3,5]
-	var depot:=(_okinawa and i==2) or (not _okinawa and i==5)
-	for side:float in SIDES:
-		_place("bunker",x+side*133,z-42,PI+side*0.23)
-		# A web of forward fire trenches, perpendicular communication
-		# trenches and rear bivouacs leaves a vehicle lane on each flank.
-		_place("trench",x+side*63,z-16,0.14*side)
-		_place("trench",x+side*62,z+92,-0.1*side)
-		_place("trench",x+side*20,z+60,PI*0.5+0.08*side)
-		_place("trench",x+side*19,z+98,-0.11*side)
-		_place("trench",x+side*115,z-71,PI*0.5+0.06*side)
-		_place("trench",x+side*16,z-119,0.15*side)
-		_place("trench",x+side*62,z-127,-0.14*side)
-		_place("trench",x+side*117,z+11,PI*0.5+0.12*side)
-		_place("post",x+side*15,z-157,side*0.05)
-		_place("post",x+side*122,z-150,side*0.06)
-		_place("post",x+side*122,z-183,side*0.06)
-		_place("shed",x+side*155,z-201,PI/2)
-		for count in 4:
-			_place("tree",x+side*(24+_rng.randf_range(-5,5)),z-123-count*15,_rng.randf_range(0,TAU))
-			_place("stores",x+side*(119+count*9),z-132)
-		for count in 3:
-			_place("post",x+side*(217+count*39),z+_rng.randf_range(37,48),_rng.randf_range(-0.15,0.15))
-			_place("post",x+side*(217+count*39),z+_rng.randf_range(64,71),_rng.randf_range(-0.15,0.15))
-			_place("tree",x+side*(214+count*39),z+16,_rng.randf_range(0,TAU))
-			_place("tree",x+side*(215+count*39),z+103,_rng.randf_range(0,TAU))
-		_place("revetment",x+side*65,z+47,PI-side*0.24)
-		_place("revetment",x+side*128,z-109,side*0.3)
-		for k in 3:
-			_place("sandbags",x+side*(9+7.44*k),z+19+3.2*k,side*0.47)
-			_place("wall",x+side*64,z-42-k*12,PI/2)
-			_place("stores",x+side*18,z-55-k*10,_rng.randf_range(-0.15,0.15))
-		for k in 4:
-			_place("wall",x+side*(113+k*12),z+27,0)
-			if _okinawa or i<6:
-				_place("house",x+side*162,z-50-k*24,_rng.randf_range(-0.15,0.15))
-		if village:
-			# Staggered farm courtyards, garden walls and a back lane.
-			for j in 7:
-				_place("house",x+side*(138.0+14*(j%2)),z+69+j*22,_rng.randf_range(-0.24,0.24))
-				_place("wall",x+side*114,z+63+j*12,PI/2)
-				_place("tree",x+side*(184+_rng.randf_range(-7,7)),z+59+j*23,_rng.randf_range(0,TAU))
-		elif depot:
-			for j in 3:
-				_place("fuel",x+side*214,z-22-j*34)
-				for k in 3:
-					_place("stores",x+side*(200+10*k),z+5+j*10,_rng.randf_range(-0.19,0.19))
-				_place("revetment",x+side*222,z+132+j*23,PI*0.5*side)
-		else:
-			# Staggered firing bays on the approaches to the ridges.
-			var stagger:=float(i%3)*7
-			for k in 4:
-				var px:=x+side*(123+k*15)
-				var pz:=z+90+stagger+sin(k*1.2)*17
-				_place("revetment",px,pz,PI-side*(k-2)*0.18)
-				_place("sandbags",px,pz+15,-side*0.25)
-		if _okinawa:
-			for j in 8:
-				_place("tree",x+side*_rng.randf_range(174,192),z-44-j*18,_rng.randf_range(0,TAU))
-		elif i>=6:
-			for j in 4:
-				_place("bunker",x+side*(154+31*j),z-174-12*j,PI+side*0.3)
-				_place("stores",x+side*(154+31*j),z-191-12*j)
-	_place("fuel",x+189,z-178)
-	_place("bunker",x-62,z-194)
+func _place(kind:String,p:Vector2,facing:Vector2,furniture:=false)->Dictionary:
+	var r:float=RAD[kind]
+	var h:=_height(p)
+	if h<0.68 or not _free(p,r,furniture):return {}
+	var lateral:=facing.orthogonal()*r*0.85
+	var depth:=facing*minf(r,5)
+	var tilt:=absf(_height(p+lateral)-_height(p-lateral))
+	var fall:=absf(_height(p+depth)-_height(p-depth))
+	if kind not in ["tree","cave","obstacle"]:
+		if tilt>maxf(1.6,r*0.23) or fall>2.45:return {}
+	var cell:=Vector2i((p/56).floor())
+	if not _sites.has(cell):_sites[cell]=[]
+	_sites[cell].append([p,r])
+	var at:Vector3=_land.center+Vector3(p.x,h,p.y)
+	return _land.forts.place(kind,at,atan2(-facing.x,-facing.y))
 
-func _beaches():
-	for x:float in [-910,165,1360]:
+func _field(f:Dictionary):
+	var centre:=Vector2(f.center.x,f.center.z)
+	var along:=Vector2.UP.rotated(f.heading)
+	var right:=Vector2.RIGHT.rotated(f.heading)
+	for pos in f.hangars:
+		var p:Vector2=centre+right*pos.x-along*pos.y
+		var out:Vector2=right*signf(pos.x)
+		_place("hangar",p,-out,true)
+		for side in [-1.0,1.0]:
+			_place("airframe",p-out*45+along*side*11,-out.rotated(side*0.17),true)
+			_place("wall",p+out*26+along*side*8,-out,true)
+			_place("stores",p+along*side*32,along,true)
+		_place("shed",p+out*30+along*39,-out)
+		_place("revetment",p-out*19-along*45,out)
+		_place("post",p+out*61-along*31,-out)
+		_place("fuel",p+out*76+along*14,-out)
+	for side in [-1.0,1.0]:
+		for j in 13:
+			var at:Vector2=centre+along*(-590+j*98)+right*side*_rng.randf_range(246,307)
+			_place("trench" if j%3==0 else "revetment",at,right*side)
+			_place("sandbags",at+along*19,right*side)
+			if j%4==1:_place("bunker",at+along*33,right*side)
+
+# Choose traversable shelves along a real crest. The embrasure looks
+# downhill towards the approach. Reserve the reverse slope for stores.
+func _line(path:PackedVector2Array,approach:Vector2,depth:int,interval:=42.0):
+	var travel:=0.0
+	var serial:=0
+	for j in range(1,path.size()):
+		var a:=path[j-1]
+		var b:=path[j]
+		var dir:=a.direction_to(b)
+		var length:=a.distance_to(b)
+		while travel<length:
+			var anchor:=a+dir*travel
+			var front:=dir.orthogonal()
+			if front.dot(approach-anchor)<0:front=-front
+			var high:=-INF
+			var p:=anchor
+			for step in range(-3,4):
+				var sample:=anchor+front*step*10.5
+				var h:=_height(sample)
+				var slope:=absf(_height(sample+dir*11)-_height(sample-dir*11))
+				var score:=h-0.7*slope-absf(step)*0.26
+				if score>high and slope<3.2:
+					p=sample
+					high=score
+			if high>1:
+				var aim:=front.rotated(_rng.randf_range(-0.12,0.12))
+				var strong:=serial%5==1
+				_place("bunker" if strong else "trench",p,aim)
+				if strong:
+					_place("revetment",p+dir*22-front*14,front)
+					_place("stores",p-front*21,front)
+				if serial%3!=0:_place("sandbags",p+front*18,front)
+				if depth>1:
+					var back:=p-front*_rng.randf_range(49.0,79.0)
+					_place("trench" if serial%4 else "post",back,-dir if serial%3 else aim)
+					if serial%3==1:_place("stores",back-dir*19,front)
+					if serial%7==1:_place("shed",back-front*21,front)
+					if serial%4==1:_place("revetment",back-front*38,front)
+			serial+=1
+			travel+=interval*_rng.randf_range(0.83,1.19)
+		travel-=length
+
+func _caves(anchor:Vector2,span:float):
+	for i in 24:
+		var p:=anchor+Vector2.RIGHT.rotated(2.4*i)*span*sqrt(float(i+1)/24.0)
+		var slope:=Vector2(_height(p-Vector2(13,0))-_height(p+Vector2(13,0)),
+			_height(p-Vector2(0,13))-_height(p+Vector2(0,13)))
+		if slope.length()<3.1 or _height(p)<12:continue
+		if not _oki and p.distance_to(S.local(S.PLACES.suribachi_crater,1.0))<165:continue
+		var down:=slope.normalized()
+		if _place("cave",p,down).is_empty():continue
+		_place("sandbags",p+down*13,down)
+		_place("stores",p+down.orthogonal()*16,down)
+
+func _village(street:PackedVector2Array,palms:bool):
+	for j in range(1,street.size()):
+		var from:=street[j-1]
+		var to:=street[j]
+		var road:=from.direction_to(to)
+		var n:=road.orthogonal()
+		var t:=0.0
+		while t<from.distance_to(to):
+			var sign_side:float=-1 if _rng.randf()<0.5 else 1
+			var side:=n*sign_side
+			var at:=from+road*t+side*_rng.randf_range(20,51)
+			var face:=-side.rotated(_rng.randf_range(-0.21,0.21))
+			if not _place("house" if _rng.randf()>0.17 else "shed",at,face).is_empty():
+				_place("wall",at+face*16,face)
+				_place("stores",at-road*14,face)
+				if palms:
+					_place("tree",at+side*12,face)
+					_place("tree",at+side*14+road*9,face)
+					_place("wall",at+road*13,road)
+			t+=_rng.randf_range(22,38) if palms else _rng.randf_range(48,77)
+
+func _iwo():
+	# Emplacements follow the two defense belts and the separate volcanic
+	# stronghold, with no huts or palm plantations on the ash beaches.
+	var sea:=Vector2(1010,2040)
+	_line(S.path(S.PRIMARY,1.0),sea,2,40)
+	_line(S.path(S.SECONDARY,1.0),Vector2(-273,197),2,51)
+	_line(S.path(S.SURIBACHI,1.0),_posts[1],2,35)
+	_line(S.path([Vector2(94,900),Vector2(146,832),Vector2(165,727),Vector2(194,689)],1.0),_posts[1],1)
+	_line(S.path([Vector2(406,662),Vector2(465,641),Vector2(493,648),Vector2(539,662)],1.0),sea,2,33)
+	_line(S.path([Vector2(335,252),Vector2(414,283),Vector2(505,246),Vector2(583,283),Vector2(657,304)],1.0),_posts[4],1)
+	_line(S.path([Vector2(505,189),Vector2(539,195),Vector2(605,161)],1.0),_posts[7],2)
+	for key in ["hill382","hill362A","hill362B","hill362C","suribachi_crater","quarry"]:
+		_caves(S.local(S.PLACES[key],1.0),334 if key=="suribachi_crater" else 219)
+	for key in ["kita","nishi","minami","motoyama","higashi"]:
+		var p:=S.local(S.PLACES[key],1.0)
+		_village(PackedVector2Array([p+Vector2(-136,105),p,p+Vector2(175,-58)]),false)
+
+func _okinawa():
+	# Villages follow the road and river. The southern lines face north,
+	# curving east to anchor the flank on Conical Hill.
+	for i in [0,1,3,6,8,11]:_village(_roads[i],true)
+	_village(PackedVector2Array([Vector2(-2500,2230),Vector2(-2120,2050),Vector2(-1750,2025),_posts[8]]),true)
+	_line(PackedVector2Array([Vector2(-1790,-2390),Vector2(-1380,-2360),Vector2(-815,-2420)]),_posts[1],1)
+	_line(PackedVector2Array([Vector2(-1375,-985),Vector2(-1080,-870),Vector2(-730,-741),Vector2(-315,-761)]),_posts[4],1)
+	_line(PackedVector2Array([Vector2(-1650,244),Vector2(-1293,139),_posts[6],Vector2(-318,313),Vector2(247,538)]),_posts[5],2,34)
+	_line(PackedVector2Array([Vector2(-1873,1096),_posts[7],Vector2(-721,816),Vector2(-637,904)]),_posts[6],2,33)
+	_line(PackedVector2Array([Vector2(-2269,1876),_posts[8],Vector2(-994,1720),Vector2(-588,1644),Vector2(310,1430),Vector2(684,1182)]),_posts[7],2,36)
+	for p in [_posts[6],_posts[7],_posts[8],Vector2(310,1430)]:_caves(p,341)
+	for k in 5:
+		var p:=Vector2(-1650+k*371,435+k*259)
+		for j in 38:_place("tree",p+Vector2(_rng.randf_range(-247,247),_rng.randf_range(-76,76)),Vector2.UP)
+
+func _littoral():
+	var strips:=[]
+	if _oki:
+		for b in T.beaches("okinawa"):strips.append([b[0],b[1],158])
+	else:
+		for pair in S.LANDING.values():
+			var ends:=S.path(pair,1)
+			strips.append([ends[0].lerp(ends[1],0.5),ends[0].direction_to(ends[1]).orthogonal(),ends[0].distance_to(ends[1])*0.48])
+	for segment in strips:
+		var inward:Vector2=segment[1]
+		if not _oki and inward.y>0:inward=-inward
+		var across:=inward.orthogonal()
 		for j in range(-9,10):
-			if absi(j)<2:continue
-			var u:=x+j*21
-			var z:=3300.0
-			while z>1450 and _land.point(u,z).y<1.1:z-=18
-			_place("obstacle",u,z-22,_rng.randf_range(-1,1))
-			if j%2==0:_place("obstacle",u+7,z-37,_rng.randf_range(-1,1))
-			if absi(j)==6:_place("bunker",u,z-120,PI)
+			var p:Vector2=segment[0]+across*(segment[2]*j/9)
+			if abs(j)>1 and j%2==0:_place("obstacle",p+inward*_rng.randf_range(28,54),across)
+			if j in [-7,6]:
+				var at:=p+inward*_rng.randf_range(102,155)
+				var face:=(across*signi(-j)-inward*0.65).normalized()
+				_place("bunker",at,face)
+				_place("trench",at+inward*25,-inward)
+				_place("sandbags",at-inward*12,face)
 
-func _outposts():
-	# The approaches between objectives are also physically defensible.
-	# Use a light screen on the two flanks and a deeper line before the ridge.
-	for column in 3:
-		for row in 2:
-			var origin:Vector3=_land.zones[row*3+column]-_land.center
-			var next:Vector3=_land.zones[(row+1)*3+column]-_land.center
-			for k in 2:
-				var post:=origin.lerp(next,0.36+k*0.28)
-				var side:=1.0 if (k+column)%2==0 else -1.0
-				var x:=post.x+side*154
-				var z:=post.z
-				if column==1 and row==0:x=320+side*296
-				_place("bunker",x,z,PI+side*0.36)
-				_place("stores",x+25,z-28)
-				_place("stores",x+14,z-26)
-				_place("house",x-26,z-31,0.21*side)
-				for j in 4:
-					_place("wall",x-26+j*12,z+22,0.0)
-				if row>0:
-					_place("revetment",x+33,z+51,PI)
-					_place("revetment",x-51,z+37,PI-0.5)
-				for j in (13 if _okinawa else 3):
-					_place("tree",x-60+_rng.randf_range(-14,14),z-139+j*10,_rng.randf_range(0,TAU))
-	# Both maps retain secondary strongpoints away from the central road.
-	# Okinawa has denser orchards and hamlets. On Iwo the perimeter is
-	# broken up by cliff casemates and paths in the volcanic scree.
-	for j in 6:
-		var angle:=j*PI/3.0+0.52
-		var x:=sin(angle)*2240
-		var z:=cos(angle)*2800-760
-		for side:float in SIDES:
-			_place("bunker",x+side*36,z,angle+PI)
-			for k in 3:
-				if _okinawa:_place("house",x+side*49,z+40+k*22,side*0.25)
-				else:_place("revetment",x+side*49,z+40+k*22,angle+PI)
-			for k in (9 if _okinawa else 3):
-				_place("tree",x+side*(52+_rng.randf_range(7,24)),z+12*k,_rng.randf_range(0,TAU))

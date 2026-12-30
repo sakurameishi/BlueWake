@@ -32,11 +32,12 @@ func _patrol(g,center:Vector3,index:int):
 func _land_flight(g,index:int,ground:bool):
 	var center:Vector3=g.land.zones[g.land.phase]
 	var side:=1.0 if index%2==0 else -1.0
-	if index>=6 and g.field!=null and g.field.cleared(false):
-		var launch=g.new_enemy("bomber" if ground else "fighter",g.field.pos,0.0,side,true)
+	var base=g.airbase_for(false) if index>=6 else null
+	if base!=null:
+		var launch=g.new_enemy("bomber" if ground else "fighter",base.pos,base.heading,side,true)
 		launch.ground_attack=ground
 		if ground:launch.label="对地攻击机"
-		g.field.depart(launch,false)
+		base.depart(launch,false)
 		return
 	var from_sea:bool=g.japanese
 	var depth:=1.0 if from_sea else -1.0
@@ -80,8 +81,10 @@ func step(g,d:float):
 	if land_reserve<=0 or elapsed<next_check:return
 	# Losing the airfield leaves a slower off-island reserve; a closed
 	# runway still held by the enemy stops their launches until repaired.
-	var distant:bool=g.field!=null and g.field.us!=g.japanese
-	if not distant and g.field!=null and not g.field.operational():
+	var distant:=true
+	for base in g.fields:
+		if base.us==g.japanese:distant=false
+	if not distant and g.airbase_for(false)==null:
 		next_check=elapsed+4.0
 		return
 	var n:=mini(1 if distant else 2,mini(land_reserve,limit(g)-count(g)))
@@ -89,6 +92,7 @@ func step(g,d:float):
 		next_check=elapsed+5.0
 		return
 	for i in n:
+		if not distant and g.airbase_for(false)==null:break
 		_land_flight(g,reinforcements+6,count(g,true)<(1 if g.low_spec else 2))
 		land_reserve-=1
 		reinforcements+=1

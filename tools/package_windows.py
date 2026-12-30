@@ -114,7 +114,7 @@ def main():
                               ("manual_launch", "MANUAL LAUNCH "), ("landing_assist", "LANDING ASSIST "),
                               ("net_approach", "NET APPROACH "), ("ship_detail", "MODELS "),
                               ("fortifications", "FORTIFICATIONS "), ("land", "LAND "),
-                              ("island_scale", "ISLAND SCALE "), ("island_airfield", "ISLAND AIRFIELD "),
+                              ("theatre_layout", "THEATRE LAYOUT "), ("island_scale", "ISLAND SCALE "), ("island_airfield", "ISLAND AIRFIELD "),
                               ("island_aa", "ISLAND AA "), ("aa_tracers", "AA TRACERS "), ("field_aa", "FIELD AA "), ("air_support", "AIR SUPPORT "),
                               ("deck_cycle", "DECK CYCLE "), ("air_battle", "AIR BATTLE "),
                               ("island_sortie", "ISLAND SORTIES 4 / 4"),

@@ -45,7 +45,14 @@ func build(kind: String, us: bool, mg:=false) -> Node3D:
 		_parts = []
 		match kind:
 			"tank": _tank(mg)
-			"rifle": _rifle(mg)
+			"rifle":
+				_rifle(mg)
+				# A single silhouette replaces articulated legs, weapon and
+				# body when the entire infantryman is only a few pixels tall.
+				_box(Vector3(0,0.97,0),Vector3(0.46,0.99,0.34),_paint)
+				_box(Vector3(0,0.29,0),Vector3(0.34,0.58,0.28),_shade)
+				_box(Vector3(0,1.57,0),Vector3(0.31,0.28,0.32),_shade)
+				_part("Distant")
 			"aa": _flak()
 			"landing": _landing()
 			_: push_error("Unsupported ground model "+kind)
@@ -62,8 +69,13 @@ func build(kind: String, us: bool, mg:=false) -> Node3D:
 			body.mesh = entry[3]
 			# Keep silhouettes where the aircraft can still distinguish them.
 			if kind=="rifle":
-				body.visibility_range_end=1180
-				body.visibility_range_end_margin=80
+				if entry[0]=="Distant":
+					body.visibility_range_begin=375
+					body.visibility_range_end=1180
+					body.visibility_range_end_margin=80
+					body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				else:
+					body.visibility_range_end=375
 			elif kind in ["tank","aa"]:
 				body.visibility_range_end=3100
 				body.visibility_range_end_margin=160

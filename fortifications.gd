@@ -1,7 +1,7 @@
 extends Node3D
 # Island structures in simulation coordinates. Local -Z is the front.
 # Intact copies share one mesh per design, but never share health or wrecks.
-const LABELS := {"bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
+const LABELS := {"cave":"岩壁坑道口","bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
 	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍",
 	"tower":"机场管制塔","revetment":"防炮掩体",
 	"post":"野战营地","shed":"军用仓舍","airframe":"停放飞机","trench":"交通壕"}
@@ -69,6 +69,7 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 		_parts=[]
 		match kind:
 			"bunker": _bunker()
+			"cave": _cave()
 			"house": _house()
 			"hangar": _hangar()
 			"fuel": _fuel()
@@ -363,6 +364,46 @@ func _wall():
 			for j in 3:
 				_box(p+Vector3(0,0.58+j*0.42,side*0.421),Vector3(1.993,0.035,0.018),DRAB)
 			_box(p+Vector3(-0.88,0.83,side*0.43),Vector3(0.22,1.52,0.12),Color("99937f"))
+
+# Recessed hillside firing bay. The dark inner setback is separate from
+# the retaining walls, so blowing the reinforced lintel opens the front.
+func _rock(p:Vector3,r:Vector3,seed_phase:float,colour:Color):
+	var base:=PackedVector3Array()
+	var cap:=PackedVector3Array()
+	if not _detail and not _rubble:_shape(p,r*Vector3(1.44,1.4,1.38),Basis.IDENTITY)
+	for i in 8:
+		var a:=TAU*float(i)/8.0+seed_phase
+		var extent:=1.0+0.1*cos(3*a+seed_phase)
+		var radial:=Vector3(cos(a),0,-sin(a))*extent
+		base.append(p+(radial-Vector3.UP*1.19)*r)
+		cap.append(p+(radial*(0.67+0.21*sin(5*a))+Vector3.UP*(0.37+0.21*sin(a+0.1)))*r)
+	var tip:=p+Vector3(0.19*sin(seed_phase),0.94,0.24)*r
+	for i in 8:
+		var next:=(i+1)%8
+		var stone:=colour.darkened(0.042*(i%4))
+		_face(base[i],base[next],cap[next],cap[i],stone)
+		_tri(cap[i],cap[next],tip,stone.lightened(0.025))
+
+func _cave():
+	var basalt:=Color("595850")
+	for side:float in SIDES:
+		_begin("侧壁",1.1)
+		_box(Vector3(side*2.21,0.92,0.2),Vector3(1.39,3.73,6.2),DRAB)
+		_box(Vector3(side*1.53,1.19,-2.86),Vector3(0.32,2.68,0.61),TEAK)
+		_rock(Vector3(side*4.21,0.83,0.97),Vector3(2.75,2.66,5.04),side*0.6,basalt)
+		_rock(Vector3(side*6.22,0.06,1.73),Vector3(2.47,1.93,4.41),side*1.72,basalt.lightened(0.05))
+		_rock(Vector3(side*2.46,0.39,-3.53),Vector3(1.14,1.19,1.08),side*2.22,basalt)
+	_begin("坑道",1.72)
+	_box(Vector3(0,0.79,1.76),Vector3(3.53,3.45,0.67),Color("141817"))
+	_box(Vector3(0,0.05,-1.0),Vector3(3.35,0.28,5.05),ASH)
+	_begin("岩顶",1.16,"roof")
+	_box(Vector3(0,2.84,-0.23),Vector3(6.18,0.74,5.9),STONE)
+	_rock(Vector3(0,3.54,1.21),Vector3(4.8,1.71,4.67),1.8,basalt)
+	_rock(Vector3(0,2.1,4.26),Vector3(5.2,2.4,3.51),3.4,basalt.darkened(0.05))
+	_box(Vector3(0,2.37,-3.01),Vector3(4.5,0.36,0.54),PLANK)
+	_detail=true
+	for j in 8:
+		_rock(Vector3((j-3.5)*0.85,3.07,-2.9+sin(j)*0.44),Vector3(0.74,0.65+0.14*(j%3),1.3),0.65*j,basalt.lightened(0.025*(j%3)))
 
 func _bunker():
 	# Separate breastwork, piers and roof leave the embrasures clear.
@@ -660,7 +701,7 @@ func blast(p:Vector3,radius:float,power:float,hit:Array=[])->int:
 				if not part.bounds.grow(radius).has_point(local): continue
 				var fraction:=1.0-_surface_distance(local,part)/radius
 				if fraction<=0: continue
-				var attenuation:=1.83 if site.kind=="bunker" else 1.04
+				var attenuation:=1.83 if site.kind in ["cave","bunker"] else 1.04
 				amount=power*pow(fraction,attenuation if power>=1.6 else 2.73)
 				if power<1.6: amount*=0.80
 				if power<0.2: amount*=0.20

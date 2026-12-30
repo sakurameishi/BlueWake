@@ -1,16 +1,14 @@
 extends "res://ground_battle.gd"
-# A landing is already in progress. Nine simultaneous fights share the
-# same terrain, ballistics and capture rules, including unattended sectors.
+# Troops land on the beaches and advance along connected approach roads.
 const Terrain=preload("res://island.gd")
 const Forts=preload("res://fortifications.gd")
 const Models=preload("res://ground_models.gd")
 const Layout=preload("res://island_layout.gd")
+const Theatre=preload("res://theatre.gd")
+const Front=preload("res://island_front.gd")
 const SECTORS={
-	"iwo":["折钵山东麓","黑沙滩","东岸崖地","西岸台地","元山机场","采石场","西北岬","北部高地","东北山口"],
-	"okinawa":["西岸村庄","登陆滩头","东岸补给站","谷地公路","读谷机场","石墙村","西侧高地","首里山脊","东部山道"]}
-const POSTS:=[Vector2(-920,1850),Vector2(165,2150),Vector2(1360,1840),
-	Vector2(-1410,240),Vector2(462,0),Vector2(1680,-125),
-	Vector2(-1440,-2210),Vector2(120,-2880),Vector2(1270,-1960)]
+	"iwo":["折钵山口","东南滩头","一号机场","采石场","二号机场","382高地","西山脊","三号机场","北端岬角"],
+	"okinawa":["读谷村","西岸滩头","读谷机场","比谢川渡口","嘉手纳机场","内陆高地","嘉数岭","浦添高地","首里"]}
 const STAFF={"infantry":"步兵","armor":"坦克","fire":"舰炮"}
 const RADIUS:=118.0
 const LIMIT:=1920.0
@@ -44,7 +42,6 @@ var pending:=false
 var orders:Array[Dictionary]=[]
 var support_until:Array[float]=[]
 var rally_until:Array[float]=[]
-var wave_time:Array[float]=[]
 var post_flips:Array[int]=[]
 var last_change:Array[float]=[]
 var wave_total:=0
@@ -54,8 +51,7 @@ var _batteries:=[]
 var _disabled:={}
 var _next_cleanup:=0.0
 var _last_tick:={}
-var _landings_z:=[]
-var _wave_id:=0
+var front
 var _second_echelon:=false
 
 func deploy(game,scenario:String):
@@ -71,8 +67,7 @@ func deploy(game,scenario:String):
 	forts=Forts.new()
 	add_child(forts)
 	forts.setup(g,terrain)
-	for i in POSTS.size():
-		var coord:Vector2=POSTS[i]
+	for coord:Vector2 in Theatre.posts(code):
 		zones.append(point(coord.x,coord.y))
 		owners.append(false)
 		control.append(0.0)
@@ -82,102 +77,56 @@ func deploy(game,scenario:String):
 		orders.append({})
 		support_until.append(-1.0)
 		rally_until.append(-1.0)
-		wave_time.append(6.0+i*0.85)
 		post_flips.append(0)
 		last_change.append(-500.0)
 	Layout.new().build(self)
-	support=g.add_ship("cruiser",true,center+Vector3(3720,0,2980),0.0)
+	var cruiser:=Theatre.cruiser(code)
+	support=g.add_ship("cruiser",true,center+Vector3(cruiser.x,0,cruiser.y),0.0)
 	support.speed_order=0
 	support.vel=Vector3.ZERO
-	for i in zones.size():
-		for us in [true,false]:
-			var count:=14 if expanded else 8
-			for j in count:
-				_deploy_unit(i,us,"rifle",j,64.0+16*floori(j/4.0),j%6==1)
-			var tanks:=2 if expanded and (i<3 or (i<6)==us) else 1
-			for j in tanks:
-				_deploy_unit(i,us,"tank",j,101.0+9*j,(i+j+int(us))%3==0)
-			if expanded or i<6:
-				_add_battery(i,us,int(us))
-			if expanded and i in [1,4]:
-				_add_battery(i,us,int(not us))
-	for i in 3:
-		var x:float=[-910,165,1360][i]
-		var shore:=3650.0
-		while shore>2100 and point(x,shore).y<0.6:shore-=2
-		_landings_z.append(shore)
-		var boat=spawn("landing",true,point(x,shore+185+17*i),0)
-		boat.post=i
-		transports.append(boat)
-		for j in (8 if expanded else 6):
-			var passenger:Node3D=models.build("rifle",true,j==2)
-			boat.model.add_child(passenger)
-			passenger.position=Vector3(-0.57 if j%2==0 else 0.57,0.31,-3.69+floori(j/2.0)*1.78)
-			boat.cargo.append(passenger)
+	front=Front.new(self)
+	front.deploy()
 	g.new_enemy("fighter",center+Vector3(530,395,-830),PI,-1)
 	_index_units()
 	_count_forces()
 	locked=goal()
 	g.ops.radio("前线  /  "+rule_text())
 
-# Disperse batteries behind both flanks. A replacement has to be hauled
-# in after a loss and occupies an alternate firing position, not the crater.
-func _add_battery(i:int,us:bool,side:int):
-	var battery:={"i":i,"us":us,"side":side,"mount":null,"due":0.0,"slot":0}
+func _add_battery(i:int,us:bool,at:Vector3):
+	var battery:={"i":i,"us":us,"site":at,"mount":null,"due":0.0,"slot":0}
 	_batteries.append(battery)
 	_emplace(battery)
 
 func _emplace(battery:Dictionary):
-	var axis:=1 if battery.us else -1
-	var sign_x:=1 if battery.side==1 else -1
-	var origin:Vector3=zones[battery.i]
-	for k in 24:
-		var t:float=(battery.slot+k)%8
-		var x:float=origin.x+sign_x*(520.0-39*t)
-		var z:float=origin.z+axis*(337.0+22*t-150*floori(k/8.0))
-		var p:=Vector3(x,0,z)
-		if absf(p.x-center.x-320)<85 and absf(p.z-center.z)<720:continue
-		p.y=terrain.height_at(p)
-		if p.y<1 or not forts.trace(p+Vector3.UP*0.5,p+Vector3.UP*3,1.8).is_empty():continue
-		var u=spawn("aa",battery.us,p,0 if battery.us else PI)
-		u.post=battery.i
-		battery.mount=u
-		battery.slot=(battery.slot+3)%8
-		break
 	battery.due=clock+12
-
-func _deploy_unit(i:int,us:bool,kind:String,j:int,depth:float,mg:=false):
-	var axis:=1 if us else -1
-	var side:float=1 if j%2 else -1
-	var tank:=kind=="tank"
-	var dx:float=side*([37.0,82.0,48.0,94.0][(j/2)%4] if kind=="rifle" else 42)
-	var pos:=Vector3.ZERO
-	for k in 16:
-		var offset:=Vector3(dx+side*float(k%4)*3,0,axis*(depth+(k/4)*6))
-		if i==4:offset.x=clampf(offset.x,-80,104)
-		pos=zones[i]+offset
-		pos.y=terrain.height_at(pos)
-		if pos.y<0.65:continue
-		if forts.trace(pos+Vector3.UP*0.5,pos+Vector3.UP*2.6,1.4 if tank else 0.35).is_empty():break
-	if pos.y<0.65:return null
-	var u=spawn(kind,us,pos,0 if us else PI,mg)
-	u.post=i
-	return u
+	var i:int=battery.i
+	var at:Vector3=battery.site
+	if battery.slot>0:
+		var us:bool=owners[i]
+		if not front.supplied[int(us)].has(i):return
+		if clock-last_change[i]<75:return
+		battery.us=us
+		at+=Vector3(cos(battery.slot*2.4),0,sin(battery.slot*2.4))*32
+	var u=front.place("aa",battery.us,at,Vector3.FORWARD if battery.us else Vector3.BACK,i)
+	if u==null:return
+	battery.mount=u
+	battery.slot+=1
 
 func _wave():
 	if wave_ready:return
 	wave_ready=true
 	for i in (3 if expanded else 2):
-		var u=_deploy_unit(1,true,"tank",i,200+i*18,i==1)
+		var u=front.land_unit(front.beaches[i],"tank",i,17,25.0+i*5,i==1)
 		if u!=null:column.append(u)
 
 func _landings(d:float):
 	if not wave_ready and clock>=32:_wave()
-	for u in transports:
+	for n in transports.size():
+		var u=transports[n]
 		if u.dead or u.cargo.is_empty():continue
-		var z:float=_landings_z[u.post]
-		if u.pos.z>center.z+z+5:
-			u.pos.z-=d*6.92
+		var beach:Dictionary=front.beaches[n]
+		if (beach.edge-u.pos).dot(beach.inland)>5:
+			u.pos+=beach.inland*(d*6.92)
 			u.pose(terrain,d)
 			continue
 		var ramp:Node3D=u.model.get_node("Ramp")
@@ -191,8 +140,7 @@ func _landings(d:float):
 		for j in 2:
 			var passenger:Node3D=u.cargo.pop_front()
 			passenger.queue_free()
-			var x:float=u.lane+passenger.position.x
-			spawn("rifle",true,point(x,z-5.0),0,passenger.has_node("AAMount")).post=u.post
+			front.land_unit(beach,"rifle",j,5.0,passenger.position.x,passenger.has_node("AAMount"))
 
 func sector()->String:
 	return SECTORS[code][mini(phase,zones.size()-1)]
@@ -259,7 +207,7 @@ func _support_hit(at:Vector3):
 	# opens a position, these troops can sustain the garrison for longer.
 	# Reinforcements still have to march into and fight for the objective.
 	support_until[i]=clock+195.0+545.0*smoothstep(900.0,1125.0,clock)
-	wave_time[i]=minf(wave_time[i],clock+2)
+	front.next=minf(front.next,clock+2)
 
 func designated_hit(contact:Array,kind:String,team:int,cas:bool)->String:
 	var before:=friendly_hits
@@ -271,13 +219,13 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 	var before:=hits
 	var before_units:=pilot_hits
 	var note:=super.hit(contact,kind,team,cas)
-	if g.field!=null:
-		var downtime:float=g.field.repairs
-		g.field.impact(contact[0],kind)
-		if team==0 and g.field.us==g.japanese and g.field.repairs>downtime:
+	for field in g.fields:
+		var downtime:float=field.repairs
+		field.impact(contact[0],kind)
+		if team==0 and field.us==g.japanese and field.repairs>downtime:
 			if hits==before:hits+=1
-			_support_hit(zones[g.field.INDEX])
-			return "敌军机场  ·  "+g.field.damage+"受损"
+			_support_hit(zones[field.index])
+			return "敌军机场  ·  "+field.damage+"受损"
 	if team==0 and hits>before:
 		var i:=_nearest(contact[0])
 		if pilot_hits>before_units or owners[i]==g.japanese:_support_hit(contact[0])
@@ -297,6 +245,10 @@ func command(kind:String,at:Vector3)->bool:
 			g.ops.radio("炮术长  /  主炮未就绪")
 			return false
 		fire_cd=18
+		# Selecting the map symbol designates the actual observation post.
+		# Manual fire missions elsewhere retain the exact clicked coordinates.
+		if at.distance_squared_to(zones[i])<1 and not objectives[i].dead:
+			at=objectives[i].pos
 		support.target=at
 		var anchor:=at
 		for vehicle in _near(at,10.0):
@@ -352,7 +304,7 @@ func _count_forces():
 			if not order.arrived and clock-order.issued>=6 and u.pos.distance_squared_to(order.at)<75*75:
 				order.arrived=true
 				rally_until[i]=clock+154
-				wave_time[i]=minf(wave_time[i],clock+2)
+				front.next=minf(front.next,clock+2)
 
 func _finish(us_won:bool):
 	phase=zones.size()
@@ -390,64 +342,13 @@ func _progress(d:float):
 	elif clock>=LIMIT:_finish(false)
 
 func _drive(u,d:float):
-	var i:int=u.post
-	if i<0:return
-	var axis:=1 if u.us else -1
-	var goal_pos:=zones[i]
-	var tank:bool=u.kind=="tank"
-	if u.friendly and orders[i].has(u.kind):goal_pos=orders[i][u.kind].at
-	goal_pos.x+=clampf(u.lane-zones[i].x+center.x,-72,72)
-	goal_pos.z+=axis*((43 if tank else 9)+float(u.serial%5)*5.4)
-	# Keep the aircraft corridor free even when a custom rally point
-	# is placed directly on the runway.
-	if absf(goal_pos.z-center.z)<690 and absf(goal_pos.x-center.x-320)<60:
-		goal_pos.x=center.x+320+(60 if u.pos.x>=center.x+320 else -60)
-	if u.pos.distance_squared_to(goal_pos)<100 or u.tracks<=0:
-		u.vel=Vector3.ZERO
-	else:
-		_move_unit(u,d,goal_pos,5.5 if tank else 2.55)
-
-func _reserves(i:int):
-	var men:=[0,0]
-	var tanks:=[0,0]
-	for u in units:
-		if u.dead or u.post!=i:continue
-		if clock<240 and u.pos.distance_squared_to(zones[i])>350*350:continue
-		if u.kind=="rifle":men[int(u.us)]+=1
-		if u.kind=="tank" and clock-float(_disabled.get(u.serial,clock))<15:tanks[int(u.us)]+=1
-	_wave_id+=1
-	wave_time[i]=clock+10.0+(i+_wave_id)%5
-	var hit_line:bool=support_until[i]>clock
-	var ordered_here:bool=rally_until[i]>clock
-	var attack:bool=int((clock+i*53)/211.0)%2==0
-	if clock-last_change[i]<97:attack=not owners[i]
-	for team in 2:
-		var us:=team==1
-		var pressure:=int(us==attack)*2-1
-		if hit_line:
-			var strength:=3 if clock>=1125.0 else 2
-			pressure+=strength if us!=g.japanese else -strength
-		elif ordered_here:pressure+=1 if us!=g.japanese else -1
-		# Overextension makes an unsupported all-island sweep fragile.
-		if owners.count(true)>=6 and not hit_line:pressure+=-1 if us else 1
-		pressure=clampi(pressure,-2,2)
-		var n:=(15 if expanded else 9)+pressure*(3 if expanded else 2)
-		var armor:=(2 if expanded and (pressure>0 or (pressure==0 and us)) else 1)
-		if pressure<=-2 and _wave_id%3!=0:armor=0
-		var depth:=176.0-pressure*19.0
-		var arriving:=0
-		if tanks[team]<armor:
-			_deploy_unit(i,us,"tank",_wave_id,depth+6,(_wave_id+i)%3==1)
-			arriving+=1
-		for j in mini(n-men[team],6 if expanded else 4):
-			_deploy_unit(i,us,"rifle",j+_wave_id,depth+8*(j/2),j==1)
-			arriving+=1
-		if arriving>0:wave_total+=1
+	front.drive(u,d)
 
 func _dispatch():
 	var request:=-INF
 	var priority:=phase
 	for i in zones.size():
+		if not front.axes[0].has(i) and not front.axes[1].has(i):continue
 		var hostile:bool=owners[i]==g.japanese
 		var friends:=strength_jp[i] if g.japanese else strength_us[i]
 		var enemies:=strength_us[i] if g.japanese else strength_jp[i]
@@ -485,6 +386,7 @@ func _cleanup():
 			continue
 		u.release()
 		u.model.queue_free()
+		front.march.erase(u.serial)
 		_last_tick.erase(u.serial)
 		_disabled.erase(u.serial)
 	units=kept
@@ -511,8 +413,7 @@ func step(d:float):
 	if clock>=_next_cleanup:_cleanup()
 	_index_units()
 	_landings(delta)
-	for i in zones.size():
-		if clock>=wave_time[i]:_reserves(i)
+	if clock>=front.next:front.regroup()
 	for u in units:
 		if u.dead:
 			_remains(u,delta)
@@ -523,7 +424,9 @@ func step(d:float):
 		if not near and slot%3!=0:continue
 		var dt:=minf(0.30,clock-float(_last_tick.get(u.serial,clock-delta)))
 		_last_tick[u.serial]=clock
-		u.reload-=dt
+		# Local fire support suppresses enemy crews, without crediting a kill.
+		var shaken:bool=not u.friendly and u.post>=0 and support_until[u.post]>clock and u.kind!="aa"
+		u.reload-=dt*(0.58 if shaken else 1.0)
 		u.suppressed-=dt
 		if u.kind=="aa":
 			_anti_air(u,dt)

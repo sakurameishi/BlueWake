@@ -10,6 +10,8 @@ var fleet
 var raids
 var land
 var field
+var fields:=[]
+var carrier_only:=false
 const IslandOps=preload("res://island_ops.gd")
 const Sea=preload("res://seascape.gd")
 const Effects=preload("res://effects.gd")
@@ -136,6 +138,44 @@ func landing_base():
 	# circuits from an island. Only wheel and approach references change.
 	return field if field!=null and f.runway else home
 
+# A chosen field stays locked through final, rollout and the service blackout.
+# Flying onto a particular final has precedence over a closer parallel field.
+func select_base():
+	if f.state!="air" or guidance or approach.armed:return
+	if not navigate:carrier_only=false
+	var closest:float=INF
+	var best:float=INF
+	var destination
+	var nearby
+	for base in fields:
+		var q:Vector3=base.local(f.p)
+		var dist:=q.length()
+		if dist<closest:
+			closest=dist
+			nearby=base
+		if carrier_only or not base.usable() or dist>base.CLEARANCE:continue
+		var aligned:=absf(q.x)<270 and absf(wrapf(f.heading-base.heading,-PI,PI))<0.58
+		var score:=dist
+		if absf(q.x)<base.half_width and absf(q.z)<base.half_length:score-=6000
+		elif aligned and q.z>base.half_length-210 and q.z<base.half_length+2000:score-=4000
+		if score<best and score<f.p.distance_to(home.pos):
+			best=score
+			destination=base
+	field=destination if destination!=null else nearby
+	f.use_strip(destination)
+
+func airbase_for(friendly:bool):
+	var base
+	var best:float=INF
+	var front:Vector3=land.zones[mini(land.phase,land.zones.size()-1)]
+	for candidate in fields:
+		if not candidate.cleared(friendly):continue
+		var distance:float=candidate.center.distance_squared_to(front)
+		if distance<best:
+			base=candidate
+			best=distance
+	return base
+
 func record_id(id:String)->String:
 	return "jp_"+id if japanese else id
 
@@ -160,6 +200,8 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	ambience.reset()
 	if world!=null: world.free()
 	field=null
+	fields.clear()
+	carrier_only=false
 	land=null
 	world = Node3D.new()
 	add_child(world)
@@ -213,7 +255,9 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	else:
 		ops.deploy()
 		if land!=null:
-			field=preload("res://island_airfield.gd").new(self)
+			for spec in preload("res://theatre.gd").fields(land.code):
+				fields.append(preload("res://island_airfield.gd").new(self,spec))
+			field=fields[0]
 		selected=ops.recommended()
 	if drill:
 		f.p += Vector3(44,12,0)
@@ -448,8 +492,8 @@ func replace_aircraft():
 	ambience.reset()
 	crash=Aftermath.new(self)
 	if field!=null:
-		field.carrier_only=false
-		f.runway=false
+		carrier_only=false
+		f.use_strip()
 	f.respot(home)
 	f.reason=""
 	f.timer=0
@@ -615,8 +659,8 @@ func flight_key(key:int):
 		KEY_N:
 			if field!=null and f.state=="air":
 				navigate=not navigate or f.runway
-				field.carrier_only=navigate
-				if navigate:f.runway=false
+				carrier_only=navigate
+				if navigate:f.use_strip()
 			else:navigate=not navigate
 			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
@@ -634,7 +678,7 @@ func flight_key(key:int):
 		_: f.operate(key,home)
 
 func toggle_ils():
-	if field!=null and not approach.armed and not guidance:field.select_base()
+	if field!=null:select_base()
 	approach.toggle()
 
 func assist(d:float):
@@ -673,7 +717,9 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	frames+=1
 	t+=d
 	seconds+=d
-	if field!=null:field.step(d)
+	if field!=null:
+		for base in fields:base.step(d)
+		select_base()
 	if mode=="crash":
 		if fleet!=null and combat: fleet.step(d)
 		if land!=null and combat: land.step(d)

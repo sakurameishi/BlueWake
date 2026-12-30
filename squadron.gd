@@ -266,7 +266,7 @@ func _recover(a, cancelled:bool):
 	recoveries+=1
 	g.ops.radio(a.label+" · 已回收，转入整备")
 	if final_plane==a:final_plane=null
-	if not a.airbase:deck_cd=maxf(deck_cd,2.0)
+	if a.airbase<0:deck_cd=maxf(deck_cd,2.0)
 
 func step(d:float):
 	if g.land!=null and g.combat and not g.ops.done:

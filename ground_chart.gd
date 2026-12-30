@@ -3,9 +3,11 @@ extends RefCounted
 # cover, ground movement and naval gunfire. No terrain data is copied back.
 const BUTTONS:=["步兵机动","坦克机动","呼叫舰炮","派遣护航","召回友机","呼叫空袭"]
 const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","返航 · 暂停轮换 65 秒","双机搜索争夺区内的敌军"]
+const Theater=preload("res://theatre.gd")
+const Survey=preload("res://iwo_survey.gd")
 const AREA:=Rect2(43,114,836,593)
 const CLOSE:=Rect2(1201,35,194,52)
-const OVERVIEW:=0.068
+var OVERVIEW:=0.068
 var scale:=OVERVIEW
 const OUTCOMES:={"held":"守住","lost":"失守","taken":"已占领"}
 var g
@@ -16,8 +18,42 @@ var yaw:=0.59
 var tilt:=0.42
 var orbit:=59.0
 var _terrain:ImageTexture
-var _origin:=Vector2(461,457)
+var _origin:=Vector2(461,410)
+var _overview_origin:=Vector2(461,410)
 var _cards:Array[Rect2]=[]
+var _labels:Dictionary={}
+
+# Sort the leaders by latitude on both banks. The objectives determine
+# the label positions, regardless of the order in the mission file.
+func _arrange_labels():
+	_labels.clear()
+	var banks:=[[],[]]
+	for i in g.land.zones.size():
+		var p:=map_point(g.land.zones[i])
+		if not AREA.has_point(p):continue
+		var side:=int(p.x>AREA.get_center().x)
+		banks[side].append(Vector2(p.y,i))
+	for side in 2:
+		while banks[side].size()>6:
+			var edge:int=0
+			var nearest:=INF
+			for j in banks[side].size():
+				var p:=map_point(g.land.zones[int(banks[side][j].y)])
+				var dx:=absf(p.x-AREA.get_center().x)
+				if dx<nearest:
+					nearest=dx
+					edge=j
+			banks[1-side].append(banks[side].pop_at(edge))
+	for side in 2:
+		var entries:Array=banks[side]
+		entries.sort()
+		var count:=entries.size()
+		var last:=AREA.position.y+14.0
+		for n in count:
+			var at:Vector2=entries[n]
+			var pos:=clampf(at.x-25.5,last,AREA.end.y-68.0-(count-n)*60.0)
+			_labels[int(at.y)]=Vector2(708 if side else 57,pos)
+			last=pos+60.0
 
 func map_zoom(closer:bool):
 	var next:=clampf(scale*(2.0 if closer else 0.5),OVERVIEW,OVERVIEW*8)
@@ -28,7 +64,7 @@ func map_zoom(closer:bool):
 func _recenter():
 	_terrain=null
 	if scale==OVERVIEW:
-		_origin=Vector2(461,457)
+		_origin=_overview_origin
 	else:
 		var rel:Vector3=g.land.locked-g.land.center
 		_origin=AREA.get_center()-Vector2(rel.x,rel.z)*scale
@@ -46,12 +82,12 @@ func _label(ui,i:int,p:Vector2):
 	var size:=Vector2(157,51)
 	var pos:=p+Vector2(31,-37)
 	if scale==OVERVIEW:
-		var row:=int(i/3)
-		match i%3:
-			0:pos=Vector2(57,[551,398,242][row])
-			1:pos=Vector2(p.x-78,[639,358,177][row])
-			2:pos=Vector2(707,[546,379,244][row])
-	elif pos.x+size.x>AREA.end.x-8:pos.x=p.x-size.x-34
+		pos=_labels.get(i,pos)
+	else:
+		if pos.x+size.x>AREA.end.x-8:pos.x=p.x-size.x-34
+		for box_ in _cards:
+			if box_.has_area() and box_.grow(5).intersects(Rect2(pos,size)):
+				pos.x=p.x-size.x-34 if pos.x>p.x else p.x+34
 	pos=pos.clamp(AREA.position+Vector2(5,5),AREA.end-size-Vector2(5,5))
 	var box:=Rect2(pos,size)
 	_cards[i]=box
@@ -73,6 +109,11 @@ func _label(ui,i:int,p:Vector2):
 
 func _init(game):
 	g=game
+	if g.ops.id=="okinawa":
+		OVERVIEW=0.060
+		scale=OVERVIEW
+	_overview_origin=Vector2(461,421 if g.ops.id=="okinawa" else 410)
+	_origin=_overview_origin
 
 func map_point(p:Vector3)->Vector2:
 	return _origin+Vector2(p.x-g.land.center.x,p.z-g.land.center.z)*scale
@@ -172,10 +213,15 @@ func click(p:Vector2):
 		return
 	if AREA.has_point(p):
 		for i in _cards.size():
-			if _cards[i].has_point(p):
+			if _cards[i].has_area() and _cards[i].has_point(p):
 				cursor=i+1
 				_mark(g.land.zones[i])
 				if scale>OVERVIEW:_recenter()
+				return
+		for j in g.land.zones.size():
+			if map_point(g.land.zones[j]).distance_to(p)<maxf(6.0,scale*20.0):
+				cursor=j+1
+				_mark(g.land.zones[j])
 				return
 		var at:=_ground(p)
 		var dist:=clampf(85*scale,5.5,13.0)
@@ -186,7 +232,7 @@ func click(p:Vector2):
 				dist=sep
 				at=u.aim_point()
 		for o in g.land.objectives:
-			if o.dead: continue
+			if o.is_empty() or o.dead: continue
 			var sep:=map_point(o.pos).distance_to(p)
 			if sep<dist:
 				dist=sep
@@ -197,17 +243,71 @@ func _topography():
 	# Sample once per sortie. Mark current targets, damage and troops live.
 	var img:=Image.create(418,297,false,Image.FORMAT_RGBA8)
 	var land_color:=Color("566b58") if g.land.code=="okinawa" else Color("726852")
+	var north:=PackedFloat32Array()
+	north.resize(418)
 	for y in 297:
-		var prev:=0.0
+		var west:=0.0
 		for x in 418:
 			var h:=_ground(AREA.position+Vector2(x*2,y*2)).y
-			if h<=0: continue
-			var color:=land_color.lightened(minf(h/330,0.38))
-			if h<5: color=Color("ad976a")
-			if int(h/12)!=int(prev/12): color=color.darkened(0.23)
+			var up:=north[x]
+			north[x]=h
+			if h<=0:
+				west=0.0
+				continue
+			# Shaded relief lit from the north-west, with 15 m contours.
+			var slope:=clampf((2.0*h-west-up)*scale,-0.54,0.54)
+			var color:=land_color.lightened(minf(h/410,0.36))
+			if h<4:color=Color("bdab81")
+			color=color.lightened(slope*0.34) if slope>0.0 else color.darkened(-slope*0.72)
+			if int(h/15)!=int(west/15) or int(h/15)!=int(up/15):color=color.darkened(0.20)
 			img.set_pixel(x,y,color)
-			prev=h
+			west=h
 	_terrain=ImageTexture.create_from_image(img)
+
+# Clip navigation aids and roads to the chart, including when the player
+# has zoomed in on a runway threshold or a remote beach.
+func _segment(ui,a:Vector2,b:Vector2,color:Color,width:float):
+	var d:=b-a
+	var first:=0.0
+	var last:=1.0
+	var r:=AREA.grow(-width*0.5)
+	for axis in 2:
+		if absf(d[axis])<0.0001:
+			if a[axis]<r.position[axis] or a[axis]>r.end[axis]:return
+			continue
+		var p:float=(r.position[axis]-a[axis])/d[axis]
+		var q:float=(r.end[axis]-a[axis])/d[axis]
+		first=maxf(first,minf(p,q))
+		last=minf(last,maxf(p,q))
+	if first<last:ui.draw_line(a+d*first,a+d*last,color,width,true)
+
+func _infrastructure(ui):
+	var code:String=g.land.code
+	for road in Theater.lines(code):
+		for k in range(1,road.size()):
+			_segment(ui,_origin+road[k-1]*scale,_origin+road[k]*scale,Color("edcf9eaa"),maxf(1.1,scale*6.5))
+	if code=="iwo":
+		for key in Survey.AIRSTRIPS:
+			if key.ends_with("_main"):continue
+			var line:=Survey.path(Survey.AIRSTRIPS[key],1)
+			var a:=_origin+line[0]*scale
+			var b:=_origin+line[1]*scale
+			if key.begins_with("AF3"):
+				for j in range(0,12,2):
+					_segment(ui,a.lerp(b,j/12.0),a.lerp(b,(j+1)/12.0),Color("e5ccb0"),maxf(2.0,scale*34))
+			else:_segment(ui,a,b,Color("323a39"),maxf(2.5,scale*53))
+	for field in g.fields:
+		var a:=map_point(field.world(Vector3.FORWARD*field.half_length))
+		var b:=map_point(field.world(Vector3.BACK*field.half_length))
+		_segment(ui,a,b,Color("111c23"),maxf(4,2*field.half_width*scale))
+		_segment(ui,a,b,ui.GOLD if not field.operational() else (ui.GOOD if field.usable() else ui.ALERT),1.65)
+	for beach in Theater.beaches(code):
+		var end:Vector2=_origin+beach[0]*scale
+		var dir:Vector2=beach[1]
+		var tone:=Color("f6b17e") if g.japanese else Color("85dfec")
+		if not AREA.grow(-7).has_point(end):continue
+		_segment(ui,end-dir*maxf(23,scale*345),end,tone,1.65)
+		for s in [-0.57,0.57]:ui.draw_line(end-dir.rotated(s)*7,end,tone,1.7,true)
 
 func draw(ui):
 	var land=g.land
@@ -229,19 +329,7 @@ func draw(ui):
 	ui.fit(1298,69,167,g.hints.prefix("chart")+"返回飞行",18,ui.INK if CLOSE.has_point(mouse) else ui.IVORY,ui.bold,1)
 	ui.draw_rect(AREA,Color("13364a"))
 	ui.draw_texture_rect(_terrain,AREA,false)
-	for i in range(-14,15):
-		var x:=_origin.x+i*500*scale
-		var y:=_origin.y+i*500*scale
-		if x>AREA.position.x and x<AREA.end.x: ui.line(x,AREA.position.y,x,AREA.end.y,Color("a7bcbc2a"))
-		if y>AREA.position.y and y<AREA.end.y: ui.line(AREA.position.x,y,AREA.end.x,y,Color("a7bcbc2a"))
-	var strip:=map_point(land.center+Vector3(320,0,0))
-	var north:=strip-Vector2(0,630*scale)
-	var south:=strip+Vector2(0,630*scale)
-	if strip.x>AREA.position.x+4 and strip.x<AREA.end.x-4 and north.y<AREA.end.y and south.y>AREA.position.y:
-		north.y=maxf(north.y,AREA.position.y)
-		south.y=minf(south.y,AREA.end.y)
-		ui.draw_line(north,south,Color("171f26"),maxf(3,72*scale))
-		ui.draw_line(north,south,ui.GOOD if g.field!=null and g.field.usable() else ui.GOLD,1.2)
+	_infrastructure(ui)
 	for strike in land.marks:
 		if AREA.grow(-8).has_point(map_point(strike[0])):ui.draw_circle(map_point(strike[0]),maxf(1.0,strike[1]*scale),Color("2d251fbf"))
 	for o in land.forts.sites:
@@ -252,6 +340,7 @@ func draw(ui):
 		ui.box(p.x-w,p.y-w,2*w,2*w,Color("312c28") if o.dead else Color("e1d3b3"))
 	_cards.clear()
 	_cards.resize(land.zones.size())
+	if scale==OVERVIEW:_arrange_labels()
 	for j in land.zones.size():
 		var p:=map_point(land.zones[j])
 		if not AREA.grow(-land.RADIUS*scale).has_point(p):continue
@@ -294,7 +383,13 @@ func draw(ui):
 	var meters:=1000 if scale==OVERVIEW else (500 if scale<0.25 else 200)
 	ui.line(68,675,68+meters*scale,675,ui.IVORY,3)
 	ui.txt(68,664,"%d m"%meters,14,ui.IVORY)
-	if g.field!=null:ui.fit(857,680,246,g.field.label+"   "+g.field.status(),15,ui.GOOD if g.field.usable() else ui.GOLD,ui.bold,2,true)
+	for i in g.fields.size():
+		var field=g.fields[i]
+		var x:int=393+i*238
+		var name:String="%s  %03d°"%[field.label,posmod(roundi(rad_to_deg(field.heading)),360)]
+		ui.box(x,646,232,54,Color("081c2aeb"))
+		ui.fit(x+12,667,210,name,15,ui.IVORY,ui.bold)
+		ui.fit(x+12,688,210,field.status(),14,ui.GOOD if field.usable() else (ui.ALERT if field.operational() else ui.GOLD),ui.bold)
 	ui.txt(923,138,"火力与机动",22,ui.IVORY,ui.bold)
 	var at:Vector3=land.locked-land.center
 	ui.txt(924,177,"%s  /  东 %+d    北 %+d    海拔 %d m"%["标定点" if land.pending else "当前目标",roundi(at.x),roundi(-at.z),roundi(at.y)],16,ui.GOLD)

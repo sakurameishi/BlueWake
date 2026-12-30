@@ -66,15 +66,15 @@ func run_sortie():
 	check(g.combat and l.ground_rounds[1]>0 and l.ground_rounds[2]>0 and l.orders.all(func(order):return order.is_empty()),"both armies fire before orders")
 	# Start the attack pass on a straight approach to a ground target.
 	# Both the bombsight and the bomb itself must intersect the new airfield.
-	var runway:Vector3=g.field.center
-	f.p=runway+Vector3(0,176,970)
+	var target=g.fields[0]
+	f.p=target.world(Vector3(0,176,970))
 	f.speed=98
-	f.heading=0
+	f.heading=target.heading
 	f.bank=0
 	f.pitch=0
 	f.pitch_rate=0
 	f.target_p=0
-	f.target_h=0
+	f.target_h=f.heading
 	f.power=0.45
 	f.vel=f.forward()*f.speed
 	f.attitude()
@@ -83,15 +83,15 @@ func run_sortie():
 	var released:=false
 	var initial:int=l.scars
 	for i in 810:
-		if not released and f.p.z-runway.z<780:
+		if not released and target.local(f.p).z<780:
 			var aim:Vector3=g.war.optical_impact()
-			if aim.z<runway.z+90:
+			if target.local(aim).z<90:
 				g.war.drop()
 				released=f.ammo.bomb==1
 		g.simulate(DT)
 		if i%60==0:await process_frame
-		if released and g.field.repairs>0:break
-	check(released and l.scars>initial and g.field.repairs>0 and not g.field.operational(),"a real bomb closes runway and craters ground")
+		if released and target.repairs>0:break
+	check(released and l.scars>initial and target.repairs>0 and not target.operational(),"a real bomb closes runway and craters ground")
 	check(f.state=="air" and not g.ops.done and g.mode=="flying","support pass survives")
 	g.open_chart()
 	g.chart.click(g.chart.map_point(l.zones[4]))

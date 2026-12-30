@@ -93,9 +93,14 @@ func orders():
 	check(g.raids.count(g)==4 and g.raids.count(g,true)==1,"lighter initial island group")
 	for a in g.planes: a.gone=true
 	g.raids.step(g,28.0)
-	g.raids.step(g,12.0)
-	check(g.raids.reinforcements==2,"island reserve launch spacing")
-	g.raids.step(g,12.0)
+	# A pair must roll and clear their own runways before another can launch.
+	for half in 2:
+		for tick in 720:
+			for base in g.fields:
+				base.step(DT)
+				if base.traffic!=null:base.traffic.update(DT,g)
+		g.raids.step(g,12.0)
+		if half==0:check(g.raids.reinforcements==2,"island reserve launch spacing")
 	check(g.raids.reinforcements==4 and g.raids.count(g)<=5,"limited island reserve waves")
 	g.low_spec=false
 	g.restart(false,false,"strike")

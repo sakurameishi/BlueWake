@@ -1,10 +1,10 @@
 extends SceneTree
-# Exercise the production layout and collision surfaces without starting an
-# airborne sortie or relying on the camera's floating origin.
+# Terrain-only regression. The rendered mesh, bombing queries, runway
+# landing plane and repair all use the exact same rotated local frame.
 const Terrain=preload("res://island.gd")
-const Forts=preload("res://fortifications.gd")
-const Layout=preload("res://island_layout.gd")
-const Map=preload("res://island_ops.gd")
+const Map=preload("res://theatre.gd")
+const Survey=preload("res://iwo_survey.gd")
+const CENTRE:=Vector3(870,0,-12410)
 var checks:=0
 var failures:=0
 
@@ -22,116 +22,116 @@ func expect(ok:bool,description:String):
 		print("FAIL ",description)
 		failures+=1
 
+func _point(v:Vector2)->Vector3:
+	return CENTRE+Vector3(v.x,0,v.y)
+
 func _check_island(code:String):
-	var l=Map.new()
-	l.code=code
-	l.terrain=Terrain.new()
-	l.forts=Forts.new()
-	l.add_child(l.terrain)
-	l.add_child(l.forts)
-	var t=l.terrain
-	t.build(code,l.center)
-	l.forts.setup(null,t)
-	for v in Map.POSTS:l.zones.append(l.point(v.x,v.y))
-	Layout.new().build(l)
+	var t:=Terrain.new()
+	t.build(code,CENTRE)
 	var area:=0
+	var peak:=0.0
 	for altitude in t._grid:
 		if altitude>0:area+=1
+		peak=maxf(peak,altitude)
 	var sq_km:float=area*t.CELL*t.CELL*0.000001
-	expect(sq_km>(42 if code=="okinawa" else 35),"nine times dry land")
+	if code=="iwo":
+		expect(absf(sq_km-18.648)<0.03,"measured coastline area")
+		expect(peak>162.0 and peak<173,"Suribachi summit")
+		var crater:=_point(Survey.local(Survey.PLACES.suribachi_crater,1.0))
+		expect(t.height_at(crater)<peak-45 and t.height_at(crater)>74,"Suribachi inner bowl")
+		for key in ["hill382","hill362A","hill362B","hill362C"]:
+			expect(t.height_at(_point(Survey.local(Survey.PLACES[key],1.0)))>92.0,key)
+		for p in Survey.path(Survey.COAST,1.0):
+			var nearest:=INF
+			for q:Vector3 in t.outline:nearest=minf(nearest,q.distance_to(_point(p)))
+			expect(nearest<22.0,"coast at "+str(p))
+	else:
+		expect(sq_km>27.0 and sq_km<31.0,"compressed Okinawa sector")
+		var ford:=t.height_at(_point(Vector2(-1510,-2490)))
+		expect(ford>1.5 and ford<16,"Bishi ford")
+		expect(t.height_at(_point(Vector2(-1350,1970)))>88,"Shuri heights")
 	expect(t.CELL/t.DETAIL==2.0,"two metre terrain refinement")
 	expect(t.outline.size()>=512 and t.outline[0].distance_to(t.outline[-1])<0.01,"closed shoreline")
 	var shore:=true
 	for v in t.outline:
 		if absf(t.height_at(v))>0.05:shore=false
-	expect(shore,"coast uses extended radius")
-	expect(l.objectives.size()==9 and l.forts.sites.size()>1500,"three fortified lines")
-	for i in 9:
-		var position:Vector3=l.zones[i]
-		expect(position.y>4 and position.distance_to(l.objectives[i].pos)<0.2,"objective "+str(i))
-		var local:=0
-		for s in l.forts.sites:
-			if position.distance_to(s.pos)<230.0:local+=1
-		expect(local>34,"defences "+str(i))
-	var positions:=[Vector2(-1460,1746),Vector2(122,-2870)]
-	var ridge:Vector2=positions[1 if code=="okinawa" else 0]
-	expect(l.point(ridge.x,ridge.y).y>70,"mountain relief")
-	_field(l)
-	_damage(l)
-	print(code," area ",snappedf(sq_km,0.01)," km2 sites ",l.forts.sites.size()," patches ",t._patches.size())
-	l.free()
+	expect(shore,"coast mesh and waterline agree")
+	for v:Vector2 in Map.posts(code):expect(t.height_at(_point(v))>3.0,"ground post "+str(v))
+	for shore_point in Map.beaches(code):
+		var p:Vector2=shore_point[0]
+		var inland:Vector2=shore_point[1]
+		expect(t.height_at(_point(p+inland*85))>0.6 and t.height_at(_point(p-inland*85))<0,"beach "+str(p))
+	var max_grade:=0.0
+	var worst:=Vector2.ZERO
+	var dry:=true
+	for line:PackedVector2Array in Map.lines(code):
+		var last:=t.height_at(_point(line[0]))
+		for i in range(1,line.size()):
+			var n:=maxi(1,ceili(line[i-1].distance_to(line[i])/9.0))
+			for j in range(1,n+1):
+				var p:=line[i-1].lerp(line[i],float(j)/n)
+				var cur:=t.height_at(_point(p))
+				var grade:=absf(last-cur)*n/line[i-1].distance_to(line[i])
+				if grade>max_grade:
+					max_grade=grade
+					worst=p
+				dry=dry and cur>0.15
+				last=cur
+	expect(dry,"no road crosses open water")
+	expect(max_grade<0.45,"tracked vehicle route grade "+str(worst))
+	var fields:=Map.fields(code)
+	expect(fields.size()==2,"operational fields")
+	for f in fields:_field(t,f,fields[1] if f.index==fields[0].index else fields[0])
+	_damage(t,Map.posts(code))
+	print(code," area ",snappedf(sq_km,0.001)," km2 peak ",snappedf(peak,0.1)," m max grade ",snappedf(max_grade,0.01)," at ",worst," patches ",t._patches.size())
+	t.free()
 
-func _field(l):
-	var t=l.terrain
+func _on_runway(f:Dictionary,x:float,z:float)->Vector3:
+	return CENTRE+f.center+Vector3(x,0,z).rotated(Vector3.UP,-f.heading)
+
+func _field(t,f:Dictionary,other:Dictionary):
 	var level:=true
 	var safe:=true
-	for x in [284.0,320.0,356.0]:
-		for z in range(-630,631,7):
-			if absf(l.point(x,z).y-26)>0.001:level=false
-	for x in range(245,396,5):
-		for z in range(630,2001,10):
-			if l.point(x,z).y>=26.0+(z-425)*0.062:safe=false
-		for z in range(-1100,-629,10):
-			if l.point(x,z).y>=36.0+(-z-630)*0.08:safe=false
-	var hangars:=0
-	var facilities:=0
-	var service:Array[Dictionary]=[]
-	var defences:=0
-	var shelters:=0
-	for site in l.forts.sites:
-		var delta:Vector3=site.pos-l.center
-		if absf(delta.x-320)<80 and absf(delta.z)<2000:safe=false
-		if site.kind=="hangar" and absf(delta.x-320)<=240:hangars+=1
-		if site.kind=="revetment":facilities+=1
-		if site.kind=="airframe":service.append(site)
-		if site.kind=="trench":defences+=1
-		if site.kind=="post":shelters+=1
-	expect(level,"runway grade")
-	expect(defences>100 and shelters>120,"frontline earthworks and bivouacs")
-	expect(service.size()==40,"dispersal stands")
-	var conflict:=false
-	for plane in service:
-		var nearby:Array=l.forts._near(plane.bounds.position,plane.bounds.end)
-		for i in nearby:
-			if plane.id!=i and plane.bounds.intersects(l.forts.sites[i].bounds):
-				conflict=true
-				print("Site conflict ",plane.pos-l.center," ",l.forts.sites[i].kind)
-	expect(not conflict,"parked aircraft clear of hangars, stores and fences")
-	var parked:Dictionary=service[0]
-	var fuselage:Vector3=parked.pos+Vector3.UP*1.5
-	l.forts.blast(fuselage,4,1.8)
-	expect(parked.dead and parked.parts[1].dead and parked.parts[2].dead,"wings collapse with fuselage")
-	expect(safe,"clear thresholds and approach")
-	expect(hangars==12 and facilities>=35,"hangars and revetments")
-	var tower:Dictionary=l.objectives[4]
-	expect(tower.kind=="tower","airfield control tower")
-	var top:Vector3=tower.pos+Vector3.UP*29
-	var hit:Array=l.forts.trace(top,tower.pos)
-	expect(hit.size()==3 and hit[1].id==tower.id,"tower hit")
-	l.forts.blast(tower.pos,24.0,2.8)
-	l.forts.step(0.04)
-	expect(tower.dead and l.forts.trace(top,tower.pos).is_empty(),"unsupported cabin collapses")
-	var apron:Vector3=l.point(412,336)
-	var centre:Vector3=l.point(320,0)
-	var edge:Vector3=l.point(356,-630)
-	for p in [apron,centre,edge]:t.crater(p,15,4)
-	expect(t.height_at(centre)<22.1 and t.height_at(edge)<22.1,"pavement crater")
+	var near:=0.0
+	for x:float in [-f.half_width,0.0,f.half_width]:
+		for i in 321:
+			var p:=_on_runway(f,x,f.half_length*(float(i)/160-1.0))
+			near=maxf(near,absf(t.height_at(p)-p.y))
+			if absf(t.height_at(p)-p.y)>0.001:level=false
+	expect(level,"runway "+str(f.index)+" grade error "+str(near))
+	for x in range(-80,81,5):
+		for z in range(0,1801,8):
+			for sign_z in [-1,1]:
+				var p:=_on_runway(f,x,sign_z*(f.half_length+z))
+				if t.height_at(p)>=p.y+(z+205)*0.062:safe=false
+	expect(safe,"both approaches clear "+str(f.index))
+	for loc:Vector2 in f.hangars:
+		var p:=_on_runway(f,loc.x,loc.y)
+		expect(absf(t.height_at(p)-p.y)<0.01,"hangar cut "+str(loc))
+	var apron:=_on_runway(f,112,313)
+	var centre:=_on_runway(f,0,0)
+	var edge:=_on_runway(f,f.half_width,-f.half_length)
+	var second:=_on_runway(other,0,0)
+	for p in [apron,centre,edge,second]:t.crater(p,15,4)
+	expect(t.height_at(centre)<centre.y-3.9 and t.height_at(edge)<edge.y-3.9,"pavement crater")
 	var old:float=t.height_at(apron)
-	t.repair_strip()
-	expect(absf(old-t.height_at(apron))<0.001 and old<23,"repair preserves apron damage")
+	var damaged:float=t.height_at(second)
+	t.repair_strip(f.index)
+	expect(absf(old-t.height_at(apron))<0.001 and old<apron.y-3,"preserve apron")
+	expect(absf(damaged-t.height_at(second))<0.001 and damaged<second.y-3,"independent repairs")
 	for p in [centre,edge]:
 		var contact:Array=t.trace(p+Vector3.UP*10,p-Vector3.UP*10)
-		expect(not contact.is_empty() and absf(contact[0].y-26)<0.001,"repaired runway collision")
+		expect(not contact.is_empty() and absf(contact[0].y-p.y)<0.001,"repaired runway collision")
+	t.repair_strip(other.index)
 
-func _damage(l):
-	var t=l.terrain
+func _damage(t,posts:Array):
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=3527
 	var hits:=0
 	var points:Array[Vector3]=[]
 	for i in 108:
 		var offset:=Vector3(rng.randf_range(-120,120),0,rng.randf_range(-145,145))
-		var p:Vector3=l.zones[i%9]+offset
+		var p:Vector3=_point(posts[i%posts.size()])+offset
 		p.y=t.height_at(p)
 		points.append(p)
 		t.crater(p,3,0.8)
@@ -146,9 +146,9 @@ func _damage(l):
 	var same:=true
 	for i in points.size():
 		var a:Vector3=points[i]+Vector3.UP*0.7
-		var b:Vector3=points[(i+9)%points.size()]+Vector3.UP*0.8
-		var x:float=(a.x-l.center.x-t.LEFT)/t.CELL
-		var z:float=(a.z-l.center.z-t.NORTH)/t.CELL
+		var b:Vector3=points[(i+posts.size())%points.size()]+Vector3.UP*0.8
+		var x:float=(a.x-CENTRE.x-t.LEFT)/t.CELL
+		var z:float=(a.z-CENTRE.z-t.NORTH)/t.CELL
 		var ref:Array=t._trace_surface(a,b,0.0,x,z,(b.x-a.x)/t.CELL,(b.z-a.z)/t.CELL,0,1,t.DETAIL)
 		var actual:Array=t.trace(a,b)
 		if actual.size()!=ref.size() or (not ref.is_empty() and ref[0].distance_to(actual[0])>0.01):same=false

@@ -4,8 +4,8 @@ const IDS := ["strike","defend","escort","recon","fleet"]
 const LAND := ["iwo","okinawa"]
 const NAMES := {"iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
-	"iwo":"支援三路登陆，夺取元山机场和全岛九处据点",
-	"okinawa":"支援地面部队突破首里防线，夺取全岛九处据点",
+	"iwo":"掩护东南滩头，夺取两座机场并向北推进",
+	"okinawa":"支援西岸登陆，争夺读谷和嘉手纳机场，突破首里防线",
 	"strike":"突破三支编队，击沉来援航母",
 	"defend":"拦截八波空袭，守住母舰",
 	"escort":"护送三批轰炸机，每批护回一架",

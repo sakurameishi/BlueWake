@@ -6,7 +6,7 @@ var contact=Flight.new()
 var cas=preload("res://air_support.gd").new()
 var automatic:=false
 var relief_delay:=0.0
-var airbase:=false
+var airbase:=-1
 var ready:=false
 var serial:=0
 var model
@@ -514,7 +514,7 @@ func _gear(d:float,g):
 
 func step(d:float,g,wing):
 	if gone: return
-	if airbase and g.land!=null and g.field.cycle(self,d,true):return
+	if airbase>=0 and g.land!=null and g.fields[airbase].cycle(self,d,true):return
 	# Preserve deck spacing even when recovery temporarily blocks the launch queue.
 	if staged and (wing.deck_reserved() or wing.final_plane!=null or not g.home.usable()):
 		return
@@ -525,7 +525,8 @@ func step(d:float,g,wing):
 	if staged:
 		pos=g.home.pos+Vector3(slot*0.9,Flight.HEIGHT,54 if bomber else 44)
 		if timer>0 or wing.launch_gap>0: return
-		if land!=null and g.field!=null and order in ["escort","ground"] and slot<0 and g.field.depart(self,true):
+		var base=g.airbase_for(true) if land!=null and order in ["escort","ground"] and slot<0 else null
+		if base!=null and base.depart(self,true):
 			wing.launches+=1
 			wing.launch_gap=2.0
 			staged=false
