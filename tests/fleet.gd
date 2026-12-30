@@ -70,6 +70,7 @@ func sortie(jp:bool)->bool:
 	g.flight_key(KEY_B)
 	var leg:=LAUNCH
 	var hit:=false
+	var wide_exit:=false
 	var rtb:=false
 	var caught:=false
 	for tick in 60*340:
@@ -82,16 +83,22 @@ func sortie(jp:bool)->bool:
 				leg=RUN
 			if leg==RUN:
 				bombing_run()
-				if f.p.z<cv.pos.z-90: leg=BREAK
+				if f.p.z<cv.pos.z-90:
+					# A damaged wing now pulls towards the weaker side.
+					# Leave the attack corridor with a climbing offset when
+					# already hit hard, then rejoin the same carrier circuit.
+					wide_exit=minf(f.hp.left,f.hp.right)<0.8
+					leg=BREAK
 			if leg==BREAK:
 				speed=96
-				point_at(PI-0.09,183)
+				point_at(PI-0.09,260 if wide_exit else 183)
 				if f.heading>2.8: leg=DOWNWIND
 			if leg in [DOWNWIND,BASE,FINAL]:
 				# Fly around the moving carrier, then turn onto its stern from the right.
 				if leg==DOWNWIND and rel.z>1480: leg=BASE
 				if leg==BASE and rel.x<310 and rel.z>1280: leg=FINAL
 				var aim:=Vector3(890,170,1830)
+				if wide_exit and rel.z<0:aim=Vector3(1380,250,1830)
 				speed=108 if rel.z<500 else 94
 				if leg==BASE:
 					speed=77
