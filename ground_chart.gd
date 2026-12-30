@@ -6,6 +6,7 @@ const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动",
 const AREA:=Rect2(43,114,836,593)
 const CLOSE:=Rect2(1201,35,194,52)
 const SCALE:=0.207
+const OUTCOMES:={"held":"守住","lost":"失守","taken":"已占领"}
 var g
 var scroll:=0
 var cursor:=0
@@ -161,7 +162,7 @@ func draw(ui):
 	var mouse:Vector2=ui.get_local_mouse_position()
 	ui.box(0,0,1440,810,Color("071724f9"))
 	ui.txt(44,55,"岛屿作战   /   "+g.ops.title,30,ui.IVORY,ui.bold)
-	ui.txt(45,88,("阵地防御" if g.japanese else "登陆支援")+"     ·     "+g.ops.objective(),17,ui.GOLD,ui.bold)
+	ui.fit(45,88,656,("阵地防御" if g.japanese else "登陆支援")+"     ·     "+g.ops.objective(),17,ui.GOLD,ui.bold)
 	ui.txt(879,85,"北 ↑     /     指挥暂停",15,ui.DIM,ui.regular,2)
 	ui.draw_rect(CLOSE,ui.GOLD if CLOSE.has_point(mouse) else ui.GRID)
 	ui.fit(1298,69,167,g.hints.prefix("chart")+"返回飞行",18,ui.INK if CLOSE.has_point(mouse) else ui.IVORY,ui.bold,1)
@@ -186,10 +187,22 @@ func draw(ui):
 		ui.box(p.x-w,p.y-w,2*w,2*w,Color("312c28") if o.dead else Color("e1d3b3"))
 	for j in 3:
 		var p:=map_point(land.zones[j])
-		var col:Color=ui.GOLD if j==land.phase else (ui.GOOD if j<land.phase else ui.DIM)
+		# A withdrawal advances the front just like a successful defence.
+		# Draw the actual outcome independently of the active sector.
+		var result:String=land.results[j] if j<land.results.size() else ""
+		var col:Color=ui.GOLD if j==land.phase else ui.DIM
+		var state:="交战中" if j==land.phase else "待命"
+		if not result.is_empty():
+			state=OUTCOMES[result]
+			col=ui.ALERT if result=="lost" else (ui.GOOD if result=="held" else ui.BLUE)
+		elif j==land.phase and not g.combat:
+			state="当前目标"
 		ui.ring(p,land.RADIUS*SCALE,col,2)
 		ui.line(p.x+land.RADIUS*SCALE,p.y,p.x+97,p.y,col,1)
-		ui.txt(p.x+107,p.y+6,("%02d   "%(j+1))+land.SECTORS[land.code][j],16,col,ui.bold,0,true)
+		ui.box(p.x+97,p.y-16,211,32,ui.PLATE)
+		ui.box(p.x+97,p.y-16,3,32,col)
+		ui.fit(p.x+109,p.y+6,112,"%02d   %s"%[j+1,land.SECTORS[land.code][j]],16,ui.IVORY,ui.bold)
+		ui.fit(p.x+297,p.y+6,68,state,15,col,ui.bold,2)
 	for unit in land.units:
 		if unit.dead: continue
 		var p:=map_point(unit.pos)
@@ -242,13 +255,12 @@ func draw(ui):
 	if g.hints.visible:ui.fit(924,623,221,g.hints.prefix("reset_target")+"重选当前目标",16,ui.GOLD,ui.bold)
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.fit(1272,625,203,g.hints.prefix("inspect")+"近看标定点",16,ui.GOLD,ui.bold,1)
-	ui.txt(924,664,land.status_line(),16,ui.IVORY,ui.bold)
-	var rule:="先夺点，再扛住反击。圈内兵力占优 %d 秒完成占领。"%land.CAPTURE
-	if g.japanese: rule="每处守 %d 秒，敌军占优 %d 秒则失守。"%[land.HOLD,land.BREAKTHROUGH]
-	ui.txt(924,695,rule,15,ui.DIM)
-	ui.txt(924,725,"步兵 1，坦克 3，断履带 1，主炮损毁 0。",15,ui.DIM)
+	ui.fit(924,665,464,land.status_line(),16,ui.IVORY,ui.bold)
+	ui.fit(924,692,464,land.action_text(),15,ui.GOLD)
+	ui.fit(924,719,464,land.rule_text(),15,ui.DIM)
+	ui.fit(924,746,464,"圈内兵力    步兵 1  ·  坦克 3  ·  断履带 1  ·  主炮损毁 0",15,ui.DIM)
 	var status:="在空 %d 架 · 回收 %d 架次"%[g.airborne_allies(),g.wing.recoveries]
 	if g.hints.visible:status+="    /    %s 选令，%s 确认"%[ui.pair("up","down"),ui.key("accept")]
-	ui.fit(924,755,464,status,15,ui.DIM)
+	ui.fit(924,784,464,status,15,ui.DIM)
 	ui.txt(44,741,"蓝色  我军     /     红色  敌军     /     菱形  装甲与登陆艇     /     空心圆  高炮     /     圆点  步兵     /     尖角  近防机枪",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.fit(44,784,826,g.ops.messages[-1],17,ui.IVORY,ui.bold)

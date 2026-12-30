@@ -79,7 +79,7 @@ func setup(g, task:String, objective, index:int, mission:bool, heavy:=false):
 	model.position=pos
 	model.pose(g.t,0.88,0,0,0,0,0,stores,hp)
 
-func hit(point:Vector3, weapon:String, g):
+func hit(point:Vector3, weapon:String, g, damage_scale:=1.0):
 	if dead or gone or staged or state in ["wire","secure","tow"]: return
 	var local:Vector3=model.basis.transposed()*(point-pos)
 	var part:="engine"
@@ -91,7 +91,7 @@ func hit(point:Vector3, weapon:String, g):
 	# wing as severely as a direct hit. The player still faces full flak.
 	if weapon=="flak" and bomber and not automatic:
 		force*=lerpf(1.0,0.36,smoothstep(5.0,26.0,point.distance_to(pos)))
-	hp[part]=maxf(0,hp[part]-force)
+	hp[part]=maxf(0,hp[part]-force*damage_scale)
 	g.fx.flash(point,1.6)
 	var total:float=hp.left+hp.right+hp.engine+hp.fuel+hp.tail
 	if hp[part]<=0 or total<3.55:

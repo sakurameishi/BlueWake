@@ -8,16 +8,27 @@ const SECTORS={"iwo":["黑沙滩","元山机场","北部高地"],"okinawa":["西
 const STAFF={"infantry":"步兵","armor":"坦克","fire":"舰炮"}
 # Control is determined by live ground strength, independent of destructible scenery.
 const RADIUS:=87.0
-const CAPTURE:=22.0
-const BREAKTHROUGH:=64.0
-const HOLD:=174.0
+const CAPTURE:=82.0
+const BREAKTHROUGH:=190.0
+const HOLD:=288.0
 # Each new thrust enters from outside the objective. The last reserve
 # must travel to the line before the sector can be secured.
-const THRUSTS:={"iwo":[0,49,94,142],"okinawa":[0,44,99,141]}
+const THRUSTS:={"iwo":[0,79,156,232],"okinawa":[0,73,161,228]}
 const FRONT:=435.0
 var push:=0
 var committed:=false
 var committed_by:=""
+var results:Array[String]=[]
+var reinforced:=false
+var first_help:=-100.0
+var last_effect:=-100.0
+var pending_orders:={}
+var rallied:={}
+var assault_clock:=0.0
+var under_pressure:=false
+var rally_reserve:=true
+var last_probe:=0.0
+var probe_count:=0
 var support_clock:=0.0
 var reliefs:=0
 var wave_total:=0
@@ -93,18 +104,49 @@ func deploy(game,scenario:String):
 
 func _brief():
 	var order:="守住" if g.japanese else "攻占"
-	g.ops.radio(order+sector()+"  /  地面部队与火力支援待命。")
+	g.ops.radio(order+sector()+"  /  "+("三处全失才会战败，注意敌军突破。" if g.japanese else "先掩护登陆，随后击退反攻。"))
 
+# A request alone cannot decide a battle. Check casualties at impact and
+# count a rally once the living unit is actually on the line.
 func _commit(at:Vector3,method:String):
-	if committed or phase>=zones.size(): return
-	if at.distance_squared_to(zones[phase])>FRONT*FRONT: return
-	committed=true
-	committed_by=method
-	if method=="pilot":
-		g.ops.radio("前线  /  命中确认！预备队赶往"+sector()+"。")
+	if phase>=zones.size() or at.distance_squared_to(zones[phase])>FRONT*FRONT:return
+	last_effect=sector_time
+	if not committed:
+		committed=true
+		committed_by=method
+		first_help=sector_time
+		support_clock=minf(support_clock,3.0)
+		g.ops.radio("前线  /  "+method_text(method)+"，预备队开始增援"+sector()+"。")
+	elif not reinforced and push>=3 and sector_time-first_help>=12.0:
+		reinforced=true
+		support_clock=minf(support_clock,3.0)
+		g.ops.radio("前线  /  "+method_text(method)+"，接下来稳住"+sector()+"。")
 
-func authorize_airstrike():
-	if phase<zones.size(): _commit(zones[phase],"ground")
+func method_text(method:String)->String:
+	return {"pilot":"命中确认","ground":"友机命中","fire":"舰炮命中","tank":"坦克到位","rifle":"步兵到位"}[method]
+
+func _check_orders():
+	for group in pending_orders.keys():
+		if clock-pending_orders[group]<6.0:continue
+		var point_:Vector3=destinations[group]
+		if point_.distance_to(zones[phase])>RADIUS:continue
+		for u in units:
+			if not u.friendly or u.dead or u.kind!=group or u.post!=phase:continue
+			if group=="tank" and (u.turret<=0 or u.tracks<=0):continue
+			if u.pos.distance_to(zones[phase])>RADIUS or u.pos.distance_to(point_)>74:continue
+			# Do not spend a second formation's arrival on the same instant.
+			if committed and push>=3 and sector_time-first_help<12:continue
+			rallied[group]=point_
+			pending_orders.erase(group)
+			_commit(u.pos,group)
+			break
+
+func designated_hit(contact:Array,kind:String,team:int,cas:bool)->String:
+	var before:=friendly_hits
+	var note:=super.hit(contact,kind,team,cas)
+	if team==1 and friendly_hits>before:
+		_commit(contact[0],"ground" if cas else "fire")
+	return note
 
 func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 	var before:=hits
@@ -219,29 +261,42 @@ func goal()->Vector3:
 	return zones[phase]+Vector3.UP*1.3
 
 func objective()->String:
-	if phase>=3: return "已守住全部阵地" if g.japanese else "已攻占全部据点"
+	if phase>=3:
+		if not g.japanese:return "已攻占全部据点"
+		return "三处阵地全部失守" if results.count("lost")==3 else "防守结束  ·  守住 %d/3 处"%results.count("held")
 	var action:String=("守住" if g.japanese else "攻占")+sector()
 	var progress:="登陆中"
-	if not committed:
-		progress="打击敌军或"+g.hints.prefix("chart")+"下令"
-	elif wave_ready:
-		var wave:="第 %d/4 波"%push
-		if g.japanese:
-			progress=wave+"  余 %d 秒"%ceili(maxf(0,HOLD-sector_time))
-		else:
-			progress=wave+"  占领 %d%%"%floori(capture_time/CAPTURE*100)
+	if wave_ready:
+		var wave:="第%d/4波"%push
+		if g.japanese: progress=wave+"  已失 %d 处"%results.count("lost")
+		elif capture_time>=CAPTURE: progress=wave+"  巩固阵地"
+		else: progress=wave+"  占领 %d%%"%floori(capture_time/CAPTURE*100)
 	return "%d/3  %s  ·  %s"%[phase+1,action,progress]
 
+func rule_text()->String:
+	if g.japanese:return "突破累积 %d 秒则失守，三处全失才败。"%BREAKTHROUGH
+	return "圈内占优累积 %d 秒，击退反扑后夺下据点。"%CAPTURE
+
+func action_text()->String:
+	if phase>=3:return objective()
+	if wave_ready and (defenders if g.japanese else attackers)==0 and rally_reserve:
+		return "圈内暂无我军，调步兵或坦克增援。"
+	if not committed:return "支援前线，命中敌军，或调步兵、坦克进圈。"
+	if not reinforced and push>=3:
+		if rallied.size()>=2:return "圈内换防至少 45 米，或打击反扑的敌军。"
+		return "反击中，再打击敌军，或调另一支部队进圈。"
+	if not reinforced:return "第三波起再次支援，掩护地面部队稳住阵地。"
+	return "支援已到，保持圈内优势。坦克计 3，步兵计 1。"
+
 func status_line()->String:
-	if phase>=3: return objective()
+	if phase>=3:return objective()
 	var strengths:="圈内 我 %d  敌 %d"%([defenders,attackers] if g.japanese else [attackers,defenders])
 	if g.japanese and capture_time>0:
-		return strengths+"  敌占 %d%%"%floori(capture_time/BREAKTHROUGH*100)
+		return strengths+"  突破 %d%%"%floori(capture_time/BREAKTHROUGH*100)
 	if not committed:return strengths+"  待支援"
-	if push>0 and push<4:
-		return strengths+"  下波 %d秒"%ceili(maxf(0,THRUSTS[code][push]-sector_time))
-	if g.japanese: return strengths+"  坚守"
-	return strengths+("  巩固阵地" if attackers>defenders else "  掩护推进")
+	if push>=3 and not reinforced:return strengths+"  需再支援"
+	if push>0 and push<4:return strengths+"  下波约%d秒"%ceili(maxf(0,THRUSTS[code][push]-assault_clock))
+	return strengths+("  稳固阵线" if _advantage() else "  争夺中")
 
 func command(kind:String,at:Vector3)->bool:
 	if phase>=3 or not kind in STAFF: return false
@@ -269,9 +324,21 @@ func command(kind:String,at:Vector3)->bool:
 		g.ops.radio("炮术长  /  收到坐标，三发齐射，注意避开落区")
 	else:
 		var group:="tank" if kind=="armor" else "rifle"
+		# Repeating an unchanged marker neither renews the order nor
+		# converts a unit already credited here into fresh support.
 		destinations[group]=at
-		g.ops.radio("前线"+STAFF[kind]+"  /  收到，向指定位置机动")
-	_commit(at,kind)
+		var repeat:bool=rallied.has(group) and at.distance_to(rallied[group])<45.0
+		if repeat:
+			pending_orders.erase(group)
+		else:
+			pending_orders[group]=clock
+		if wave_ready and at.distance_to(zones[phase])<=RADIUS:
+			_request_relief(group,at)
+			repeat=repeat and rallied.has(group)
+		if repeat and push>=3 and not reinforced:
+			g.ops.radio("前线  /  此处已集结过，请在圈内换防至少 45 米。")
+		else:
+			g.ops.radio("前线"+STAFF[kind]+"  /  收到，向指定位置机动")
 	ordered[kind]=true
 	designations+=1
 	g.ambience.command_pending=true
@@ -291,7 +358,8 @@ func _salvos(d:float):
 		# Lofted naval fire has travel time and can be stopped by a nearer ridge.
 		var t:=clampf(a.distance_to(goal_pos)/248.0,7.8,12.0)
 		var v:Vector3=(goal_pos-a)/t+Vector3.UP*(4.905*(t+1.0/60.0))
-		g.war.spawn("shell",a,v,1,t+3.0)
+		var salvo=g.war.spawn("shell",a,v,1,t+3.0)
+		salvo.designated=true
 		g.fx.broadside(a,v.normalized(),"cruiser")
 		g.sound.at("medium",a)
 
@@ -320,7 +388,7 @@ func _landings(d:float):
 				spawn("rifle",true,point(x,z),0,passenger.has_node("AAMount"))
 			if u.cargo.is_empty():
 				spawn("aa",true,point(u.lane-21,886),0)
-	if not wave_ready and clock>24.0:
+	if not wave_ready and clock>32.0:
 		_wave()
 
 func _wave():
@@ -329,8 +397,8 @@ func _wave():
 	wave_total+=1
 	column.clear()
 	var at:Vector3=zones[phase]-center
-	var advance:=minf(880,at.z+297)
-	var armor_count:=4 if expanded else 3
+	var advance:=minf(880,at.z+334)
+	var armor_count:=3 if expanded else 2
 	for i in armor_count:
 		var q:=point(at.x+float(i-1)*35.0,advance+15*i)
 		column.append(spawn("tank",true,q,0,i==1))
@@ -369,7 +437,7 @@ func _reserves(us:bool,armor:int,infantry:int,flank:int):
 	var at:Vector3=zones[phase]-center
 	var forward:=1 if us else -1
 	var reserve:bool=us!=g.japanese
-	var depth:=108 if reserve else 185+14*(push%3)
+	var depth:=128 if reserve else 216+14*(push%3)
 	var z:=minf(854.0,at.z+forward*depth)
 	for i in armor+infantry:
 		var tank:=i<armor
@@ -394,10 +462,28 @@ func _counterattack():
 	var bearing:="东" if flank>0 else "西"
 	bearing+="南" if g.japanese else "北"
 	g.ops.radio("%s  /  第 %d 波，敌军从%s推进，坦克 %d 辆。"%[sector(),push,bearing,armor])
+	if push==3 and not reinforced:
+		# An order given on the previous attack cannot silently qualify
+		# for both halves. Its destination still stands.
+		pending_orders.clear()
+		g.f.notify(sector()+"  /  敌军反扑，需再次支援",5.0)
 	if not pending: locked=goal()
 
+# If a depleted sector has no combat-capable unit to move and no enemy
+# left to hit, the player can still call the last reserve from outside.
+func _request_relief(group:String,at:Vector3):
+	if not rally_reserve or (reinforced and _advantage()):return
+	for u in units:
+		if not u.friendly or u.dead or u.post!=phase or u.kind!=group:continue
+		if group=="rifle" or (u.tracks>0 and u.turret>0):return
+	var n:=units.size()
+	_reserves(not g.japanese,1,4,1 if at.x>zones[phase].x else -1)
+	if units.size()>n:
+		rally_reserve=false
+		rallied.erase(group)
+		pending_orders[group]=clock
+
 func _support(d:float):
-	if not committed:return
 	support_clock-=d
 	if support_clock>0:return
 	var strength:=0
@@ -412,55 +498,102 @@ func _support(d:float):
 	if armor>=2 and strength>=6 and not pressured:
 		support_clock=6.0
 		return
-	if reliefs>=5:
+	# A screening force buys time. The offensive reserve depends on
+	# actual help at the front, including after the counterattack.
+	var allowance:=5 if reinforced else (3 if committed else 1)
+	if reliefs>=allowance:
 		support_clock=8.0
+		if rally_reserve:return
 		if not g.japanese and attackers==0 and strength+armor==0:
 			for u in units:
 				if u.us and not u.dead and u.post==phase and (u.kind=="rifle" or (u.kind=="tank" and u.turret>0 and u.tracks>0)):return
 			g.f.fail("登陆部队耗尽")
 		return
 	reliefs+=1
-	support_clock=31.0 if pressured else 37.0
-	_reserves(not g.japanese,2 if armor==0 else 1,6 if strength<6 or pressured else 2,1 if reliefs%2==0 else -1)
+	support_clock=44.0 if pressured else 58.0
+	_reserves(not g.japanese,2 if armor==0 and committed else 1,6 if committed and (strength<6 or pressured) else 3,1 if reliefs%2==0 else -1)
 	g.ops.radio("预备队  /  坦克与步兵正赶往"+sector()+"。")
 
+func _advantage()->bool:
+	return defenders>attackers if g.japanese else attackers>defenders
+
 func _progress(d:float):
-	if phase>=3 or not wave_ready: return
+	if phase>=3 or not wave_ready or g.f.mission_failed:return
 	sector_time+=d
 	_count_forces()
-	if push>0 and push<4 and sector_time>=THRUSTS[code][push]:
+	_check_orders()
+	# Advance the assault schedule faster only while battlefield conditions
+	# justify it. Breakthrough and occupation use real elapsed time.
+	var winning:=_advantage()
+	var pace:=1.0
+	if committed and winning:
+		pace=1.24 if sector_time-last_effect<=46.0 else 1.09
+	assault_clock+=d*pace
+	if push>0 and push<4 and assault_clock>=THRUSTS[code][push]:
 		_counterattack()
 	_support(d)
 	var limit:=BREAKTHROUGH if g.japanese else CAPTURE
-	var change:=-0.5
+	var change:=-0.65
 	if attackers>defenders: change=1.0
 	elif attackers==defenders and attackers>0: change=0.0
-	# American troops stop short of the objective until the player has
-	# engaged or sent an order here. Enemy landings are always dangerous.
 	if not g.japanese and not committed:change=0
 	capture_time=clampf(capture_time+d*change,0.0,limit)
 	if g.japanese and capture_time>=limit:
-		g.f.fail(sector()+"失守")
+		_finish_sector("lost")
 		return
-	if not committed or push<4 or sector_time<HOLD:return
-	if g.japanese:
-		if attackers>defenders:return
-	elif capture_time<limit or attackers<=defenders:return
-	g.ops.radio("前线  /  "+("守住了" if g.japanese else "已攻占")+sector())
+	if g.japanese and not under_pressure and capture_time>=limit*0.60:
+		under_pressure=true
+		g.ops.radio("警报  /  "+sector()+"即将被突破，优先打击圈内敌军！")
+	elif capture_time<limit*0.35:under_pressure=false
+	if push==4 and not reinforced and assault_clock>=HOLD:
+		# A quiet front gets a limited flank probe, so a pilot who missed
+		# the fourth wave can still intervene without relying on the map.
+		var opposing:=attackers if g.japanese else defenders
+		if opposing<6 and probe_count<2 and sector_time-last_probe>90.0:
+			last_probe=sector_time
+			probe_count+=1
+			_reserves(g.japanese,1,4,1 if probe_count==1 else -1)
+			g.ops.radio("观察哨  /  敌军正从侧翼接近"+sector()+"，请求支援。")
+	if not reinforced or push<4 or assault_clock<HOLD or not winning:return
+	if not g.japanese and capture_time<limit:return
+	_finish_sector("held" if g.japanese else "taken")
+
+func _finish_sector(result:String):
+	var previous:=sector()
+	results.append(result)
 	phase+=1
 	capture_time=0
 	sector_time=0
+	assault_clock=0
 	support_clock=0
 	reliefs=0
 	committed=false
 	committed_by=""
+	reinforced=false
+	under_pressure=false
+	last_probe=0
+	probe_count=0
+	rally_reserve=true
+	first_help=-100
+	last_effect=-100
+	pending_orders.clear()
+	rallied.clear()
 	destinations.clear()
 	pending=false
-	if phase>=3:
+	var report:String={"lost":"失守","held":"守住","taken":"攻占"}[result]
+	if phase>=zones.size():
+		locked=g.home.pos
+		if results.count("lost")==zones.size():
+			g.f.fail("三处阵地全部失守")
+			return
 		g.ops.complete()
+		g.ops.radio("前线  /  "+previous+report+"，"+objective()+"。")
 		return
-	# The next front keeps the damaged landscape. Old destroyed units
-	# leave the targeting pool once their smoke plume has faded.
+	var fallen:=result=="lost"
+	var msg:=previous+report+("，退守" if fallen else "，转向")+sector()
+	g.f.notify(msg,6.0)
+	# Keep wrecks and terrain damage. Rear garrisons remain in place until
+	# their own fight, and pending salvos still land where ordered.
 	var retained:=[]
 	for u in units:
 		if not u.dead or u.burn_time>0.0 or u.kind=="landing":
@@ -472,6 +605,7 @@ func _progress(d:float):
 	g.raids.land_reserve+=6 if expanded else 4
 	_count_forces()
 	_wave()
+	g.ops.radio(("警报" if fallen else "前线")+"  /  "+msg+"。")
 
 func _drive(u,d:float):
 	var defend:bool=not u.us
@@ -511,7 +645,7 @@ func _drive(u,d:float):
 	if u.pos.distance_to(dest)<12.0 or u.tracks<=0:
 		u.vel=Vector3.ZERO
 	else:
-		_move_unit(u,d,dest,8.8 if group=="tank" else 3.66)
+		_move_unit(u,d,dest,5.5 if group=="tank" else 2.55)
 
 func step(d:float):
 	clock+=d

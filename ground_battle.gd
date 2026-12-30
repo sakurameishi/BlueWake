@@ -20,6 +20,7 @@ var clock:=0.0
 var broken:=0
 var hits:=0
 var pilot_hits:=0
+var friendly_hits:=0
 var knocked_out:=0
 var scars:=0
 var marks:=[]
@@ -122,6 +123,7 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 			g.fx.earth_hit(u.pos+Vector3.UP,4.2,volcanic)
 			g.sound.at("boom",u.pos,0.7)
 		if not u.friendly and team!=2:
+			if team==1: friendly_hits+=1
 			if killed: knocked_out+=1
 			if team==0:
 				hits+=1
@@ -257,12 +259,13 @@ func _close_air(u,d:float)->bool:
 	var team:=1 if u.friendly else 2
 	var shot:Dictionary=g.war.spawn("escort" if u.friendly else "enemy",origin,dir.normalized()*speed,team,dir.length()/speed+0.09)
 	shot.field_mg=true
+	shot.aa_scale=0.10
 	mg_rounds[team]+=1
 	g.fx.flash(origin,0.62 if infantry else 0.84)
 	g.sound.at("aa",origin,0.32 if infantry else 0.44)
 	u.mg_firing=true
 	u.mg_follow=not u.mg_follow
-	u.mg_cooldown=0.1 if u.mg_follow else mg_rng.randf_range(4.5,7.0)
+	u.mg_cooldown=0.1 if u.mg_follow else mg_rng.randf_range(1.70,2.75)
 	return true
 
 func _anti_air(u,d:float):
@@ -278,19 +281,28 @@ func _anti_air(u,d:float):
 		if distance<closest and at.y>u.pos.y+2:
 			closest=distance
 			track=plane
-	if track==null: return
+	if track==null:
+		u.mg_follow=false
+		return
 	var t:=closest/465.0
 	var p:Vector3=(g.f.p if track==g.f else track.pos)+track.vel*t
 	if not u.train(p,d) or u.reload>0: return
 	var a:Vector3=u.barrel()
-	if not terrain.trace(a,p).is_empty() or not forts.trace(a,p).is_empty(): return
-	var err:=rng.randf_range(9,34)
-	var dir:=p-a+Vector3(rng.randf_range(-err,err),rng.randf_range(-err,err),rng.randf_range(-err,err))
-	var flak:bool=not u.friendly and rng.randf()<0.31
-	g.war.spawn(("escort" if u.friendly else ("flak" if flak else "aa")),a,dir.normalized()*465,1 if u.friendly else 2,dir.length()/465 if flak else 2.5)
+	if not terrain.trace(a,p).is_empty() or not forts.trace(a,p).is_empty():
+		u.mg_follow=false
+		return
+	# The twin mount re-aims between rounds. Only the lead round of a
+	# distant pair can carry a time fuse, fixed when the round leaves.
+	var err:=mg_rng.randf_range(9,34)
+	var dir:=p-a+Vector3(mg_rng.randf_range(-err,err),mg_rng.randf_range(-err,err),mg_rng.randf_range(-err,err))
+	var timed:bool=not u.mg_follow and closest>550.0 and mg_rng.randf()<0.09
+	var kind:="flak" if timed else ("escort" if u.friendly else "aa")
+	var shot:Dictionary=g.war.spawn(kind,a,dir.normalized()*465,1 if u.friendly else 2,dir.length()/465 if timed else 2.5)
+	shot.aa_scale=0.28
 	g.fx.flash(a,1.36)
 	g.sound.at("aa",a,0.82)
-	u.reload=rng.randf_range(0.61,1.33)
+	u.mg_follow=not u.mg_follow
+	u.reload=0.10 if u.mg_follow else mg_rng.randf_range(0.55,0.78)
 
 func _traversable(u,p:Vector3)->bool:
 	if p.y<0.26 or absf(p.y-u.pos.y)>1.35: return false

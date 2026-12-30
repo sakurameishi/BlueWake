@@ -270,7 +270,6 @@ func order(kind:String)->bool:
 	if practice or mode!="chart": return false
 	var accepted:bool=wing.dispatch(kind)
 	if accepted:
-		if land!=null and kind=="ground": land.authorize_airstrike()
 		support_ordered=true
 		if not sound.muted: ambience.command_pending=true
 	return accepted

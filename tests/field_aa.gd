@@ -42,15 +42,19 @@ func exercise(kind:String,american:bool):
 	var state:int=land.rng.state
 	for i in 6: land._close_air(unit,0.1)
 	check(land.rng.state==state,"close AA does not consume ground engagement RNG")
-	check(land.mg_rounds[team]==before+2 and unit.mg_cooldown>3.0,"short, paced burst "+kind)
+	check(land.mg_rounds[team]==before+2 and unit.mg_cooldown>1.0 and unit.mg_cooldown<2.8,"short, paced burst "+kind)
 	if land.mg_rounds[team]>before:
 		var s:Dictionary=g.war.shots[-1]
 		check(s.field_mg and s.team==team and s.k==("escort" if us else "enemy"),"tracer assigned to correct team")
+		check(is_equal_approx(s.aa_scale,0.10),"light field MG damage is isolated from aircraft guns")
 		check(s.model.position.distance_to(s.pos)<0.001 and s.v.y>0 and s.pos.y>unit.pos.y+1,"tracer starts above gun platform")
 		g.cam.position=unit.pos
 		g.war.advance(s,1.0/60)
 		check(s.model.visible and s.model.scale.x<0.10 and s.model.scale.z<0.40 and (-s.model.basis.z).normalized().dot(s.v.normalized())>0.999,"short, aligned MG streak up close")
 	check(initial==unit.model.transform and (kind=="rifle" or unit.mount.rotation==Vector3.ZERO),"main weapon and chassis independent")
+	for i in 600: land._close_air(unit,0.1)
+	var total:int=land.mg_rounds[team]-before
+	check(total>=42 and total<=62,"sustained paired bursts over one minute "+kind+" "+str(total))
 	unit.mg_cooldown=0
 	aim=unit.pos+Vector3(0,56,-501)
 	enemy.pos=aim
@@ -84,7 +88,7 @@ func run():
 		g.restart(false,false,"iwo")
 		var land=g.land
 		land._wave()
-		check(land.column.size()==(3 if low else 4) and land.transports[0].cargo.size()==(6 if low else 8),"scenario scaling")
+		check(land.column.size()==(2 if low else 3) and land.transports[0].cargo.size()==(6 if low else 8),"scenario scaling")
 		var armed:=0
 		var rifles:=0
 		for u in land.units:

@@ -30,65 +30,117 @@ func draw():
 	await process_frame
 	await process_frame
 
+func clear_front(l):
+	for u in l.units:
+		if u.post<=l.phase:u.dead=true
+
+func breach(l):
+	var old:int=l.phase
+	clear_front(l)
+	l.spawn("rifle",true,l.zones[old],0.0).post=old
+	l._progress(l.BREAKTHROUGH*0.5)
+	check(l.attackers==1 and "50%" in l.status_line(),"unopposed infantry telegraph breakthrough")
+	l._progress(l.BREAKTHROUGH*0.5)
+	check(l.phase==old+1 and l.results[old]=="lost","breakthrough costs exactly one sector")
+
+func rally(l,kind:String):
+	var tank:=kind=="armor"
+	var u=l.spawn("tank" if tank else "rifle",not g.japanese,l.zones[l.phase],0)
+	u.post=l.phase
+	check(l.command(kind,l.zones[l.phase]),"valid command")
+	l.clock+=6.2
+	l._progress(0.1)
+	return u
+
+func finish_waves(l):
+	for _wave_index in 3:
+		if l.push>=4:break
+		var before:int=l.units.size()
+		l._progress(maxf(0.1,l.THRUSTS[l.code][l.push]+0.1-l.assault_clock))
+		check(l.units.size()>before,"enemy advances outside the circle")
+
+func defend(l):
+	clear_front(l)
+	rally(l,"infantry")
+	finish_waves(l)
+	l._progress(l.HOLD)
+	check(not l.reinforced and not g.ops.done,"a single order cannot hold the front")
+	rally(l,"armor")
+	l._progress(0.2)
+
 func control_checks(code:String):
 	var l=g.land
 	l._wave()
 	l._progress(5.0)
-	check(l.attackers==0 and l.capture_time==0.0,"empty attack has no progress")
-	for u in l.units:
-		if not u.us: u.dead=true
+	check(l.attackers==0 and l.capture_time==0.0,"no unopposed capture at range")
+	clear_front(l)
 	var counter=l.spawn("tank",false,l.zones[0],PI)
-	l.column[0].pos=l.zones[0]
+	var armor=l.spawn("tank",true,l.zones[0],0)
+	armor.post=0
 	l._progress(1.0)
 	check(l.attackers==3 and l.defenders==3 and l.capture_time==0,"equal strength contests sector")
 	counter.dead=true
 	l._progress(l.CAPTURE*0.5)
-	check("下令" in l.objective() and not l.committed and l.capture_time==0,"numerical advantage alone cannot launch the assault")
-	check(l.command("armor",l.zones[1]) and not l.committed,"wrong-sector order cannot authorize assault here")
-	check(l.command("infantry",l.zones[0]) and l.committed,"infantry order releases the assault")
+	check(not l.committed and l.capture_time==0,"numerical advantage alone cannot launch assault")
+	check(l.command("armor",l.zones[1]) and not l.committed,"wrong-sector order cannot authorize assault")
+	check(l.command("infantry",l.zones[0]) and not l.committed,"orders alone do not count as arrival")
+	l.clock+=7.0
+	l._progress(0.1)
+	check(not l.committed,"missing squad cannot report arrival")
+	var soldier=rally(l,"infantry")
+	check(l.committed,"soldier reaches the actual objective")
 	l._progress(l.CAPTURE*0.5)
 	check("50%" in l.objective() and "攻占" in l.objective(),"visible capture percentage")
-	l.column[0].pos=l.zones[0]+Vector3.RIGHT*(l.RADIUS+1)
+	armor.pos=l.zones[0]+Vector3.RIGHT*(l.RADIUS+2)
+	soldier.dead=true
 	l._progress(1.0)
 	check(l.capture_time<l.CAPTURE*0.5,"leaving the ring costs progress")
 	for phase in 3:
-		check(l.phase==phase and l.sector() in l.objective() and not l.objectives[phase].dead,"direct objective is place name")
-		if phase==1:
-			if code=="okinawa":
-				check(l.objectives[phase].kind=="fuel" and l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional scenery")
-			check(not l.committed,"prior action cannot authorize a new front")
+		check(l.phase==phase and l.sector() in l.objective(),"direct objective is place name")
+		if phase>0:
+			if code=="okinawa" and phase==1:
+				check(l.objectives[phase].label=="燃料库" and "燃料库" not in l.objective(),"fuel storage is optional")
+			check(not l.committed and not l.reinforced and l.destinations.is_empty(),"fresh front")
 			var target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*67,0.0)
 			l.hit([target.aim_point(),target],"gun",1,true)
-			check(not l.committed,"automatic friendly attack is not pilot credit")
+			l.designated_hit([l.zones[phase]+Vector3.UP*45],"gun",1,false)
+			check(not l.committed,"automatic air strikes and missed orders are not pilot credit")
 			target=l.spawn("rifle",false,l.zones[phase]+Vector3.RIGHT*69,0.0)
-			l.hit([target.aim_point(),target],"gun",0)
-			check(l.committed and l.committed_by=="pilot","direct strike releases assault")
-		elif phase==2:
-			check(not l.committed,"fresh final assault")
-			l.authorize_airstrike()
-			check(l.committed and l.committed_by=="ground","explicit close air support releases troops")
-		for u in l.units:
-			if not u.us: u.dead=true
-		l.column[0].pos=l.zones[phase]
+			if phase==1:
+				l.hit([target.aim_point(),target],"gun",0)
+				check(l.committed and l.committed_by=="pilot","direct strike")
+			else:
+				l.designated_hit([target.aim_point(),target],"gun",1,true)
+				check(l.committed and l.committed_by=="ground","ordered air support hits")
+		clear_front(l)
+		l.spawn("tank",true,l.zones[phase],0).post=phase
 		l._progress(l.CAPTURE)
-		check(l.phase==phase and not g.ops.done,"capture requires defeating the reserve thrusts")
-		for push in range(l.push+1,5):
-			var before:int=l.units.size()
-			l._progress(maxf(0.1,l.THRUSTS[code][push-1]+0.1-l.sector_time))
-			check(l.push==push and l.units.size()>before,"a live attacking column arrives")
+		check(l.phase==phase and not g.ops.done,"early control is not victory")
+		finish_waves(l)
+		if phase==0:
+			rally(l,"infantry")
+			check(not l.reinforced,"unchanged marker cannot count twice")
+		var enemy=l.spawn("tank",false,l.zones[phase]+Vector3.RIGHT*92,PI)
+		l.designated_hit([enemy.aim_point(),enemy],"shell",1,false)
+		check(l.reinforced,"impact by the cruiser during counterattack")
 		l._progress(l.HOLD)
-	check(g.ops.done and l.phase==3 and l.wave_total==12,"secure all three sectors and all four pushes")
+	check(g.ops.done and l.phase==3 and l.wave_total==12 and l.results.count("taken")==3,"secure all three sectors after four pushes")
 	g.japanese=true
-	g.restart(false,false,code)
-	l=g.land
-	l._wave()
-	for phase in 3:
-		check("守住" in l.objective() and l.phase==phase,"defend the named sector")
-		for i in 4: l._progress(l.HOLD/4.0)
-		check(not g.ops.done and l.phase==phase and l.push==4,"defense cannot be won unattended")
-		l.command("armor",l.zones[phase])
-		l._progress(0.1)
-	check(g.ops.done and l.phase==3 and not l.column[0].dead,"holding ground wins without eliminating tanks")
+	for preserved in [-1,0,2]:
+		g.restart(false,false,code)
+		l=g.land
+		l._wave()
+		for phase in 3:
+			check("守住" in l.objective() and l.phase==phase,"defend the named sector")
+			if phase==preserved: defend(l)
+			else: breach(l)
+			if phase<2:
+				check(not g.ops.done and not g.f.mission_failed and l.capture_time==0 and l.push==1,"retreat or transfer to fresh sector without failing mission")
+				check(l.pending_orders.is_empty() and l.destinations.is_empty() and not l.pending,"clear stale markers")
+		if preserved<0:
+			check(g.f.mission_failed and not g.ops.done and "全部失守" in g.f.reason,"only loss of all three fronts defeats defenders")
+		else:
+			check(not g.f.mission_failed and g.ops.done and l.results.count("held")==1,"surviving a single sector preserves the defense")
 	g.restart(false,false,code)
 	l=g.land
 	l._wave()
@@ -101,13 +153,20 @@ func control_checks(code:String):
 			l._drive(u,0.1)
 			if u.post>0 and before==u.pos: rear_armor+=1
 			if u.post==0 and before!=u.pos: front_armor+=1
-		if not u.us or u.kind=="tank": u.dead=true
-	check(rear_armor==4 and front_armor>0,"orders advance front line without emptying rear garrisons")
-	l.spawn("rifle",true,l.zones[0],0.0)
-	l._progress(l.BREAKTHROUGH*0.5)
-	check(l.attackers==1 and "50%" in l.status_line(),"unopposed infantry can break through")
-	l._progress(l.BREAKTHROUGH*0.5)
-	check(g.f.mission_failed and l.sector() in g.f.reason,"defense lost on full enemy capture")
+	check(rear_armor==4 and front_armor>0,"rear garrisons stay on station")
+	# When no surviving ground unit can answer a rally, a last reserve
+	# must still be able to march to the zone, never spawn on top of it.
+	clear_front(l)
+	l.committed=true
+	l.reinforced=true
+	l._count_forces()
+	var before:int=l.units.size()
+	check(l.command("infantry",l.zones[0]) and l.units.size()>before and not l.rally_reserve,"last formation can still answer")
+	l._count_forces()
+	check(l.defenders==0,"last formation enters from outside")
+	before=l.units.size()
+	l.command("infantry",l.zones[0])
+	check(l.units.size()==before,"no duplicate reserves")
 	g.japanese=false
 
 func armor_checks():

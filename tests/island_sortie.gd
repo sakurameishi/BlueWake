@@ -11,6 +11,7 @@ var released:=false
 var hit:=false
 var previous_phase:=-1
 var support:=0
+var rally_stage:=-1
 var fire_calls:=0
 var stage_mask:=0
 var n_waveoff:=0
@@ -47,6 +48,7 @@ func fly(code:String,side:String,sample:int)->bool:
 	hit=false
 	previous_phase=-1
 	support=0
+	rally_stage=-1
 	fire_calls=0
 	stage_mask=0
 	n_waveoff=0
@@ -101,21 +103,27 @@ func strike():
 func commands(tick:int):
 	var land=g.land
 	var point:Vector3=land.goal()
-	if previous_phase!=land.phase or tick%600==0:
+	var stage:int=2*land.phase+int(land.push>=3)
+	if rally_stage!=stage or tick%600==0:
 		if previous_phase!=land.phase:
 			print("Objective ",land.phase," t=",roundi(g.seconds)," goal ",Vector3i(point))
 			previous_phase=land.phase
 		stage_mask |= 1<<land.phase
-		var rally:Vector3=land.zones[land.phase] if g.japanese else point
+		var rally:Vector3=land.zones[land.phase]
 		g.open_chart()
-		var troops:bool=land.command("infantry",rally)
-		var tanks:bool=land.command("armor",rally)
+		# Two manoeuvres, with orders for an actual change of position
+		# when the enemy counterattacks. Do not farm repeated clicks.
+		if rally_stage!=stage:
+			rally_stage=stage
+			if land.push>=3:rally.x+=48.0
+			var troops:bool=land.command("infantry",rally)
+			var tanks:bool=land.command("armor",rally)
+			if troops and tanks:support+=1
 		# Keep cover over the extended campaign, using regular deck
 		# orders and the same reserve of fighters available to a human.
 		if g.wing.deck_cd<=0 and g.wing._flying("escort")<4 and g.wing.fighters>=2:
 			g.order("escort")
 		g.close_chart()
-		if troops and tanks: support+=1
 	if land.fire_cd<=0.0 and (g.japanese or released) and land.wave_ready:
 		# Engage enemy troops with naval fire, without shelling our own rally point.
 		if not g.japanese:
@@ -153,7 +161,7 @@ func sortie(code:String)->bool:
 	var caught:=false
 	var circling:=false
 	var tick:=0
-	while tick<60*920:
+	while tick<60*1240:
 		var rel:Vector3=f.p-g.home.pos
 		if g.combat and not g.ops.done and tick%30==0: commands(tick)
 		var speed:=110.0
@@ -178,7 +186,9 @@ func sortie(code:String)->bool:
 			if leg==LOITER:
 				speed=100
 				if rel.z>490: circling=true
-				if not circling:
+				# Stay with the moving carrier. Otherwise flying circles around
+				# the original launch point leaves a damaged aircraft 8 km astern.
+				if not circling or rel.z>2400:
 					point_at(atan2(1120-rel.x,rel.z-1340),248)
 				else:
 					point_at(f.heading+0.86,248)
@@ -247,7 +257,7 @@ func sortie(code:String)->bool:
 		if released and g.land.hits>0: hit=true
 		if g.ops.done and not rtb:
 			if f.state!="air" or f.recoveries!=0 or g.mode!="flying": return false
-			if g.land.wave_total!=12 or g.ops.run_time<480.0 or g.ops.run_time>720.0:
+			if g.land.wave_total!=12 or g.ops.run_time<720.0 or g.ops.run_time>960.0:
 				print("Unexpected battle length ",g.ops.run_time," waves ",g.land.wave_total)
 				return false
 			rtb=g.navigate and g.selected==g.home
@@ -258,9 +268,9 @@ func sortie(code:String)->bool:
 			g.look(DT)
 			await process_frame
 		if tick%1200==0:
-			print("t=",tick/60," leg ",leg," ",Vector3i(rel)," speed ",roundi(f.speed)," hdg ",roundi(rad_to_deg(f.heading))," phase ",g.land.phase," broken ",g.land.broken," hits ",g.land.hits," KO ",g.land.knocked_out)
+			print("t=",tick/60," leg ",leg," ",Vector3i(rel)," speed ",roundi(f.speed)," hdg ",roundi(rad_to_deg(f.heading))," phase ",g.land.phase," broken ",g.land.broken," hits ",g.land.hits," KO ",g.land.knocked_out," line ",g.land.results," active ",g.land.committed," reinforced ",g.land.reinforced," push ",g.land.push," force ",g.land.attackers,"/",g.land.defenders)
 		if g.mode!="flying": break
-	var success:bool=released and hit and rtb and caught and fire_calls>0 and support>0 and stage_mask==7 and g.land.phase==3
+	var success:bool=released and hit and rtb and caught and fire_calls>0 and support>0 and stage_mask==7 and g.land.phase==3 and g.land.results.count("held" if g.japanese else "taken")==3
 	success=success and g.mode=="clear" and f.state=="parked" and f.recoveries==1 and f.cable>=0 and g.records.get(g.record_id(code),0)>0
-	print(g.carrier_name()," ",g.mode," t=",snappedf(g.seconds,0.1)," dropped=",2-f.ammo.bomb," hit=",hit," wire=",f.cable+1," phase=",g.land.phase," phases=",stage_mask," support=",support," calls=",fire_calls," hp=",f.hp," ",f.reason)
+	print(g.carrier_name()," ",g.mode," t=",snappedf(g.seconds,0.1)," dropped=",2-f.ammo.bomb," hit=",hit," wire=",f.cable+1," phase=",g.land.phase," phases=",stage_mask," support=",support," calls=",fire_calls," fuel=",f.fuel," hp=",f.hp," ",f.reason)
 	return success

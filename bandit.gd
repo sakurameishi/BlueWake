@@ -50,7 +50,7 @@ func setup(mesh, type:String, xyz:Vector3, direction:float, side:float, swap_sid
 	attack_time = randf_range(1.0,4.0)
 	model.pose(0,0.9,0,0,0,0,0,{},hp)
 
-func hit(pt:Vector3, weapon:String, player:bool, g):
+func hit(pt:Vector3, weapon:String, player:bool, g, damage_scale:=1.0):
 	if dead or gone: return
 	var loc:Vector3 = model.transform.basis.transposed()*(pt-pos)
 	var part := "engine"
@@ -58,7 +58,7 @@ func hit(pt:Vector3, weapon:String, player:bool, g):
 	elif loc.z>1.8: part = "tail"
 	elif loc.z>0: part = "fuel"
 	var hit_power:float = (2.2 if weapon=="rocket" else (0.43 if weapon=="gun" else 0.26)) / (1.48 if bomber else 1.0)
-	hp[part] = maxf(0,hp[part]-hit_power)
+	hp[part] = maxf(0,hp[part]-hit_power*damage_scale)
 	if hp[part]<=0 or (hp.engine+hp.left+hp.right+hp.tail+hp.fuel)<3.28:
 		dead = true
 		if player:

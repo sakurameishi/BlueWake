@@ -200,14 +200,18 @@ func hangar():
 	txt(85,303,"飞行教学   /   高空训练" if hovered==12 else "1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
 	var brief:String=Ops.BRIEF[code]
 	var note:="练习修正下滑线，漏索后全油门复飞。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
-	if g.japanese and code in Ops.LAND: brief="守住"+Ops.NAMES[code]+"的三处阵地，击退登陆部队"
+	if code in Ops.LAND:
+		note="约 12–16 分钟，3 架飞机。亲自打击敌军或指挥地面部队推进。"
+		if g.japanese:
+			brief="分区防守"+Ops.NAMES[code]+"，战役结束时至少守住一处阵地"
+			note="约 12–16 分钟，3 架飞机。一处失守可转移到下一处，三处全失则战败。"
 	if hovered==11:
 		brief="航母决战或机场空战，双方各四架，AI 补位"
 		note="输入服务器地址和房间口令加入。"
 	elif hovered==12:
 		brief="手飞练习，完成筋斗、轴滚和桶滚"
 		note="%s / %s 选课，%s 看演示，%s 自己练习。"%[pair("lesson1","lesson2"),key("lesson3"),key("demo"),key("retry")]
-	txt(85,344,brief,21,IVORY,bold)
+	fit(85,344,690,brief,21,IVORY,bold)
 	fit(85,382,690,note,16,DIM)
 	for i in codes.size():
 		var title:String=Ops.NAMES[codes[i]]
@@ -294,7 +298,7 @@ func manual():
 		fit(611,630,668,"白圈显示鼠标杆位置，金点显示实际舵面偏转。%s 让鼠标杆回中。"%key("level"),16,DIM)
 		fit(611,665,668,"教练按默认 80%% 键盘灵敏度演示。实战中按 %s 切换驾驶。"%key("mode"),16,DIM)
 		return
-	txt(611,630,"跟随步兵和坦克争夺据点。摧毁工事可以打开进攻路线。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
+	fit(611,630,668,g.land.rule_text()+" 炸毁掩体可打开射界。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
 	fit(611,665,668,key("chart")+(" 打开陆战图，指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else " 打开作战图，派遣巡逻、护航、侦察、打击或召回。"),16,DIM)
 
 func result():
@@ -313,7 +317,10 @@ func result():
 	elif spare: title="本机损失，尚有 %d 架备用机"%g.reserves
 	txt(720,265,title,34,IVORY,bold,1)
 	if offer:
-		txt(720,301,"战果已保存。可直接结算，或继续飞回母舰。",18,IVORY,regular,1)
+		var outcome:="战果已保存"
+		if g.land!=null:
+			outcome=("守住 %d 处，失守 %d 处"%[g.land.results.count("held"),g.land.results.count("lost")]) if g.japanese else "已攻占全部三处据点"
+		fit(720,301,646,outcome+"。可直接结算，或继续飞回母舰。",18,IVORY,regular,1)
 		txt(720,332,"挂索停稳且接地下沉率不超过 3.8 m/s，可再获一星。",16,GOLD,regular,1)
 	elif win:
 		var record:="刷新纪录    /    " if g.ops.best_updated else ""
@@ -322,7 +329,7 @@ func result():
 	else:
 		var report:String=g.f.reason
 		if not g.crash.report.is_empty() and not g.f.mission_failed: report+="    /    "+g.crash.report
-		txt(720,302,report,17,accent,regular,1)
+		fit(720,302,646,report,17,accent,regular,1)
 		if spare: txt(720,332,"从移动母舰重新起飞，保留战果、友军和战场进度。",16,IVORY,regular,1)
 		elif not g.practice and not g.f.mission_failed: txt(720,332,"备用机已耗尽",16,ALERT,regular,1)
 	line(423,357,1017,357,GRID)
@@ -480,7 +487,9 @@ func status_panel():
 	var objective:String=g.ops.objective()
 	fit(53,85,302,objective,17,IVORY,bold)
 	var score:="击落 %02d   合计击沉 %02d"%[f.aces,w.sinks]
-	if g.land!=null:score="击毁 %02d    破坏 %03d 处"%[g.land.knocked_out,g.land.broken]
+	if g.land!=null:
+		var secured:String="守住 %d"%g.land.results.count("held") if g.japanese else "已占 %d"%g.land.results.count("taken")
+		score=secured+"   击毁 %02d   破坏 %03d"%[g.land.knocked_out,g.land.broken]
 	var shortcut:String=g.hints.key("pause" if g.practice else "chart")
 	if not shortcut.is_empty():
 		score+="   /   "+shortcut+(" 操纵指南" if g.practice else (" 陆战图" if g.land!=null else " 战术图"))
@@ -504,10 +513,10 @@ func status_panel():
 	if g.land!=null and o==g.land:
 		plaque(1100,28,305,108 if g.hints.visible else 83)
 		var a:Vector3=g.land.locked
-		txt(1117,56,"地面目标  /  "+g.land.sector(),17,GOLD,bold)
+		fit(1117,56,186,"地面目标  /  "+g.land.sector(),17,GOLD,bold)
 		txt(1387,56,distance_text(a.distance_to(f.p)),16,IVORY,digits,2)
 		line(1117,68,1386,68,GRID)
-		txt(1117,95,g.land.status_line(),16,IVORY,bold)
+		fit(1117,95,266,g.land.status_line(),16,IVORY,bold)
 		if g.hints.visible:fit(1117,120,266,g.hints.prefix("chart")+"地面调度    /    "+g.hints.prefix("target")+"切换",14,DIM)
 		return
 	var ship:bool=o in g.ships

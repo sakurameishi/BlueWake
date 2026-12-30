@@ -102,6 +102,7 @@ func _bomb(a,g,d:float,team:int):
 		last=next
 	var shot=g.war.spawn("bomb",origin,velocity,team,16.0)
 	shot.cas=true
+	shot.designated=team==1 and not a.automatic
 	shot.wingman=team==1
 	left-=1
 	if team==1:
@@ -125,6 +126,7 @@ func _strafe(a,g,d:float,team:int):
 	aim+=Vector3(cos(angle),sin(angle*2.3)*0.58,sin(angle))*error
 	var shot=g.war.spawn("gun",origin,(aim-origin).normalized()*BULLET,team,1.3)
 	shot.cas=true
+	shot.designated=team==1 and not a.automatic
 	shot.wingman=team==1
 	rounds+=1
 	_cooldown=0.11 if rounds%5!=0 else 0.41

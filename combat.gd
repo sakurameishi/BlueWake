@@ -171,10 +171,13 @@ func naval_fire(s,d:float):
 			if s.surface_id<0: s.target = best.pos
 			if s.aa_clock<=0 and s.parts.aa>0:
 				s.aa_clock = 0.72 if s==g.home else s.SPEC[s.kind][4]*1.45
+				var shore_support:bool=s.kind=="cruiser" and g.land!=null and s==g.land.support
+				if shore_support: s.aa_clock*=0.4
 				var origin:Vector3 = s.pos+Vector3(-14,15,-28) if s==g.home else s.pos+s.course*Vector3(-s.beam*0.4,s.height+2,-s.length*0.18)
 				g.sound.at("aa",origin)
-				if fleet: g.fx.flash(origin,1.34)
-				spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
+				if fleet or shore_support: g.fx.flash(origin,1.34)
+				var shot:Dictionary=spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
+				if shore_support: shot.aa_scale=0.24
 		return
 	# Suppress blind launches, ship position leaks and remote artillery until contact.
 	if not g.ops.contact: return
@@ -236,9 +239,29 @@ func step(d:float):
 			s.model.queue_free()
 			shots.remove_at(i)
 
+func _fragment_scale(origin:Vector3,at:Vector3)->float:
+	var distance:=origin.distance_to(at)
+	if distance>=17.0 or not g.land.trace(origin,at,0.02,false).is_empty(): return 0.0
+	return 1.0-smoothstep(2.0,17.0,distance)
+
+func _field_burst(s,point:Vector3):
+	g.fx.explode(point,5.6,true)
+	g.sound.at("flak",point)
+	if s.team==2 and g.f.state=="air":
+		var power:float=s.aa_scale*_fragment_scale(point,g.f.p)
+		if power>0: damage_pilot(point,0.095*power)
+	for plane in (g.planes if s.team==1 else g.allies):
+		if plane.dead or plane.gone or (s.team==2 and plane.staged): continue
+		var power:float=s.aa_scale*_fragment_scale(point,plane.pos)
+		if power<=0: continue
+		if s.team==1: plane.hit(point,"flak",false,g,power)
+		else: plane.hit(point,"flak",g,power)
+
 func advance(s,d:float) -> bool:
 	var k:String = s.k
 	var a:Vector3 = s.pos
+	var field_fuse:bool=k=="flak" and s.has("aa_scale")
+	if field_fuse: d=minf(d,s.life)
 	s.life -= d
 	if k in ["bomb","rocket","shell","raid","gun","torpedo"] and not s.wet: s.v.y -= GRAVITY*d
 	s.pos += s.v*d
@@ -282,6 +305,12 @@ func advance(s,d:float) -> bool:
 	elif k=="rocket" and s.trail<=0 and s.life>4.8:
 		s.trail = 0.034
 		g.fx.smoke(a,0.8,false,true)
+	# Island time fuses run to the preset point even if the target moves.
+	# A wall or hillside intercepting the round prevents an airburst.
+	if field_fuse and dirt.is_empty() and b.y>WATER_Y:
+		if s.life>0: return false
+		_field_burst(s,b)
+		return true
 	if s.team!=2 and k in ["gun","escort","rocket"]:
 		for plane in g.planes:
 			if plane.dead or plane.gone or halfway.distance_squared_to(plane.pos)>650: continue
@@ -289,7 +318,7 @@ func advance(s,d:float) -> bool:
 			var pt:Vector3 = plane.model.basis.transposed()*(closest-plane.pos)
 			var scale := 1.53 if plane.bomber else 1.0
 			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<(5.6 if s.get("support",false) else 8.5)):
-				plane.hit(closest,k,s.team==0,g)
+				plane.hit(closest,k,s.team==0,g,s.get("aa_scale",1.0))
 				if plane.dead and s.team==1 and s.wingman:
 					g.wing.kills+=1
 					g.ops.radio("友军  /  击落敌方"+plane.label)
@@ -299,7 +328,7 @@ func advance(s,d:float) -> bool:
 					last_hit = plane.label+"  命中"
 				g.fx.flash(closest,1.7)
 				return true
-	if s.team==2 and k in ["enemy","flak","aa","gun"]:
+	if s.team==2 and not field_fuse and k in ["enemy","flak","aa","gun"]:
 		var nearest := Geometry3D.get_closest_point_to_segment(g.f.p,a,b)
 		var dist:float = nearest.distance_to(g.f.p)
 		if k=="flak" and s.life<=0 and dirt.is_empty():
@@ -328,8 +357,9 @@ func advance(s,d:float) -> bool:
 			if k=="flak":
 				g.fx.explode(nearest,5.6,true)
 				g.sound.at("flak",nearest)
-			if hit==g.f: damage_pilot(nearest,0.14 if k in ["enemy","gun"] else 0.16)
-			else: hit.hit(nearest,k,g)
+			var scale_aa:float=s.get("aa_scale",1.0)
+			if hit==g.f: damage_pilot(nearest,(0.14 if k in ["enemy","gun"] else 0.16)*scale_aa)
+			else: hit.hit(nearest,k,g,scale_aa)
 			return true
 	if minf(a.y,b.y)<54 and (s.team==0 or k in ["raid","shell","bomb","torpedo"]):
 		for ship in g.ships:
@@ -378,7 +408,11 @@ func advance(s,d:float) -> bool:
 					hit_time = 3.1
 			return true
 	if not dirt.is_empty():
-		var note:String=g.land.hit(dirt,k,s.team,true) if s.get("cas",false) else g.land.hit(dirt,k,s.team)
+		var note:String
+		if s.get("designated",false):
+			note=g.land.designated_hit(dirt,k,s.team,s.get("cas",false))
+		else:
+			note=g.land.hit(dirt,k,s.team,true) if s.get("cas",false) else g.land.hit(dirt,k,s.team)
 		if s.team==0 and not note.is_empty():
 			last_hit=note
 			hit_time=0.46 if k=="gun" else 2.4
