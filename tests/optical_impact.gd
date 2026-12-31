@@ -66,8 +66,9 @@ func open_water():
 	f.ammo.rocket=4
 	check(not war.optical_impact().is_finite(),"expired rocket is hidden")
 
-func land(code:String):
+func land(code:String,variant:int):
 	g.restart(false,false,code)
+	g.change_airframe(variant)
 	var f=g.f
 	var war=g.war
 	war.weapon="bomb"
@@ -75,8 +76,12 @@ func land(code:String):
 	f.body=Basis.IDENTITY
 	f.vel=Vector3.DOWN*107
 	var point:Vector3=g.land.point(140,-93) if code=="iwo" else g.land.point(16,261)
-	f.ammo.bomb=2
-	f.p=point+Vector3(2.6,120.82,0.2)
+	# Place the actual loaded model over the reference point. Outer and
+	# inner racks differ in lateral position, height and fore/aft offset.
+	var bombs:Array=g.aircraft._cargo.bomb
+	var first:Node3D=bombs[-f.ammo.bomb]
+	check(first.visible,code+" visible rack "+str(variant))
+	f.p=point+Vector3.UP*120.0-first.position
 	var predicted:Vector3=war.optical_impact()
 	check(g.land.scars==0 and predicted.distance_to(point)<0.15,code+" intact surface")
 	war.drop()
@@ -91,7 +96,10 @@ func land(code:String):
 	war.shots.clear()
 	# The second bomb leaves from the opposite rack. Move that rack over
 	# the same location to verify that the new crater depth is respected.
-	f.p.x-=5.2
+	g.sync_model()
+	var second:Node3D=bombs[-f.ammo.bomb]
+	check(not first.visible and second.visible,code+" released rack "+str(variant))
+	f.p=point+Vector3.UP*120.0-second.position
 	var next:Vector3=war.optical_impact()
 	check(g.land.scars==1 and next.is_finite() and next.y<predicted.y-3.6,code+" crater updates solution")
 
@@ -104,7 +112,7 @@ func run():
 		g.restart(true)
 		open_water()
 	for code in ["iwo","okinawa"]:
-		land(code)
+		for variant in 3:land(code,variant)
 	print("OPTICAL IMPACT ",n-fails," / ",n)
 	g.queue_free()
 	await process_frame
