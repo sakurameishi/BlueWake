@@ -22,11 +22,14 @@ func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
+	g.hangar.activate(20)
 	for j in 2:
 		var net=g.online
-		g.choose(11)
+		var r:Rect2=g.ui.button_rect(11)
+		check(g.mode=="hangar" and r.has_area() and g.ui.button_at(r.get_center())==11,"lobby entry on sortie menu")
+		g.hangar.activate(11)
 		var lobby=net.lobby
-		check(g.mode=="connect" and lobby.visible and g.ui.button_rect(11).position.y>550,"menu")
+		check(g.mode=="connect" and lobby.visible,"menu")
 		lobby._select(j,true)
 		lobby._select(j,false)
 		lobby.get_node("Address").text="127.0.0.1:"+OS.get_environment("BLUEWAKE_PORT")
@@ -100,6 +103,7 @@ func run():
 		print("PLAY ",j," slot ",net.link.slot," state ",g.f.state," gun ",g.f.ammo.gun," tick ",net.link.last_tick)
 		net.leave()
 		check(g.mode=="hangar" and not g.japanese and not net.active and not g.f.runway,"clear and return")
+		check(g.hangar.slots()==[23,24,11,27],"return to sortie menu")
 		await process_frame
 	g.free()
 	print("NET PLAY ",checks-failures," / ",checks)

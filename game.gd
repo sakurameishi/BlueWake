@@ -28,6 +28,7 @@ const Aftermath=preload("res://aftermath.gd")
 const Wreckage=preload("res://wreckage.gd")
 var controls
 var pilot
+var hangar
 var school
 var pointer
 var previous_mode:="hangar"
@@ -99,6 +100,7 @@ func _ready():
 	keys=preload("res://bindings.gd").new(self)
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
+	hangar=preload("res://hangar.gd").new(self)
 	school=preload("res://acro_school.gd").new(self)
 	pointer=preload("res://pointer_roll.gd").new(self)
 	if not headless:
@@ -180,11 +182,7 @@ func record_id(id:String)->String:
 	return "jp_"+id if japanese else id
 
 func flip_side():
-	if mode!="hangar": return
-	var last:int=pilot.cursor
-	japanese=not japanese
-	restart(false,true)
-	pilot.cursor=last
+	if mode=="hangar":hangar.toggle_side()
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
 	approach.reset()
@@ -228,6 +226,8 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	frames=0
 	seconds=0
 	mode="hangar" if menu else "flying"
+	if menu:hangar.reset()
+	hangar.display.scene(menu)
 	practice=drill
 	reserves=0 if practice else SORTIE_LIMIT-1
 	support_ordered=false
@@ -268,6 +268,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	world.add_child(aircraft)
 	aircraft.build("player",japanese)
 	aircraft.stabilize_player_shading()
+	if menu:hangar.display.deck()
 	cable_mesh=MeshInstance3D.new()
 	cable_geo=ImmediateMesh.new()
 	cable_mesh.mesh=cable_geo
@@ -580,7 +581,7 @@ func choose(i:int):
 		elif i==0: restart(false)
 		elif i>=1 and i<Ops.IDS.size(): restart(false,false,Ops.IDS[i])
 		elif i==5: restart(true)
-		elif i==6: get_tree().quit()
+		elif i==6: hangar.show_page(6)
 	elif mode=="pause":
 		if i==0: resume_game()
 		elif i==1:
@@ -618,7 +619,7 @@ func flight_key(key:int):
 		match key:
 			KEY_ESCAPE:
 				restart(false,true)
-				pilot.cursor=12
+				hangar.show_page(hangar.TRAIN,12)
 			KEY_1,KEY_2,KEY_3: school.switch_lesson(key-KEY_1+1)
 			KEY_P: school.watch()
 			KEY_SPACE: school.pause_demo()
@@ -902,10 +903,7 @@ func look(d:float):
 		var local_up:Vector3=f.body.transposed()*Vector3.UP if f.manual_flight else Vector3.ZERO
 		cockpit.update_gauges(f.speed,f.p.y,f.power,f.bank,f.heading,f.vel.y,local_up)
 	if mode=="hangar":
-		var phase:=sin(menu_time*0.22)
-		cam.fov=37
-		cam.position=f.p+Vector3(12.4+phase*0.55,4.15+0.32*phase,-13.85+phase*0.45)
-		cam.look_at(to_global(f.p+Vector3(4.95,0.53,0)))
+		hangar.display.camera()
 		return
 	aircraft.visible=(view!=1 or rear) and f.state not in ["queued","dead"]
 	# Let the boom trail a curved path, without delaying the pilot's sight,

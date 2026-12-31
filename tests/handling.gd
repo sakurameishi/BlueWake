@@ -83,7 +83,9 @@ func run():
 	check(not g.japanese,"return to US side")
 	g.pad_button(JOY_BUTTON_X)
 	check(g.japanese and g.mode=="hangar","select Japanese side by gamepad")
-	g.pad_button(JOY_BUTTON_A)
+	for next_slot in [20,23,0,28]:
+		check(g.mode=="hangar" and g.japanese and g.hangar.slots()[0]==next_slot,"gamepad launch step "+str(next_slot))
+		g.pad_button(JOY_BUTTON_A)
 	check(g.mode=="flying" and g.japanese and g.ops.id=="strike","launch selected side by gamepad")
 	print("HANDLING ",checks-failures," / ",checks)
 	g.queue_free()

@@ -23,14 +23,28 @@ func draw():
 	await process_frame
 	await process_frame
 
+func check_page(expected:Array):
+	await draw()
+	check(g.hangar.slots()==expected,"Only visible hangar slots "+str(expected))
+	for i in expected:
+		var r:Rect2=g.ui.button_rect(i)
+		check(r.has_area() and g.ui.button_at(r.get_center())==i,"hangar slot "+str(i))
+
 func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
-	await draw()
-	for i in 7:
-		check(g.ui.button_at(g.ui.button_rect(i).get_center())==i,"hangar slot "+str(i))
-	g.choose(4)
+	await check_page([20,21,22,6])
+	g.hangar.activate(21)
+	await check_page([5,12,27])
+	g.hangar.back()
+	g.hangar.activate(20)
+	await check_page([23,24,11,27])
+	g.hangar.activate(23)
+	await check_page([0,1,2,3,4,27])
+	g.hangar.activate(4)
+	await check_page([28,7,27])
+	g.hangar.activate(28)
 	check(g.ops.id=="fleet" and g.mode=="flying","fifth mission")
 	for jp in [false,true]:
 		g.japanese=jp

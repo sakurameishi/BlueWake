@@ -56,10 +56,12 @@ func context()->String:
 func event(ev):
 	var ctx:=context()
 	var net=g.online
-	if ev is InputEventMouseMotion or ev is InputEventMouseButton:menu_active=false
+	if ev is InputEventMouseMotion or (ev is InputEventMouseButton and ev.pressed):menu_active=false
 	elif ev is InputEventJoypadButton:menu_active=true
 	if ev is InputEventMouseMotion:
-		if ctx=="inspect":
+		if ctx=="hangar":
+			g.hangar.pointer(ev.position)
+		elif ctx=="inspect":
 			if g.keys.down("chart_select",g.controls.joy_id()):
 				var drag=ev.duplicate()
 				drag.button_mask=MOUSE_BUTTON_MASK_LEFT
@@ -75,11 +77,15 @@ func event(ev):
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index==MOUSE_BUTTON_LEFT and ctx in ["hangar","pause","menu","result"]:
 		var button:int=g.ui.button_at(ev.position)
 		if button>=0:
-			g.choose(button)
+			if ctx=="hangar":g.hangar.activate(button)
+			else:g.choose(button)
 			return
 	var route:String=("online_deck" if ctx=="online" else "deck") if ctx in ["flying","online"] and g.f.state=="deck" else ctx
 	var act:String=g.keys.action(ev,route)
 	if act.is_empty():return
+	if ctx=="hangar" and g.hangar.page==6:
+		g.hangar.action(act)
+		return
 	if ctx=="leaving":
 		if act=="back":net.leaving=false
 		elif act=="accept":net.leave()
@@ -106,15 +112,10 @@ func event(ev):
 			g.open_controls()
 			return
 		"sound":
-			g.sound.toggle()
-			g.ambience.reset()
+			toggle_sound()
 			return
 		"quality":
-			g.low_spec=not g.low_spec
-			g.get_viewport().msaa_3d=Viewport.MSAA_DISABLED if g.low_spec else Viewport.MSAA_2X
-			for child in g.sky.get_children():
-				if child is DirectionalLight3D:child.shadow_enabled=not g.low_spec
-			g.f.notify("轻量画质" if g.low_spec else "标准画质")
+			toggle_quality()
 			return
 	if g.mode=="chart":
 		_chart(act,ev,ctx=="inspect")
@@ -130,21 +131,30 @@ func event(ev):
 		_:
 			if act in COMMAND:g.flight_key(COMMAND[act])
 
+func toggle_sound():
+	g.sound.toggle()
+	g.ambience.reset()
+	if g.mode=="hangar" and g.hangar.page!=g.hangar.SETTINGS:g.hangar.notify("声音已关闭" if g.sound.muted else "声音已开启")
+
+func toggle_quality():
+	g.low_spec=not g.low_spec
+	g.get_viewport().msaa_3d=Viewport.MSAA_DISABLED if g.low_spec else Viewport.MSAA_2X
+	for child in g.sky.get_children():
+		if child is DirectionalLight3D:child.shadow_enabled=not g.low_spec
+	var label:="轻量画质" if g.low_spec else "标准画质"
+	if g.mode!="hangar":g.f.notify(label)
+	elif g.hangar.page!=g.hangar.SETTINGS:g.hangar.notify(label)
+
 func _menu(act:String):
-	var slots:Array=[0,1,2,3,4,9,10,11,12,5,6] if g.mode=="hangar" else ([0,1,2] if g.mode=="pause" else [0,1])
-	if act.begins_with("mission"):
-		g.choose(slots[int(act.right(1))-1])
+	if g.mode=="hangar":
+		g.hangar.action(act)
 		return
+	var slots:Array=[0,1,2] if g.mode=="pause" else [0,1]
 	match act:
 		"up","down":
 			menu_active=true
 			cursor=slots[posmod(slots.find(cursor)+(-1 if act=="up" else 1),slots.size())]
 		"accept": g.choose(cursor if cursor in slots else 0)
-		"side":g.flip_side()
-		"online":g.choose(11)
-		"school":g.choose(12)
-		"training":g.choose(5)
-		"exit":g.choose(6)
 		"restart":g.choose(1)
 		"hangar":g.restart(false,true)
 		"resume","back":

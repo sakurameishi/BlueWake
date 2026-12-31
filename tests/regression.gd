@@ -30,8 +30,14 @@ func run():
 	await draw_state()
 	check(game.mode=="hangar" and game.sound.muted and game.ui.draws>0,"Startup / silent / draw")
 	check(game.ships.size()==6 and game.planes.size()==4,"Friendly carrier and battle group loaded")
-	check(game.ui.button_at(Vector2(140,470))==0 and game.ui.button_at(Vector2(1110,472))==-1,"Menu picks")
-	game.choose(0)
+	check(game.hangar.slots()==[20,21,22,6] and game.ui.button_at(Vector2(1,1))==-1,"Home menu and empty margin")
+	check(game.ui.button_rect(0)==Rect2() and game.ui.button_rect(11)==Rect2(),"No hidden mission or lobby buttons on home")
+	for slot in [20,23,0,28]:
+		var r:Rect2=game.ui.button_rect(slot)
+		check(game.mode=="hangar" and r.has_area() and game.ui.button_at(r.get_center())==slot,"Visible menu pick "+str(slot))
+		mouse(MOUSE_BUTTON_LEFT,r.get_center())
+		await draw_state()
+	check(game.mode=="flying" and game.ops.id=="strike","Mouse launches the briefed mission")
 	game.pause_game()
 	await draw_state()
 	game.resume_game()
@@ -314,7 +320,9 @@ func test_controls():
 		if game.mode!="flying": break
 	check(game.mode=="clear" and game.f.recoveries==1 and game.f.state=="parked","Hands-on training concludes on arrest")
 	press(KEY_ESCAPE)
-	press(KEY_ENTER)
+	for next_slot in [20,23,0,28]:
+		check(game.mode=="hangar" and game.hangar.slots()[0]==next_slot,"Keyboard launch step "+str(next_slot))
+		press(KEY_ENTER)
 	check(not game.practice and game.f.state=="deck" and game.f.brakes and game.mode=="flying","New mission reset")
 
 func test_navigation():

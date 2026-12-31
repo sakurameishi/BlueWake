@@ -5,6 +5,7 @@ const SKY_SHADER = preload("res://sea_sky.gdshader")
 const SEA_SHADER = preload("res://sea_water.gdshader")
 const SUN = Vector3(-0.5510, 0.4793, -0.6829)
 
+var weather: Environment
 var ocean: MeshInstance3D
 var sea_material: ShaderMaterial
 
@@ -26,7 +27,7 @@ func build() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 
-	var weather := Environment.new()
+	weather = Environment.new()
 	weather.background_mode = Environment.BG_SKY
 	weather.sky = sky
 	weather.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

@@ -37,8 +37,12 @@ func run():
 	g.sim_only=true
 	root.add_child(g)
 	await draw()
+	g.hangar.activate(21)
+	await draw()
 	var button:Rect2=g.ui.button_rect(12)
-	check(g.ui.button_at(button.get_center())==12 and not button.intersects(g.ui.button_rect(11)),"separate lesson button")
+	check(g.hangar.slots()==[5,12,27] and button.has_area() and g.ui.button_at(button.get_center())==12 and not button.intersects(g.ui.button_rect(5)),"separate training buttons")
+	check(g.ui.button_rect(11)==Rect2(),"lobby hidden during training selection")
+	g.hangar.back()
 	key(KEY_9)
 	check(g.school.active and g.f.manual_flight and g.mode=="flying","shortcut launches manual flight")
 	for i in 3:
@@ -69,6 +73,7 @@ func run():
 	check(g.f.state=="air" and g.f.manual_flight and g.school.result.is_empty(),"lesson retry")
 	key(KEY_ESCAPE)
 	check(g.mode=="hangar" and not g.school.active and not g.f.manual_flight,"lesson exit clears the flight")
+	check(g.hangar.slots()==[5,12,27],"lesson exit returns to training")
 	g.choose(12)
 	g.pad_button(JOY_BUTTON_START)
 	check(g.mode=="hangar" and not g.school.active,"controller exits the lesson")

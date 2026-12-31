@@ -83,7 +83,7 @@ func leave():
 	else:
 		g.mode="hangar"
 		g.capture()
-	g.pilot.cursor=11
+	g.hangar.show_page(g.hangar.DEPLOY,11)
 
 func command(key:int)->bool:
 	if key==KEY_O or key==KEY_F1:

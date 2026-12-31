@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.15.0-test.1")
+    cli.add_argument("--version", default="0.16.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -98,7 +98,7 @@ def main():
         if "res://main.tscn" not in report:
             raise RuntimeError("Packaged game did not load its main scene")
         print("Boot OK", flush=True)
-        suites = [("regression", "RESULT "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
+        suites = [("regression", "RESULT "), ("hangar", "HANGAR "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
                               ("sortie_state", "SORTIE STATE "), ("wing_ai", "WING AI "),
                               ("handling", "HANDLING "), ("rudder", "RUDDER "),
                               ("acro", "ACRO "), ("acro_view", "ACRO VIEW "), ("acro_demo", "ACRO DEMO "),

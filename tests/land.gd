@@ -200,7 +200,15 @@ func run():
 	for code in ["iwo","okinawa"]:
 		g.restart(false,true)
 		var slot:=9 if code=="iwo" else 10
-		check(g.ui.button_at(g.ui.button_rect(slot).get_center())==slot,"campaign hit area")
+		check(g.ui.button_rect(slot)==Rect2(),"campaign hidden on home")
+		g.hangar.activate(20)
+		g.hangar.activate(24)
+		await draw()
+		var area:Rect2=g.ui.button_rect(slot)
+		check(g.hangar.slots()==[9,10,27] and area.has_area() and g.ui.button_at(area.get_center())==slot,"campaign hit area")
+		g.hangar.back()
+		g.hangar.back()
+		check(g.hangar.slots().has(20) and g.ui.button_rect(slot)==Rect2(),"return home before campaign shortcut")
 		key(KEY_6 if code=="iwo" else KEY_7)
 		var l=g.land
 		check(l!=null and code==g.ops.id and g.f.ammo.torpedo==0,"campaign launch and stores")

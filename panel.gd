@@ -9,12 +9,10 @@ const GOOD = Color("9ff3c7")
 const ALERT = Color("ff8164")
 const DIM = Color("b0c6cc")
 const GRID = Color("92b9ca55")
-const Ops=preload("res://operations.gd")
 var g
 var regular := SystemFont.new()
 var bold := SystemFont.new()
 var digits := SystemFont.new()
-var gradient := GradientTexture2D.new()
 var hovered := -1
 var draws := 0
 
@@ -25,13 +23,6 @@ func _ready():
 	bold.font_weight=800
 	digits.font_names=PackedStringArray(["Consolas","Cascadia Mono","Microsoft YaHei UI"])
 	digits.font_weight=600
-	gradient.gradient=Gradient.new()
-	gradient.gradient.offsets=PackedFloat32Array([0.0,0.35,0.74,1.0])
-	gradient.gradient.colors=PackedColorArray([Color("061522fc"),Color("081d2ed9"),Color("0a203327"),Color("0d223400")])
-	gradient.width=512
-	gradient.height=16
-	gradient.fill_from=Vector2.ZERO
-	gradient.fill_to=Vector2.RIGHT
 
 func box(x:float,y:float,w:float,h:float,c:Color):
 	draw_rect(Rect2(x,y,w,h),c)
@@ -87,24 +78,14 @@ func badge(x:float,y:float):
 			var u:=o+Vector2(side*23,-7+7*j)
 			draw_line(u,u+Vector2(side*(30-j*7),-3),IVORY,3,true)
 func button_rect(i:int) -> Rect2:
-	if i==8: return Rect2(1160,49,210,52)
+	if g.mode=="hangar":return g.hangar.display.rect(i)
 	if i==6 and g.mode=="pause": return Rect2(753,101,231,56)
-	if i==7: return Rect2(783,49,364,52)
-	if g.mode=="hangar":
-		if i==12: return Rect2(525,627,325,51)
-		if i==11: return Rect2(525,567,325,51)
-		if i in [9,10]: return Rect2(525,430+(i-9)*63,325,55)
-		return Rect2(82,430+i*47,425,42)
 	if g.mode=="pause": return Rect2(152,513+i*61,342,48)
 	return Rect2(497,510+i*64,446,52)
 func button_at(p:Vector2) -> int:
 	if g.mode=="pause" and button_rect(6).has_point(p): return 6
-	if g.mode=="hangar" and button_rect(8).has_point(p): return 8
-	if g.mode=="hangar" and button_rect(7).has_point(p): return 7
-	if g.mode=="hangar":
-		for i in [9,10,11,12]:
-			if button_rect(i).has_point(p): return i
-	for i in (7 if g.mode=="hangar" else (2 if g.mode in ["clear","lost","reserve","victory"] else 3)):
+	if g.mode=="hangar":return g.hangar.hit(p)
+	for i in (2 if g.mode in ["clear","lost","reserve","victory"] else 3):
 		if button_rect(i).has_point(p): return i
 	return -1
 func button(i:int,title:String,key:String):
@@ -129,7 +110,7 @@ func _draw():
 		return
 	hovered=g.pilot.cursor if g.pilot.menu_active else button_at(get_local_mouse_position())
 	match g.mode:
-		"hangar": hangar()
+		"hangar": g.hangar.display.draw(self)
 		"chart": g.chart.draw(self)
 		"pause": manual()
 		"clear","lost","reserve","victory": result()
@@ -154,7 +135,7 @@ func crash_view():
 		fit(1380,788,290,g.hints.prefix("accept")+("查看战报" if impacted else ("快进中" if g.crash.accelerating else "快进")),16,IVORY,regular,2)
 
 func settings_link():
-	var key:=8 if g.mode=="hangar" else 6
+	var key:=6
 	var r:=button_rect(key)
 	var hot:=hovered==key
 	draw_rect(r,GOLD if hot else Color("0a2131ed"))
@@ -162,92 +143,11 @@ func settings_link():
 	txt(r.position.x+21,r.get_center().y+6,"操纵设置",18,INK if hot else IVORY,bold)
 	fit(r.end.x-20,r.get_center().y+6,91,g.keys.hint("settings"),16,INK if hot else GOLD,digits,2)
 
-func faction():
-	var r:=button_rect(7)
-	var hot:=hovered==7
-	draw_rect(r,GOLD if hot else Color("0a2131ed"))
-	draw_rect(r,GRID,false,1)
-	var center:=r.position+Vector2(29,26)
-	draw_circle(center,14,IVORY)
-	if g.japanese:
-		draw_circle(center,8.5,Color("ba3544"))
-	else:
-		draw_circle(center,13,Color("204168"))
-		var star:=PackedVector2Array()
-		for i in 10: star.append(center+Vector2.UP.rotated(i*PI/5.0)*(11.5 if i%2==0 else 5.0))
-		draw_colored_polygon(star,IVORY)
-	txt(r.position.x+54,r.position.y+33,("日军" if g.japanese else "美军")+"  /  "+g.carrier_name(),18,INK if hot else IVORY,bold)
-	fit(r.end.x-18,r.position.y+32,137,"切换   "+key("side"),16,INK if hot else GOLD,regular,2)
-
 func insignia(x:float,y:float,rating:int,r:=9.0,base:=DIM):
 	for k in 3:
 		var star:=PackedVector2Array()
 		for i in 10: star.append(Vector2(x+k*r*2.72,y)+Vector2.UP.rotated(i*PI/5.0)*r*(1.0 if i%2==0 else 0.47))
 		draw_colored_polygon(star,GOLD if k<rating else Color(base,0.32))
-
-func hangar():
-	draw_texture_rect(gradient,Rect2(0,0,1050,810),false)
-	badge(136,78)
-	faction()
-	settings_link()
-	txt(218,84,"CARRIER AIR GROUP   /   "+("IJN" if g.japanese else "USN"),16,IVORY,digits)
-	txt(79,191,"碧 海 归 航",69,IVORY,bold)
-	txt(85,235,"B L U E    W A K E",30,GOLD,digits)
-	line(85,267,505,267,GRID)
-	var codes:=Ops.IDS+["training"]
-	var idx:=hovered if hovered>=0 and hovered<codes.size() else 0
-	var code:String=Ops.LAND[hovered-9] if hovered in [9,10] else codes[idx]
-	txt(85,303,"飞行教学   /   高空训练" if hovered==12 else "1945   /   西太平洋   ·   任务简报",17,GOLD,bold)
-	var brief:String=Ops.BRIEF[code]
-	var note:="起落架和襟翼已放下。自动着陆会放钩，手动着舰需自行放钩。" if code=="training" else "每关 3 架飞机，完成目标即可获胜，返舰自选。"
-	if code in Ops.LAND:
-		note="限时 32 分钟，3 架飞机。占稳九区 90 秒，防止敌军反扑。"
-		if g.japanese:
-			brief="支援"+Ops.NAMES[code]+"守军，掩护反攻，夺回机场"
-			note="限时 32 分钟，3 架飞机。阻止美军占稳九区，守住最后据点。"
-	if hovered==11:
-		brief="航母决战或机场空战，双方各四架，AI 补位"
-		note="输入服务器地址和房间口令加入。"
-	elif hovered==12:
-		brief="手飞练习，完成筋斗、轴滚和桶滚"
-		note="%s / %s 选课，%s 看演示，%s 自己练习。"%[pair("lesson1","lesson2"),key("lesson3"),key("demo"),key("retry")]
-	fit(85,344,690,brief,21,IVORY,bold)
-	fit(85,382,690,note,16,DIM)
-	for i in codes.size():
-		var title:String=Ops.NAMES[codes[i]]
-		if codes[i]!="training": title+="   ·   "+["对舰","防空","护航","侦察","海战"][i]
-		button(i,title,key("training" if i==5 else "mission"+str(i+1)))
-		var n:int=g.records.get(g.record_id(codes[i]),0)
-		if n>0:
-			var color:=INK if (i==0 and not g.pilot.menu_active) or hovered==i else GOLD
-			for k in n: gem(Vector2(337+k*16,button_rect(i).get_center().y),4.2,color,2.4)
-	plaque(521,392,333,166,Color("071d29e8"))
-	txt(541,419,"岛屿战役    /    "+("阵地防御" if g.japanese else "登陆支援"),16,GOLD,bold)
-	for j in 2:
-		var campaign:String=Ops.LAND[j]
-		button(9+j,Ops.NAMES[campaign]+"   ·   "+("二月" if j==0 else "四月"),key("mission"+str(j+6)))
-		for k in g.records.get(g.record_id(campaign),0):
-			gem(Vector2(729+k*14,button_rect(9+j).get_center().y),4,INK if hovered==9+j else GOLD,2)
-	button(11,"联机对战   ·   4 对 4",key("online"))
-	button(12,"飞行教学   ·   空中特技",key("school"))
-	button(6,"结束游戏","" if key("exit")=="未绑定" else key("exit"))
-	fit(84,785,735,key("sound")+"  "+("开启声音" if g.sound.muted else "关闭声音")+"     /     "+key("settings")+" 操纵设置     /     "+key("quality")+" 画质",15,DIM)
-	plaque(873,631,497,116,Color("081c2be3"))
-	box(873,631,4,116,GOLD)
-	txt(1347,664,str(ProjectSettings.get_setting("application/config/version","")),14,DIM,digits,2)
-	if hovered==12:
-		txt(896,664,"手飞操纵    /    空中特技",17,GOLD,bold)
-		fit(896,697,449,"%s 俯仰，%s 滚转，%s 踩舵。"%[pair("pitch_up","pitch_down"),pair("roll_left","roll_right"),pair("yaw_left","yaw_right")],17,IVORY)
-		fit(896,727,449,"鼠标移杆，%s 回中。普通任务中按 %s 切换驾驶。"%[key("level"),key("mode")],15,DIM)
-		return
-	if hovered==11:
-		txt(896,664,"多人对战    /    海空战区",17,GOLD,bold)
-		txt(896,697,"击沉敌方航母，或从陆地机场起飞争夺制空权。",17,IVORY)
-		txt(896,727,"损失后 10 秒补机    ·    安全降落后 1 秒换机",15,DIM)
-		return
-	txt(896,664,"飞行提示    /    "+Ops.NAMES[code],17,GOLD,bold)
-	fit(896,697,449,g.ops.briefing_hint(code),17,IVORY)
-	txt(896,727,"额外目标    "+Ops.BONUS[code],15,DIM)
 
 func manual():
 	box(0,0,1440,810,Color("02122096"))

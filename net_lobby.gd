@@ -4,10 +4,10 @@ signal connect_requested(address:String,password:String,kind:String,team:int)
 signal back_requested
 
 const INK:=Color("0a1d2a")
-const IVORY:=Color("fff7de")
-const GOLD:=Color("ffbd55")
+const IVORY:=Color("f5f2e6")
+const GOLD:=Color("eebe73")
 const DIM:=Color("b0c6cc")
-const BLUE:=Color("80d9ed")
+const BLUE:=Color("c0d6df")
 const ALERT:=Color("ff8c73")
 const GRID:=Color("92b9ca55")
 const FIELD:=Color("061927eb")
@@ -106,7 +106,7 @@ func setup(game):
 	add_child(_notice)
 	_connect=_button("Connect","加入战斗",Rect2(82,658,516,64),true)
 	_connect.pressed.connect(_request)
-	_back=_button("Back","返回机库",Rect2(1164,49,204,52))
+	_back=_button("Back","返回",Rect2(1164,49,204,52))
 	_back.pressed.connect(func(): back_requested.emit())
 	hide_panel()
 
@@ -146,7 +146,7 @@ func status(message:String,waiting:bool):
 		b.disabled=waiting
 	_connect.disabled=waiting
 	_connect.text="正在连接…" if waiting else "加入战斗"
-	_back.text=("取消连接" if waiting else "返回机库")+"    "+_game.keys.hint("back")
+	_back.text=("取消连接" if waiting else "返回")+"    "+_game.keys.hint("back")
 	if waiting: _clear_password()
 	elif not message.is_empty() and is_visible_in_tree(): _secret.grab_focus()
 
@@ -193,8 +193,8 @@ func _row(y:float,name_:String,note:String):
 func _draw():
 	if _ui==null: return
 	draw_rect(Rect2(0,0,1440,810),Color("0414214d"))
-	draw_texture_rect(_ui.gradient,Rect2(0,0,1400,810),false)
-	draw_rect(Rect2(0,0,677,810),Color("061b2b84"))
+	draw_texture_rect(_game.hangar.display.shade,Rect2(0,0,1400,810),false)
+	draw_rect(Rect2(0,0,677,810),Color("09172084"))
 	draw_line(Vector2(677,0),Vector2(677,810),GRID)
 	draw_rect(Rect2(82,60,37,3),GOLD)
 	_label(134,67,"BLUE WAKE    /    ONLINE",17,GOLD,_ui.digits)
@@ -209,7 +209,7 @@ func _draw():
 
 func _brief():
 	var air:=_kind==1
-	draw_rect(Rect2(722,474,646,274),Color("071d2bf4"))
+	draw_rect(Rect2(722,474,646,274),Color("091720f4"))
 	draw_rect(Rect2(722,474,4,274),GOLD)
 	_label(963,515,"任务简报    /    "+("机场空战" if air else "航母决战"),19,GOLD,_ui.bold)
 	_label(963,560,"击落敌机得 1 分，先到 20 分获胜。" if air else "从己方航母起飞，击沉敌方航母。",19,IVORY,_ui.bold)
