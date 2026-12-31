@@ -43,7 +43,9 @@ func reset():
 			"age":0.0,"input":[],"quiet":0.0,"generation":round_id*10000,"ticket":0}
 		players[id]=a
 		if a.bot: _spawn(a)
-		else: _queue(a)
+		else:
+			_load(a)
+			_queue(a)
 	_launch()
 
 func join(peer:int,preferred:int)->int:
@@ -57,6 +59,7 @@ func join(peer:int,preferred:int)->int:
 		if a.team!=team or not a.bot: continue
 		combat.clear_owner(a.id,players)
 		a.loadout=1 if kind=="air" else 0
+		a.f.variant=0
 		a.bot=false
 		a.peer=peer
 		a.kills=0
@@ -73,6 +76,7 @@ func leave(peer:int):
 	for a in players.values():
 		if a.peer!=peer: continue
 		combat.clear_owner(a.id,players)
+		a.f.variant=0
 		a.loadout=1 if kind=="air" else 0
 		a.f.launches=0
 		a.f.recoveries=0
@@ -118,10 +122,10 @@ func _launch():
 
 func _load(a:Dictionary):
 	var f=a.f
-	f.ammo=Flight.FULL.duplicate()
-	if a.loadout==1: f.ammo={"gun":720,"rocket":4,"bomb":0,"torpedo":0}
-	elif a.loadout==2: f.ammo={"gun":480,"rocket":2,"bomb":0,"torpedo":1}
-	a.weapon="torpedo" if a.loadout==2 else "rocket"
+	f.ammo=Flight.stores(f.variant,a.loadout,false,kind=="air")
+	a.weapon="rocket"
+	if f.ammo.torpedo>0 and (f.variant==2 or a.loadout==2):a.weapon="torpedo"
+	elif f.ammo.bomb>0 and (f.variant!=0 or a.loadout==2):a.weapon="bomb"
 
 func _spawn(a:Dictionary):
 	var f=a.f
@@ -166,14 +170,20 @@ func control(id:int,c:Array)->bool:
 	var f=a.f
 	if f.state not in ["air","rollout","deck"] or winner>=0: return true
 	if f.state=="deck":
-		if f.brakes and kind!="air" and int(c[18])!=a.loadout:
-			a.loadout=clampi(int(c[18]),0,2)
-			_load(a)
+		# Use deck-relative motion and the server's brake state, so a rolling
+		# aircraft cannot reload by reporting the brakes and a new model.
+		if f.brakes and f.ground_v<=0.1:
+			var variant:int=int(c[22]) if c.size()==23 else f.variant
+			var loadout:=1 if kind=="air" else clampi(int(c[18]),0,2)
+			if variant!=f.variant or loadout!=a.loadout:
+				f.variant=variant
+				a.loadout=loadout
+				_load(a)
 		f.brakes=c[14]>0
 	if f.state!="rollout":
 		# The server tests the actual airframe before handing back control.
 		# Never use the client's heading or pitch to complete a mode change.
-		var manual:bool=c.size()==22 and c[21]>0
+		var manual:bool=c.size()>=22 and c[21]>0
 		if f.state=="air" and manual!=f.manual_flight:
 			f.set_manual(manual)
 		elif not f.manual_flight:

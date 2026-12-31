@@ -1,6 +1,7 @@
 extends RefCounted
 const Plan=preload("res://sandbox_plan.gd")
 const Match=preload("res://sandbox_match.gd")
+const Driver=preload("res://sandbox_driver.gd")
 const GroundView=preload("res://sandbox_ground_view.gd")
 const Display=preload("res://sandbox_status.gd")
 const Link=preload("res://net_link.gd")
@@ -58,6 +59,9 @@ var drop:=false
 var release_slot:=0
 var wanted_manual:=false
 var mode_seq:=-1
+var config_seq:=-1
+var _choice:=-1
+var _choice_left:=0.0
 
 func _init(game):
 	g=game
@@ -219,7 +223,7 @@ func build_scene():
 		c.flight.japanese=own==1
 		c.flight.runway=g.f.runway
 		g.world.add_child(c.model)
-		c.model.build("player",own==1)
+		c.model.build("player",own==1,int(row.get("variant",0)))
 		remote[id]=c
 		if own==team: g.allies.append(c)
 		else: g.planes.append(c)
@@ -228,6 +232,10 @@ func build_scene():
 # The key event can precede poll(), or occur between two 30 Hz sends.
 # Until that input is acknowledged, a newer world can still carry the old
 # mode. Another key press supersedes the first even if both are in flight.
+func configuration_changed():
+	config_seq=link.last_input+1
+	tx=0.0
+
 func _watch_mode():
 	var f=g.f
 	if f.state!="air" or wanted_manual==f.manual_flight: return
@@ -287,7 +295,9 @@ func _receive(data:Dictionary):
 	state=data
 	lag=0
 	g.seconds=data.time*0.001
-	if ground!=null:ground.apply(data.ground)
+	if ground!=null:
+		ground.apply(data.ground)
+		ground.apply_drivers(data.planes)
 	for i in ships.size():
 		var s=ships[i]
 		var r=data.ships[i]
@@ -306,6 +316,10 @@ func _receive(data:Dictionary):
 		var c=remote[id]
 		c.label=NAMES[int(r.get("team",(id-1)>>2))]+" %02d"%((id-1)%4+1 if id<=8 else id-8)+(" · AI" if r.bot else "")
 		if id>8:c.label+=" 轰炸" if r.load==0 else " 战斗"
+		var design:=int(r.get("variant",0))
+		if c.model.variant!=design:c.model=g.replace_model(c.model,c.flight.japanese,design)
+		c.flight.variant=design
+		if id<=8 and not r.bot:c.label+=" · "+Flight.VARIANTS[design]
 		c.aim=Wire.vec(r.p)
 		var snap:bool=c.dead or c.generation!=int(r.gen) or c.state!=r.s or c.pos.distance_to(c.aim)>40
 		c.state=r.s
@@ -332,6 +346,41 @@ func _player(r):
 					break
 	var f=g.f
 	var fresh:=generation!=int(r.gen)
+	if fresh:
+		config_seq=-1
+		_choice=-1
+		_choice_left=0.0
+	if ground!=null and r.get("role")=="select" and state.winner<0:
+		if g.mode!="bay":
+			g.armor=null
+			g.approach.reset()
+			g.pilot.close_aim()
+			g.aircraft.hide()
+			g.cockpit.hide()
+			roster=false
+			g.bay.open_sandbox()
+	elif g.mode=="bay":
+		g.bay.close()
+		g.mode="flying"
+		g.capture()
+	if ground!=null and r.get("role")=="vehicle":
+		if fresh or g.armor==null:
+			generation=int(r.gen)
+			g.approach.reset()
+			g.pilot.close_aim()
+			g.rear=false
+			g.zoom=false
+			g.navigate=false
+			g.view=0
+			mode_seq=-1
+			shot=false
+			drop=false
+			tx=0
+			g.armor=Driver.new(g)
+			g.armor.enter(ground.drivers[int(r.id)],r.car)
+		else:g.armor.apply(r.car)
+		return
+	g.armor=null
 	if not fresh: _watch_mode()
 	if fresh or r.s in ["dead","queued","service","parked"]:g.pilot.close_aim()
 	if fresh:
@@ -344,6 +393,7 @@ func _player(r):
 		f.power=r.power*0.001
 		f.brakes=r.br
 		g.loadout=int(r.load)
+		g.set_airframe(int(r.get("variant",0)))
 		g.apply_loadout()
 		g.view=0
 		g.rear=false
@@ -358,6 +408,16 @@ func _player(r):
 		elif ground!=null:g.selected=null
 		else: g.selected=g.flagship
 		if r.land>0 and r.s=="deck": f.notify("新机就位  /  满油满弹"+("  ·  "+g.hints.prefix("brake")+"松开轮刹" if g.hints.visible else ""),3)
+	# A menu input can race the snapshot from the previous deck configuration.
+	# The first acknowledged packet is authoritative, including rejections.
+	var pending:bool=config_seq>=0 and int(r.n)<config_seq and r.s=="deck"
+	var previous:Dictionary=f.ammo if pending else {}
+	if not pending:
+		config_seq=-1
+		if int(r.get("variant",0))!=f.variant or g.loadout!=int(r.load):
+			g.loadout=int(r.load)
+			g.set_airframe(int(r.get("variant",0)))
+			g.apply_loadout()
 	var target:=Wire.vec(r.p)
 	var snap:bool=fresh or f.state!=r.s or f.p.distance_to(target)>14 or r.s!="air"
 	if not fresh:
@@ -373,6 +433,7 @@ func _player(r):
 		wanted_manual=r.manual
 		mode_seq=-1
 	_read_flight(f,r,hold,not snap)
+	if pending:f.ammo=previous
 	f.p=target if snap else f.p.lerp(target,0.42)
 	if r.s in ["dead","queued"]:
 		g.view=0
@@ -415,6 +476,11 @@ func _shots(rows:Array):
 func _event(e:Array):
 	var p:=Wire.vec(e[1])
 	var id:=int(e[2])
+	if ground!=null and ground.drivers.has(id) and e[0] in ["gun","heavy"]:
+		var unit=ground.drivers[id]
+		g.fx.flash(unit.barrel(),2.6 if e[0]=="heavy" else 0.95)
+		g.sound.at("light" if e[0]=="heavy" else "aa",unit.pos,0.72)
+		return
 	match e[0]:
 		"gun":
 			if id==link.slot:
@@ -447,6 +513,47 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	g.t+=d
 	g.frames+=1
 	lag+=d
+	if ground!=null and local.get("role") in ["select","vehicle"]:
+		_drive_input(d)
+	else:
+		_flight_input(d,throttle,x,yaw,dive,boost,brake,fire,release)
+	_advance(d,throttle,x,yaw,dive,boost,brake)
+
+func select_vehicle(index:int):
+	if not active or ground==null or state.winner>=0:return
+	_choice=index
+	_choice_left=1.4
+	tx=0
+
+func _send_input(input:Array):
+	if solo_room==null:
+		link.send(input)
+		return
+	link.last_input+=1
+	input[1]=link.last_input
+	solo_room.control(link.slot,input)
+
+func _drive_input(d:float):
+	var locked:bool=leaving or roster or state.winner>=0 or (not g.headless and not g.get_window().has_focus())
+	if g.armor!=null:g.armor.advance(d,locked)
+	if _choice!=-1:
+		_choice_left-=d
+		if _choice_left<=0:
+			_choice=-1
+			if g.mode=="bay":g.bay.retry_selection()
+			elif g.armor!=null:g.armor.message("换乘暂不可用，请重新确认补给区安全")
+	tx-=d
+	if tx>0:return
+	tx=1.0/30.0
+	if not locked and _choice!=-1:
+		_send_input([0,0,generation,_choice])
+	elif g.armor!=null and not g.armor.u.dead and state.winner<0:
+		_send_input(g.armor.packet(generation))
+	else:
+		_send_input([0,0,generation,-1])
+
+func _flight_input(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:bool,fire:bool,release:bool):
+	var f=g.f
 	if g.guidance or g.approach.armed:
 		g.assist(d)
 		if g.guidance:
@@ -478,15 +585,14 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	if tx<=0:
 		var input:=[0,0,generation,f.target_h,f.target_p,f.power,x,yaw,dive,int(boost),int(brake),
 			f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),release_slot if drop else Wire.WEAPONS.find(g.war.weapon),
-			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual)]
-		if solo_room!=null:
-			link.last_input+=1
-			input[1]=link.last_input
-			solo_room.control(link.slot,input)
-		else:link.send(input)
+			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual),f.variant]
+		_send_input(input)
 		shot=false
 		drop=false
 		tx=1.0/30.0
+
+func _advance(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:bool):
+	var f=g.f
 	if solo_room!=null:
 		if leaving:return
 		solo_room.step(d)
@@ -537,10 +643,18 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 		if not flash.visible: g.war._flashes.remove_at(i)
 	g.war.hit_time-=d
 	if dt>0 and local.s in ["air","deck","rollout","wire"]:
+		if g.guidance or leaving or (not g.headless and not g.get_window().has_focus()):
+			throttle=0
+			x=0
+			yaw=0
+			dive=0
+			boost=false
+			brake=g.approach.wheel_brake() if g.guidance else false
 		var old:String=f.state
 		f.step(dt,g.home,throttle,x,yaw,dive,boost,brake,g.guidance)
 		if f.state in ["dead","parked"]: f.state=old
-	g.sync_model()
+	if g.armor==null:g.sync_model()
+	else:g.armor._sync()
 	g.fx.step(d,g.ships,g.cam.position)
 
 func draw_status(ui):
@@ -569,11 +683,11 @@ func draw_overlay(ui):
 		title="平局" if state.winner==2 else ("我方胜利" if state.winner==team else "我方战败")
 		prompt=("%s 退出并编辑方案"%g.keys.hint("leave_flight")) if solo_room!=null else "%d 秒后重新开局"%state.reset
 	elif local.s=="dead":
-		title="座机损失"
-		prompt="%d 秒后补机"%ceili(local.w/1000.0)
+		title="战车损失" if g.armor!=null else "座机损失"
+		prompt=("%d 秒后选择载具" if ground!=null else "%d 秒后补机")%ceili(local.w/1000.0)
 		if sandbox and plan.teams[team].lives>0 and local.d>=plan.teams[team].lives:
-			prompt="架次用尽  /  查看战绩或退出本局"
-	elif local.s=="queued":
+			prompt="出击次数用尽  /  查看战绩或退出本局"
+	elif local.s=="queued" and g.armor==null:
 		title="等待放飞"
 		prompt="起降区正在使用，腾空后自动出发"
 	elif lag>0.7:
@@ -601,7 +715,7 @@ func draw_overlay(ui):
 				ui.txt(x+359,y,"%02d   /   %02d"%[a.k,a.d],18,ui.IVORY,ui.digits,2)
 	if leaving:
 		title="退出本局？"
-		prompt="%s 确认退出    ·    %s 继续飞行"%[g.keys.hint("accept"),g.keys.hint("back")]
+		prompt="%s 确认退出    ·    %s 继续战斗"%[g.keys.hint("accept"),g.keys.hint("back")]
 	if not title.is_empty():
 		var y:=608 if roster or ended else 295
 		ui.plaque(444,y,552,126,Color("071d2af2"))

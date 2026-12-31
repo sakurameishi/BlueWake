@@ -6,7 +6,7 @@ const COMMAND={
 	"level":KEY_X,"gunsight":KEY_0,"rocket":KEY_1,"bomb":KEY_2,"torpedo":KEY_3,
 	"view":KEY_V,"zoom":KEY_C,"nav":KEY_N,"ils":KEY_L,"assist":KEY_Y,
 	"sight_minus":KEY_BRACKETLEFT,"sight_plus":KEY_BRACKETRIGHT,"target":KEY_TAB,
-	"loadout":KEY_J,"deck_loadout":KEY_J,"info":KEY_I,"chart":KEY_O,"pause":KEY_F1,"leave_flight":KEY_ESCAPE,
+	"airframe":KEY_P,"loadout":KEY_J,"deck_loadout":KEY_J,"info":KEY_I,"chart":KEY_O,"pause":KEY_F1,"leave_flight":KEY_ESCAPE,
 	"lesson_exit":KEY_ESCAPE,"lesson_pause":KEY_F1,"lesson1":KEY_1,"lesson2":KEY_2,"lesson3":KEY_3,"demo":KEY_P,"demo_pause":KEY_SPACE,"retry":KEY_T
 }
 const WEAPONS:=preload("res://optical_sight.gd").MODES

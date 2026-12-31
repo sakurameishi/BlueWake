@@ -31,6 +31,7 @@ var _type: String
 var _player: bool
 var _twin: bool
 var japanese: bool
+var variant := 0  # 0 fighter, 1 dive bomber, 2 torpedo bomber
 var _skin: Color
 var _bottom: Color
 var _seam: Color
@@ -48,6 +49,7 @@ var _piston: Node3D
 var _simulated_gear := false
 var _ailerons: Array[Node3D] = []
 var _flaps: Array[Node3D] = []
+var _brakes: Array[Node3D] = []
 var _elevators: Array[Node3D] = []
 var _rudder: Node3D
 var _rudder_jammed := false
@@ -57,13 +59,20 @@ var _damage := {}
 var _prop_phase := 0.0
 var _last_t := -1.0
 
-func build(kind: String, swap_sides: bool = false) -> void:
+func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) -> void:
 	# The role selects the animated parts. The nation selects the airframe.
 	_player = kind == "player"
 	_twin = kind == "bomber"
 	japanese = swap_sides == _player
+	variant = aircraft_variant if _player and aircraft_variant in [1,2] else 0
 	_type = kind + ("_jp_" if japanese else "_us_")
 	_skin = (GREEN if _player or _twin else GREY) if japanese else NAVY
+	if variant != 0:
+		_type += str(variant)+"_"
+		if variant == 1:
+			_skin = Color("53674b") if japanese else Color("365d7c")
+		else:
+			_skin = Color("2a524a") if japanese else Color("243e57")
 	_bottom = Color("d0d0bf") if japanese else BELLY
 	_seam = _skin.darkened(0.29)
 	_configure()
@@ -135,6 +144,10 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 		var deflect := 0.36 * roll_input * (1.0 if side == 0 else -1.0)
 		_hinge(_ailerons[side],deflect if health > 0.0 else 1.04)
 		_hinge(_flaps[side],flaps * 0.74 if health > 0.0 else 0.49)
+		if variant == 1:
+			# Split flaps in flight. With the gear extended only the lower
+			# leaf moves, preserving lift for the approach.
+			_hinge(_brakes[side],-flaps * (1.0-gear) * 0.92 if health > 0.0 else 0.0)
 		_hinge(_elevators[side],-pitch_input * 0.43 if damaged.get("tail", 1.0) > 0.0 else 0.78)
 	for key in _cargo:
 		for k in _cargo[key].size():
@@ -317,6 +330,36 @@ func _configure() -> void:
 	else:
 		_wing = [Vector4(0,-2.29,1.33,-0.38),Vector4(2.59,-1.71,1.14,-0.19),Vector4(5.42,-1.0,0.7,0.11),Vector4(5.82,-0.71,0.49,0.16),Vector4(6.0,-0.33,0.09,0.19),Vector4(6.02,-0.18,-0.1,0.20)]
 		_tail = [Vector4(0,3.53,5.53,0.23),Vector4(1.99,4.0,5.35,0.38),Vector4(2.37,4.30,5.16,0.43),Vector4(2.49,4.64,4.82,0.45)]
+	if variant != 0:
+		_strike_planform()
+
+func _strike_planform() -> void:
+	# Keep the wheel wells and fuselage join. All outer stations are new
+	# so flaps, ailerons, fold lines and painted panels follow the new foil.
+	_wing.resize(2)
+	if variant == 1:
+		if japanese:
+			_wing.append_array([Vector4(2.1,-2.06,1.43,-0.33),Vector4(3.82,-1.78,1.42,-0.16),
+				Vector4(5.86,-1.31,1.17,0.19),Vector4(6.36,-1.12,1.02,0.27),
+				Vector4(6.78,-0.84,0.77,0.33),Vector4(7.01,-0.45,0.41,0.36),Vector4(7.07,-0.09,0.07,0.37)])
+		else:
+			_wing.append_array([Vector4(2.1,-2.14,1.46,-0.33),Vector4(3.96,-1.98,1.49,-0.18),
+				Vector4(6.62,-1.18,0.92,0.18),Vector4(7.06,-1.04,0.82,0.24),
+				Vector4(7.25,-0.85,0.60,0.27),Vector4(7.31,-0.64,0.32,0.28),Vector4(7.32,-0.25,-0.08,0.28)])
+	else:
+		if japanese:
+			_wing.append_array([Vector4(2.1,-2.18,1.57,-0.35),Vector4(4.24,-1.93,1.61,-0.17),
+				Vector4(7.06,-1.26,1.12,0.26),Vector4(7.52,-1.12,1.02,0.32),
+				Vector4(7.81,-0.79,0.76,0.36),Vector4(7.96,-0.42,0.45,0.38),Vector4(8.01,-0.08,0.09,0.39)])
+		else:
+			_wing.append_array([Vector4(2.1,-2.22,1.65,-0.34),Vector4(4.48,-2.17,1.79,-0.23),
+				Vector4(7.72,-1.38,0.97,0.15),Vector4(8.19,-1.25,0.85,0.21),
+				Vector4(8.34,-1.12,0.74,0.23),Vector4(8.38,-0.94,0.53,0.24),Vector4(8.39,-0.33,-0.02,0.24)])
+	for i in range(2,_tail.size()):
+		var tip: Vector4 = _tail[i]
+		tip.x *= 1.13 if variant == 1 else 1.26
+		tip.y -= 0.14 if variant == 1 else 0.32
+		_tail[i] = tip
 
 func _station(table: Array, x: float) -> Vector4:
 	for k in table.size()-1:
@@ -399,6 +442,48 @@ func _surfaces() -> void:
 		_flaps.append(_surface("Flap",_wing,s,1,3))
 		_ailerons.append(_surface("Aileron",_wing,s,3,4))
 		_elevators.append(_surface("Elevator",_tail,s,1,2))
+		if variant == 1: _brakes.append(_split_brake(s))
+
+func _split_brake(side:float) -> Node3D:
+	var id := "DiveBrakeLeft" if side < 0 else "DiveBrakeRight"
+	var inner := _station(_wing,1.03)
+	var outer := _station(_wing,_wing[3].x-0.07)
+	var a := _pt(inner,side,1,5)+Vector3.UP*0.024
+	var b := _pt(outer,side,1,5)+Vector3.UP*0.024
+	var pivot := (a+b)*0.5
+	if not _cached(id):
+		var c := _pt(inner,side,1,6)+Vector3.UP*0.022
+		var d := _pt(outer,side,1,6)+Vector3.UP*0.022
+		# Open slots built out of strips; the lower flap is visible through
+		# them when closed, daylight and the red inside face when deployed.
+		_rod(a-pivot,b-pivot,0.026,STEEL,8)
+		_rod(c-pivot,d-pivot,0.015,_seam,6)
+		for j in 2:
+			var v := 0.04+j*0.43
+			for i in 15:
+				var u := i/15.0
+				var start := a.lerp(b,u)-pivot
+				var end := a.lerp(b,u+1.0/15)-pivot
+				var tail_start := c.lerp(d,u)-pivot
+				var tail_end := c.lerp(d,u+1.0/15)-pivot
+				var p := start.lerp(tail_start,v)
+				var q := end.lerp(tail_end,v)
+				var r := end.lerp(tail_end,v+0.43)
+				var t := start.lerp(tail_start,v+0.43)
+				var center := (p+q+r+t)*0.25
+				var corners := [p,q,r,t]
+				for k in 4:
+					var x: Vector3 = corners[k]
+					var y: Vector3 = corners[(k+1)%4]
+					var m := x.lerp(center,0.43)
+					var n := y.lerp(center,0.43)
+					_quad(x,y,n,m,_skin.darkened(0.17),Vector3.UP)
+					_quad(x,y,n,m,Color("953427"),Vector3.DOWN)
+		_quad(a.lerp(c,0.90)-pivot,b.lerp(d,0.90)-pivot,d-pivot,c-pivot,_seam,Vector3.UP)
+		_quad(a.lerp(c,0.90)-pivot,b.lerp(d,0.90)-pivot,d-pivot,c-pivot,ROUND,Vector3.DOWN)
+	var brake := _part(id,pivot)
+	brake.set_meta("hinge_axis",(b-a).normalized()*side)
+	return brake
 
 func _surface(id:String,table:Array,side:float,start:int,end:int) -> Node3D:
 	var origin := _pt(table[start],side,0,5).lerp(_pt(table[end],side,0,5),0.5)
@@ -459,12 +544,16 @@ func _fighter_body() -> void:
 			_rod(Vector3(s*0.58,0.715,-3.08),Vector3(s*0.55,0.705,-1.55),0.027,_seam,4)
 			_rod(Vector3(s*0.57,0.51,-1.4),Vector3(s*0.57,0.58,0.95),0.052,_skin)
 			_rod(Vector3(s*0.75,0.13,-2.06),Vector3(s*0.75,0.13,0.76),0.024,DARK,4)
-		_tube(Vector3(0,0.87,0.9),Vector3(0,1.73,1.19),0.04,0.022,STEEL,5)
-		# Anchor the aerial on the fixed leading panel ahead of the hinge.
-		_rod(Vector3(0,1.7,1.16),Vector3(0,2.03 if japanese else 2.14,4.71),0.009,BLACK,4)
-		_rod(Vector3(0,0.75,2.15),Vector3(0,1.76,1.76),0.006,BLACK,4)
+		if variant == 0:
+			_tube(Vector3(0,0.87,0.9),Vector3(0,1.73,1.19),0.04,0.022,STEEL,5)
+			# Anchor the aerial on the fixed leading panel ahead of the hinge.
+			_rod(Vector3(0,1.7,1.16),Vector3(0,2.03 if japanese else 2.14,4.71),0.009,BLACK,4)
+			_rod(Vector3(0,0.75,2.15),Vector3(0,1.76,1.76),0.006,BLACK,4)
 	if japanese:
 		_loft([Vector4(2.56,0.132,0.521,0.636),Vector4(2.82,0.144,0.483,0.596)],0,WHITE,n)
+	if variant != 0:
+		_strike_cockpit()
+	elif japanese:
 		_canopy([Vector4(-1.55,0.69,0.39,0.172),Vector4(-1.04,0.71,0.49,0.65),
 			Vector4(-0.53,0.72,0.495,0.739),Vector4(-0.12,0.72,0.50,0.748),
 			Vector4(0.32,0.72,0.485,0.716),Vector4(0.74,0.71,0.45,0.633),
@@ -478,6 +567,54 @@ func _fighter_body() -> void:
 		_player_fin(false)
 	else:
 		_fin(_fin_profile(),Vector2(4.78,0.84) if japanese else Vector2(4.71,0.86),0.149)
+
+func _strike_cockpit() -> void:
+	# Stations are joined under the solid rollover hoops. The first windscreen
+	# and pilot eye position remain aligned with the optical sight.
+	var pilot := [Vector4(-1.72,0.65,0.39,0.15),Vector4(-1.18,0.68,0.53,0.72),
+		Vector4(-0.73,0.69,0.54,0.78),Vector4(-0.14,0.70,0.53,0.78),Vector4(0.18,0.70,0.52,0.71)]
+	_canopy(pilot,0,true)
+	var arches := [pilot.back()]
+	if variant == 1:
+		# Low turtledeck and paired, staggered rear windows.
+		_canopy([pilot.back(),Vector4(0.51,0.71,0.50,0.63),Vector4(0.92,0.71,0.50,0.72),
+			Vector4(1.39,0.70,0.48,0.71),Vector4(1.79,0.69,0.43,0.58),
+			Vector4(2.18,0.66,0.34,0.34),Vector4(2.53,0.62,0.16,0.10)],0,true)
+	else:
+		var obs := [pilot.back(),Vector4(0.54,0.71,0.54,0.68),Vector4(0.91,0.71,0.54,0.71),
+			Vector4(1.34,0.70,0.51,0.67),Vector4(1.50,0.69,0.49,0.59)]
+		_canopy(obs,0,true)
+		arches.append(obs.back())
+		# Raised gunner's cupola and a reinforced ring over the aft bay.
+		var ring := Vector3(0,0.81,1.98)
+		_tube(ring-Vector3.UP*0.27,ring,0.54,0.50,_skin,20)
+		_tube(ring,ring+Vector3.UP*0.082,0.51,0.51,STEEL,20)
+		_canopy([obs.back(),Vector4(1.71,0.81,0.46,0.64),Vector4(1.98,0.81,0.48,0.71),
+			Vector4(2.24,0.81,0.45,0.63),Vector4(2.46,0.80,0.32,0.43),
+			Vector4(2.59,0.77,0.13,0.13),Vector4(2.71,0.63,0.07,0.06)],0,true)
+		for z in [-2.06,-0.41]:
+			var cradle := Vector3(0,-0.78,z)
+			_box(cradle,Vector3(0.68,0.12,0.15),STEEL)
+			for side in [-1,1]:
+				_rod(cradle+Vector3(side*0.28,0.10,0),cradle+Vector3(side*0.22,-0.12,0),0.04,METAL)
+	for hoop:Vector4 in arches:
+		for i in 10:
+			var a := _ring(hoop,0,Vector2.from_angle(PI*i/10))
+			var b := _ring(hoop,0,Vector2.from_angle(PI*(i+1)/10))
+			_rod(a,b,0.052,_seam,6)
+			_rod(a+Vector3.BACK*0.06,b+Vector3.BACK*0.06,0.024,STEEL,5)
+	for s in [-1.0,1.0]:
+		_rod(Vector3(s*0.55,0.735,-1.18),Vector3(s*0.48,0.74,1.54),0.043,_seam,6)
+		_rod(Vector3(s*0.48,0.74,1.54),Vector3(s*0.30,0.63,2.41),0.034,_seam,6)
+	var mast := Vector3(0,1.89,0.29)
+	_tube(Vector3(0,1.37,0.18),mast,0.045,0.019,STEEL,6)
+	_rod(mast,Vector3(0,2.03 if japanese else 2.14,4.71),0.009,BLACK,4)
+	var breech := Vector3(0.23,1.14,1.91) if variant == 1 else Vector3(0.19,1.24,2.38)
+	var muzzle := breech+Vector3(0.23,0.31,0.97)
+	_box(breech,Vector3(0.144,0.14,0.37),DARK)
+	_rod(breech-Vector3(0,0.35,0.14),breech,0.047,STEEL)
+	_tube(breech,muzzle,0.047,0.028,BLACK)
+	_tube(breech.lerp(muzzle,0.90),muzzle,0.045,0.051,STEEL)
 
 func _fin_profile() -> Array:
 	if japanese:
@@ -643,8 +780,9 @@ func gun_port(side: float, j: int) -> Vector3:
 	return Vector3(side*x,q.w+0.01,q.y-extension)
 
 func _markings(side: float) -> void:
+	var outer := 0.0 if variant == 0 else (0.71 if variant == 1 else 1.74)
 	if japanese:
-		var center := Vector2(8.08,0.031) if _twin else Vector2(4.12,-0.35)
+		var center := Vector2(8.08,0.031) if _twin else Vector2(4.12+outer,-0.35)
 		var radius := 1.07 if _twin else 0.624
 		_circle(side,center,radius*1.069,WHITE,false,0.013)
 		_circle(side,center,radius,ROUND,false,0.029)
@@ -654,11 +792,11 @@ func _markings(side: float) -> void:
 		_circle(side,body_center,body_radius*1.07,WHITE,true,0.018)
 		_circle(side,body_center,body_radius,ROUND,true,0.033)
 	else:
-		var center := Vector2(7.48,-0.31) if _twin else Vector2(4.72,-0.465)
+		var center := Vector2(7.48,-0.31) if _twin else Vector2(4.72+outer,-0.465)
 		_star(side,center,1.0 if _twin else 0.635,false,side > 0)
 		_star(side,Vector2(3.96,0.29) if _twin else Vector2(2.27,0.147),0.57 if _twin else 0.414,true)
 		if not _twin and side > 0:
-			_wing_code(side)
+			_wing_code(side,outer)
 	if _player:
 		var wingtip := _on(_wing,side,_wing.back().x-0.09,-0.30 if japanese else -0.55,0.0)
 		var lens := Color("d14728") if side < 0 else Color("3ae5aa")
@@ -693,7 +831,24 @@ func _markings(side: float) -> void:
 			var x := 3.6+0.44*j
 			var rack := _station(_wing,x)
 			_box(Vector3(side*x,rack.w-0.18,-0.65),Vector3(0.096,0.152,0.88),STEEL)
-		_box(Vector3(side*2.6,-0.55,-0.55),Vector3(0.185,0.28,0.93),STEEL)
+		if variant == 0:
+			_box(Vector3(side*2.6,-0.55,-0.55),Vector3(0.185,0.28,0.93),STEEL)
+		else:
+			for slot in [1,3]:
+				var mount := Flight.bomb_port(slot)
+				mount.x *= side
+				var foot := mount+Vector3.UP*0.18
+				var top := _on(_wing,side,mount.x,mount.z,-0.002)+Vector3.UP*0.05
+				_box((foot+top)*0.5,Vector3(0.14,top.y-foot.y,0.78),STEEL)
+				for z in [-0.32,0.30]:
+					var hook: Vector3 = foot+Vector3.BACK*z
+					_box(hook,Vector3(0.215,0.08,0.097),DARK)
+			var fold := _station(_wing,_wing[3].x)
+			for j in 5:
+				var p := _pt(fold,side,1,j)+Vector3.UP*0.012
+				var q := _pt(fold,side,1,j+1)+Vector3.UP*0.012
+				_rod(p,q,0.018,DARK,6)
+				if j>0: _tube(p,p.lerp(q,0.25),0.036,0.036,STEEL,6)
 	elif not _twin:
 		var port := gun_port(side,0)
 		_tube(port,port+Vector3.BACK*0.115,0.05,0.077,BLACK)
@@ -750,10 +905,10 @@ func _star(s:float,center:Vector2,r:float,body:bool,below := false) -> void:
 			b.y = 2*center.y-b.y
 		_face(_projection(s,center,body,0.054*layer_sign),_projection(s,a,body,0.054*layer_sign),_projection(s,b,body,0.054*layer_sign),WHITE,hint)
 
-func _wing_code(s:float) -> void:
+func _wing_code(s:float,offset:float) -> void:
 	for seg in [[0,0,2,0],[2,0,2,2],[0,2,2,2],[0,2,0,4],[0,4,2,4],[3.3,0,5.3,0],[5.3,0,3.75,4]]:
-		var a := Vector2(4.48+0.216*seg[0],-0.886+0.204*seg[1])
-		var b := Vector2(4.48+0.216*seg[2],-0.886+0.204*seg[3])
+		var a := Vector2(4.48+offset+0.216*seg[0],-0.886+0.204*seg[1])
+		var b := Vector2(4.48+offset+0.216*seg[2],-0.886+0.204*seg[3])
 		var u := (b-a).normalized().orthogonal()*0.067
 		var d := (b-a).normalized()*0.044
 		a -= d
@@ -1078,13 +1233,13 @@ func _stores() -> void:
 				_tube(Vector3(0,0,-0.983),Vector3(0,0,-0.827),0.011,0.079,STEEL)
 				_fins(0.87,0.163,0.14)
 			_cargo.rocket.append(_part("rocket",Vector3(s*x,y,-0.931)))
-	for s in [-1.0,1.0]:
+	for count in range(4 if variant != 0 else 2,0,-1):
 		if not _cached("bomb"):
 			_loft([Vector4(-1.062,0,0.024,0.024),Vector4(-0.97,0,0.145,0.145),
 				Vector4(-0.829,0,0.198,0.198),Vector4(0.183,0,0.198,0.198),Vector4(0.88,0,0.044,0.044)],0,Color("565741"),10)
 			_rod(Vector3(0,0,-0.782),Vector3(0,0,-0.712),0.201,AMBER,10)
 			_fins(0.89,0.41,0.213)
-		_cargo.bomb.append(_part("bomb",Vector3(2.6*s,-0.87,-0.674)))
+		_cargo.bomb.append(_part("bomb",Flight.bomb_port(count)))
 	if not _cached("torpedo"):
 		_loft([Vector4(-2.078,0,0.029,0.029),Vector4(-1.964,0,0.208,0.208),
 			Vector4(-1.82,0,0.267,0.267),Vector4(-1.158,0,0.267,0.267)],0,BLACK,12)

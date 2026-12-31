@@ -75,7 +75,10 @@ func render():
 	var rects:=[]
 	for id in editor._buttons:
 		var r:Rect2=editor._buttons[id]
-		check(Rect2(0,0,1440,810).encloses(r) and not r.intersects(editor.chart.AREA),"control fits design canvas "+id)
+		if id.begins_with("mix"):
+			check(editor.page==1 and editor.plan.map!="sea" and editor.chart.AREA.encloses(r),"vehicle row fits the replacement panel "+id)
+		else:
+			check(Rect2(0,0,1440,810).encloses(r) and not r.intersects(editor.chart.AREA),"control fits design canvas "+id)
 		for other in rects:
 			if r.intersects(other):check(false,"overlap at "+id)
 		rects.append(r)

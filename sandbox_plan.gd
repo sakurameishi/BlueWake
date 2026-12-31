@@ -1,10 +1,11 @@
 extends RefCounted
 # The same bounded, versioned document is used in the editor, save files and room handshake.
+const Armor=preload("res://armor.gd")
 const MODES:=["landing","fields","fleet","air","free"]
 const NAMES:={"landing":"登岛攻防","fields":"机场争夺","fleet":"舰队决战","air":"空中歼击","free":"自由混战"}
 const MAPS:=["sea","iwo","okinawa"]
 const CAPS:={"fighter":8,"bomber":8,"carrier":3,"battleship":3,"cruiser":4,"destroyer":6,
-	"rifle":96,"tank":16,"aa":12,"beach":2,"route":8,"station":2,"wave":120,"lives":9}
+	"rifle":96,"tank":16,"aa":12,"beach":2,"route":8,"station":2,"wave":120,"lives":99}
 
 static func defaults()->Dictionary:
 	var teams:=[]
@@ -14,6 +15,25 @@ static func defaults()->Dictionary:
 			"beach":1,"route":4 if t==0 else 2,"station":1,"wave":45,"lives":3,
 			"garrison":[1,2,3,1,3,1,1,1,1]})
 	return {"mode":"landing","map":"iwo","minutes":30,"goal":6,"teams":teams}
+
+# Older plans only contain a mobile armor total. Assign those vehicles in
+# a stable order so the host, late joiners and the preview agree on each type.
+static func distribution(t:Dictionary,side:int)->Array:
+	if t.has("mix"):return t.mix.duplicate()
+	var mix:=[0,0,0] if side==0 else [0,0,0,0]
+	var cycle:=[0,0,2,1,0] if side==0 else [0,1,3,0,2]
+	for i in int(t.tank):mix[cycle[i%cycle.size()]]+=1
+	return mix
+
+static func vehicle(plan:Dictionary,side:int,index:int)->String:
+	var counts:=distribution(plan.teams[side],side)
+	# Feed different types to the lead sections and landing boats.
+	for n in CAPS.tank:
+		for k in counts.size():
+			if counts[k]<=n:continue
+			if index==0:return Armor.ROSTERS[side][k]
+			index-=1
+	return Armor.ROSTERS[side][0]
 
 static func change_mode(p:Dictionary,id:String):
 	if id not in MODES:return
@@ -39,8 +59,16 @@ static func issue(p:Dictionary)->String:
 	if not _num(p.get("minutes"),60) or (p.minutes!=0 and p.minutes<5):return "时限可设为 5–60 分钟，或不限时"
 	if not p.get("teams") is Array or p.teams.size()!=2:return "请配置双方兵力"
 	var carriers:=3
-	for t in p.teams:
-		if not t is Dictionary or t.size()!=CAPS.size()+1:return "请检查编制"
+	for team in 2:
+		var t=p.teams[team]
+		if not t is Dictionary or t.size()!=CAPS.size()+1+int(t.has("mix")):return "请检查编制"
+		if t.has("mix"):
+			if not t.mix is Array or t.mix.size()!=Armor.ROSTERS[team].size():return "请检查装甲编制"
+			var total:=0
+			for n in t.mix:
+				if not _num(n,CAPS.tank):return "装甲编制超限"
+				total+=int(n)
+			if total!=t.get("tank"):return "装甲编制与总数不符"
 		for k in CAPS:
 			if not _num(t.get(k),CAPS[k]):return "编制超出允许范围"
 		if t.carrier<1:return "双方各需至少一艘母舰"
@@ -62,6 +90,8 @@ static func clean(data)->Dictionary:
 	p.goal=int(p.goal)
 	for t in p.teams:
 		for k in CAPS:t[k]=int(t[k])
+		if t.has("mix"):
+			for j in t.mix.size():t.mix[j]=int(t.mix[j])
 		for i in 9:t.garrison[i]=int(t.garrison[i])
 	return p
 
@@ -75,13 +105,21 @@ static func pack(p:Dictionary)->Array:
 	for t in p.teams:
 		for k in CAPS:a.append(t[k])
 		a.append_array(t.garrison)
+	if p.teams[0].has("mix") or p.teams[1].has("mix"):
+		a[0]=2
+		for side in 2:
+			var t:Dictionary=p.teams[side]
+			if t.has("mix"):a.append_array(t.mix)
+			else:
+				for j in Armor.ROSTERS[side].size():a.append(-1)
 	return a
 
 static func unpack(a)->Dictionary:
-	if not a is Array or a.size()!=5+2*(CAPS.size()+9):return {}
-	for n in a:
-		if not _num(n,120):return {}
-	if a[0]!=1 or a[1]>=MODES.size() or a[2]>=MAPS.size():return {}
+	var prefix:=5+2*(CAPS.size()+9)
+	if not a is Array or a.size() not in [prefix,prefix+7]:return {}
+	for j in prefix:
+		if not _num(a[j],120):return {}
+	if a[0]!=(1 if a.size()==prefix else 2) or a[1]>=MODES.size() or a[2]>=MAPS.size():return {}
 	var p:=defaults()
 	p.mode=MODES[int(a[1])]
 	p.map=MAPS[int(a[2])]
@@ -95,6 +133,16 @@ static func unpack(a)->Dictionary:
 		for j in 9:
 			t.garrison[j]=int(a[i])
 			i+=1
+	if a[0]==2:
+		for side in 2:
+			var mix:=[]
+			for j in Armor.ROSTERS[side].size():
+				if not _num(a[i],CAPS.tank) and a[i]!=-1:return {}
+				mix.append(int(a[i]))
+				i+=1
+			if mix.count(-1)==0:p.teams[side].mix=mix
+			elif mix.count(-1)!=mix.size():return {}
+		if not p.teams[0].has("mix") and not p.teams[1].has("mix"):return {}
 	return p if issue(p).is_empty() else {}
 
 static func hulls(p:Dictionary)->Array:

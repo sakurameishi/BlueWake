@@ -75,11 +75,13 @@ func ships():
 	var cv=arena.ships[1]
 	check(arena.ships.size()==8 and cv.kind=="carrier" and cv.team==1,"fleet layout")
 	var bomber=plane(1,0,cv.pos+Vector3(0,116,400))
+	bomber.f.variant=1
+	bomber.f.ammo=Flight.stores(1,0,false,false)
 	bomber.weapon="bomb"
 	bomber.drop=true
 	arena.step(DT,{1:bomber})
 	bomber.drop=false
-	check(cv.hp==1 and bomber.f.ammo.bomb==1,"bomb travels before impact")
+	check(cv.hp==1 and bomber.f.ammo.bomb==3,"dive bomber releases one of four before impact")
 	for i in 360: arena.step(DT,{})
 	check(cv.hp<1 and cv.parts.deck<1 and cv.parts.engine<1 and cv.fire>0 and cv.flood>0,"deck and compartments damaged")
 	check(cv.usable() and cv.vel==Vector3.FORWARD*11 and absf(cv.pos.z+11*361*DT)<0.02,"damaged carrier remains operational")
@@ -99,6 +101,8 @@ func ships():
 	arena.setup("fleet")
 	cv=arena.ships[1]
 	air=plane(2,0,cv.pos+Vector3(-480,12,-159),false,PI/2)
+	air.f.variant=2
+	air.f.ammo=Flight.stores(2,0,false,false)
 	air.weapon="torpedo"
 	air.drop=true
 	arena.step(DT,{2:air})
@@ -188,7 +192,25 @@ func bots():
 		check(a.f.ammo.bomb==0 and victim.hp<0.86,"automatic attack run")
 		check(landed.has(a.id),"returns to own formation")
 
+func bomb_ports():
+	arena.setup("fleet")
+	var plane_=plane(1,0,Vector3(0,930,0))
+	var f=plane_.f
+	f.variant=1
+	f.ammo=Flight.stores(f.variant,0,false,false)
+	plane_.weapon="bomb"
+	plane_.drop=true
+	for remaining in [4,3,2,1]:
+		arena._fire(plane_,0.5)
+		var released:Vector3=arena._live[-1].pos
+		check(released.is_equal_approx(f.p+f.body*Flight.bomb_port(remaining)) and f.ammo.bomb==remaining-1,"matched live rack "+str(remaining))
+		arena._fire(plane_,DT)
+		check(f.ammo.bomb==remaining-1,"rack cooldown")
+	arena._fire(plane_,0.5)
+	check(arena._live.size()==4,"cannot release from empty rack")
+
 func run():
+	bomb_ports()
 	live_fire()
 	ships()
 	defensive_fire()

@@ -1,4 +1,5 @@
 extends RefCounted
+const Flight=preload("res://flight.gd")
 # One authority per online match. No scene nodes or local-camera team flags.
 const MAX_VISIBLE:=90
 const GRAVITY:=9.81
@@ -177,6 +178,7 @@ func reset_pilot(a:Dictionary):
 	a.bot_turn=0.0
 	a.bot_return=false
 	a.bot_role="patrol"
+	a.select_at=0.0
 	a.bot_egress=Vector3.ZERO
 	a.bot_burst=0
 
@@ -207,7 +209,8 @@ func _fire(a:Dictionary,d:float):
 			if aim.normalized().dot(intended)>0.993: aim=intended-arm/420.0
 		var scatter:=0.013 if a.bot else 0.003
 		aim+=Vector3(_rng.randf_range(-scatter,scatter),_rng.randf_range(-scatter,scatter),_rng.randf_range(-scatter,scatter))
-		_spawn("gun",a.team,a.id,f.p+arm,aim.normalized()*810+f.vel,2.1)
+		var bullet=_spawn("gun",a.team,a.id,f.p+arm,aim.normalized()*810+f.vel,2.1)
+		if ground!=null:bullet.origin=f.p+arm
 		a.gun_cd=(0.12 if a.bot else 0.062)/maxf(f.hp.guns,0.39)
 		a.burst_index+=1
 		if a.bot:
@@ -230,7 +233,7 @@ func _fire(a:Dictionary,d:float):
 		"rocket":
 			p+=f.body*Vector3(side*(3.6+0.44*floorf((8-count)/2.0)),-0.6,-1.7)
 			v+=(-f.body.z-f.body.x*side*0.007).normalized()*380.0
-		"bomb": p+=f.body*Vector3(side*2.6,-0.82,-0.2)
+		"bomb": p+=f.body*Flight.bomb_port(count)
 		"torpedo":
 			if p.y<7 or p.y>65 or f.speed>=115 or absf(f.pitch)>=0.24 or absf(f.bank)>=0.39: return
 			p+=f.body*Vector3(0,-1.17,-1.25)
@@ -277,7 +280,9 @@ func _intercept_air(s:Dictionary,start:Vector3,finish:Vector3,players:Dictionary
 		victim=a
 		point=start.lerp(finish,u)
 	if victim==null: return false
-	_wound(victim,point,s.owner,1.8 if s.k=="rocket" else (0.12 if s.k=="aa" else 0.3))
+	var power:=1.8 if s.k=="rocket" else (0.12 if s.k=="aa" else 0.3)
+	if s.has("vehicle"):power=clampf(s.caliber*0.009,0.06,0.91)
+	_wound(victim,point,s.owner,power)
 	if s.k=="rocket": _event("boom",point,s.owner)
 	return true
 
@@ -407,14 +412,19 @@ func _dispatch(side:int,players:Dictionary):
 func _strike(a:Dictionary)->Vector3:
 	var f=a.f
 	if ground!=null:
-		var aim:Vector3=ground.target(a.team)
 		if f.ammo.bomb<=0:
 			a.bot_role="return"
 			return ships[a.team].pos+Vector3.UP*210
 		if a.bot_turn>0:return f.p+a.bot_egress
-		var fall_t:float=(f.vel.y+sqrt(f.vel.y*f.vel.y+2*GRAVITY*maxf(0,f.p.y-aim.y)))/GRAVITY
-		var miss:Vector3=f.p+f.vel*fall_t-aim
-		if Vector2(miss.x,miss.z).length()<38 and a.rack_cd<=0:
+		if a.get("select_at",0.0)<=_time:
+			var lead_t:=sqrt(2.0*maxf(0,f.p.y-ground.height(f.p))/GRAVITY)
+			a.cas_target=ground.target(a.team,a.id,lead_t)
+			a.select_at=_time+0.60
+		var aim:Vector3=a.cas_target
+		var port:Vector3=f.p+f.body*Flight.bomb_port(f.ammo.bomb)
+		var fall_t:float=(f.vel.y+sqrt(f.vel.y*f.vel.y+2*GRAVITY*maxf(0,port.y-aim.y)))/GRAVITY
+		var miss:Vector3=port+f.vel*fall_t-aim
+		if Vector2(miss.x,miss.z).length()<16 and a.rack_cd<=0 and ground.bombing_clear(a.team,a.id,aim):
 			a.drop=true
 			a.weapon="bomb"
 			a.bot_turn=9
@@ -436,7 +446,7 @@ func _strike(a:Dictionary)->Vector3:
 	if a.bot_turn>0: return f.p+a.bot_egress
 	var eta:float=f.p.distance_to(cv.pos)/maxf(70,f.speed)
 	var goal:Vector3=cv.pos+cv.vel*eta+Vector3.UP*192
-	var origin:Vector3=f.p+f.body*Vector3(-2.6 if f.ammo.bomb%2==0 else 2.6,-0.82,-0.2)
+	var origin:Vector3=f.p+f.body*Flight.bomb_port(f.ammo.bomb)
 	var fall:float=(f.vel.y+sqrt(f.vel.y*f.vel.y+2*GRAVITY*maxf(0,origin.y-cv.height)))/GRAVITY
 	var impact:Vector3=origin+(f.vel-cv.vel)*fall-cv.pos
 	if absf(impact.x)<9 and absf(impact.z)<95 and fall>0.4 and a.rack_cd<=0.0:
@@ -460,7 +470,9 @@ func _dogfight(a:Dictionary,players:Dictionary)->Vector3:
 			if other.team==a.team or other.f.state!="air": continue
 			var distance:float=f.p.distance_to(other.f.p)
 			if id==a.bot_aim: distance*=0.78
-			if other.get("bot_role","")=="strike": distance*=0.78
+			if other.get("bot_role","")=="strike":
+				distance*=0.78
+				if ground!=null and ground.threatens_column(a.team,other.f.p):distance*=0.55
 			for wing_id in players:
 				var wing=players[wing_id]
 				if wing.id!=a.id and wing.team==a.team and wing.bot and wing.bot_aim==id and wing.f.state=="air": distance+=415
@@ -472,6 +484,8 @@ func _dogfight(a:Dictionary,players:Dictionary)->Vector3:
 	if a.bot_turn>0: return f.p+a.bot_egress
 	if not players.has(a.bot_aim) or players[a.bot_aim].f.state!="air":
 		var phase:float=_time*0.134+a.slot*PI*0.5
+		if ground!=null:
+			return ground.cover(a.team,phase,a.slot)
 		return (ships[0].pos+ships[1].pos)*0.5+Vector3(cos(phase)*770,320+a.slot*42,sin(phase)*770)
 	var enemy=players[a.bot_aim].f
 	var dist:float=f.p.distance_to(enemy.p)

@@ -81,7 +81,7 @@ func release_vectors() -> Array:
 			var dir:Vector3=(gun_dir()-f.body.x*side*0.007).normalized()
 			return [point,f.vel+dir*380]
 		"bomb":
-			return [f.p+f.body*Vector3(side*2.6,-0.82,-0.2),f.vel]
+			return [f.p+f.body*preload("res://flight.gd").bomb_port(count),f.vel]
 		"torpedo":
 			return [f.p+f.body*Vector3(0,-1.17,-1.25),f.vel]
 	return [f.p,f.vel+gun_dir()*810.0]
@@ -105,8 +105,8 @@ func optical_impact(y:float=WATER_Y) -> Vector3:
 		if crosses and y>WATER_Y:
 			next=p.lerp(next,(p.y-y)/(p.y-next.y))
 			next.y=y
-		if g.land!=null:
-			var ground:Array=g.land.trace(p,next,0.13,false)
+		if g.land!=null or (g.online!=null and g.online.active and g.online.ground!=null):
+			var ground:Array=(g.land if g.land!=null else g.online.ground).trace(p,next,0.13,false)
 			if not ground.is_empty(): return ground[0]
 		if crosses and y>WATER_Y: return next
 		if next.y<=WATER_Y:

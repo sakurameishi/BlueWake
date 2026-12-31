@@ -9,7 +9,7 @@ python tools/package_server.py --cache ./dist/cache --output ./dist \
 
 Offline, reuse only the pinned Debian layer, Godot and its notice:
 
-python tools/package_server.py --reuse BlueWake-0.13.0-test.1-linux-amd64.zip \
+python tools/package_server.py --reuse BlueWake-0.17.0-test.1-linux-amd64.zip \
   --output ./dist --simpfun-dir ./dist/simpfun
 """
 import argparse
@@ -27,16 +27,16 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 META = PROJECT / "server"
-VERSION = "0.17.0-test.1"
-REUSE_VERSION = "0.13.0-test.1"
-REUSE_SHA = "c76861d6b4b4c322248999ac294443e27a38a63bce1b7c3b1a97ca949c222201"
+VERSION = "0.19.0-test.1"
+REUSE_VERSION = "0.17.0-test.1"
+REUSE_SHA = "28c235ab4d306cd13f3e0e1ccc21c0b2be1ba360f3eeee4163941657c4f922a7"
 BASE_SHA = "ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
 ENGINE_SHA = "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e"
 TAG = f"bluewake-server:{VERSION}"
 ARCHIVE = f"BlueWake-{VERSION}-linux-amd64.zip"
 APP = ("dedicated.gd", "net_match.gd", "net_protocol.gd", "net_combat.gd", "flight.gd",
        "sandbox_plan.gd", "sandbox_match.gd", "sandbox_ground.gd", "sandbox_terrain.gd",
-       "island_layout.gd", "theatre.gd", "iwo_survey.gd")
+       "island_layout.gd", "theatre.gd", "iwo_survey.gd", "armor.gd", "sandbox_motor.gd", "battle_rules.gd")
 ENGINE = "Godot_v4.7.2-stable_linux.x86_64"
 FILES = {
     "godot.zip": (
@@ -138,7 +138,8 @@ def put(tar, name, data, mode=0o644):
 
 def server_files(notice):
     files = {name: (PROJECT / name).read_bytes() for name in APP}
-    files.update({"project.godot": (META / "project.godot").read_bytes(),
+    files.update({"battle.ini": (META / "battle.ini").read_bytes(),
+                  "project.godot": (META / "project.godot").read_bytes(),
                   "Godot-LICENSE.txt": notice})
     for name in APP:
         for dep in re.findall(r'["\']res://([^"\']+)["\']', files[name].decode()):
@@ -312,14 +313,14 @@ def main():
             z.writestr(folder + "image.sha256", f"{sha(image.read_bytes())}  {image.name}\n")
             z.writestr(folder + "Godot-LICENSE.txt", notice)
             z.writestr(folder + "Debian-packages.txt", packages)
-            for name in ("docker-compose.yml", "README.md", "start.sh"):
+            for name in ("docker-compose.yml", "README.md", "start.sh", "battle.ini"):
                 data = (META / name).read_bytes().replace(b"\r\n", b"\n")
                 item = zipfile.ZipInfo(folder + name)
                 item.create_system = 3  # Store Unix permissions even when packing on Windows.
                 item.external_attr = (0o100755 if name == "start.sh" else 0o100644) << 16
                 z.writestr(item, data, compress_type=zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(outer) as z:
-            check(z.testzip() is None and len(z.namelist()) == 7, "Archive integrity")
+            check(z.testzip() is None and len(z.namelist()) == 8, "Archive integrity")
             check(z.getinfo(folder + "start.sh").external_attr >> 16 == 0o100755, "Script permissions")
             packed_base, packed_engine, packed_files = read_image(z, VERSION)
         check((packed_base, packed_engine, packed_files) == (base, engine, files),

@@ -2,6 +2,7 @@ extends RefCounted
 ## One vehicle in hull coordinates. +Y up, -Z forward, original meters.
 ## Representative silhouettes and gameplay values. Each armor face is a
 ## single coarse plate. These are not physical firing tables.
+const ROSTERS:=[["sherman","pershing","m16"],["chi_ha","ha_go","tk94","ta_se"]]
 const TYPES:={
 	"sherman":{
 		"label":"M4A3 谢尔曼","class_label":"中型坦克","us":true,"aa":false,
@@ -69,6 +70,22 @@ var _turret:AABB
 var _tracks:Array[AABB]=[]
 var _hull_modules:=[]
 var _turret_modules:=[]
+
+# Server and client use the same ammo split and contact frame, including on slopes.
+static func loadout(type:String)->Dictionary:
+	var total:int=TYPES[type].ammo
+	if type in ["m16","tk94"]:return {"mg":total}
+	var result:={"ap":ceili(total*0.6),"he":floori(total*0.4)}
+	if type!="ta_se":result.mg=900
+	return result
+
+static func slope(terrain,pos:Vector3,heading:float,size:Vector3)->Basis:
+	var basis:=Basis(Vector3.UP,-heading)
+	var fore:Vector3=-basis.z*(size.z*0.32)
+	var side:Vector3=basis.x*(size.x*0.38)
+	var tilt:=atan2(terrain.height_at(pos+fore)-terrain.height_at(pos-fore),size.z*0.64)
+	var roll:=atan2(terrain.height_at(pos+side)-terrain.height_at(pos-side),size.x*0.76)
+	return basis*Basis(Vector3.RIGHT,clampf(tilt,-0.5,0.5))*Basis(Vector3.BACK,clampf(roll,-0.4,0.4))
 
 func _init(type:String):
 	id=type

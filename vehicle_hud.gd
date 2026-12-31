@@ -10,6 +10,15 @@ const BLUE=Color("85daec")
 const GREEN=Color("b2e6bc")
 const CENTER=Vector2(720,405)
 const AMMO={"ap":"穿甲弹","he":"榴弹","mg":"机枪"}
+const SECTORS=preload("res://island_ops.gd").SECTORS
+const Theatre=preload("res://theatre.gd")
+const MAP:=Rect2(1186,561,212,212)
+const MAP_SCALE:=0.212
+const ROLE:={"driver":"驾驶","gunner":"炮手","commander":"车长","loader":"装填","assistant":"副装","radio":"机枪"}
+var _relief:ImageTexture
+var _tile_origin:=Vector2.ZERO
+var _marks:=[]
+var _next_scan:=0
 var v:
 	get:return g.armor
 var g
@@ -49,12 +58,25 @@ func manual(panel):
 	ui.button(1,"重新开始本关",keys.hint("restart"))
 	ui.button(2,"返回机库",keys.hint("hangar"))
 
+func _sandbox()->bool:
+	return g.online!=null and g.online.active and g.online.sandbox
+
+func _life_text()->String:
+	var cap:int=g.sortie_limit
+	var count:int=g.reserves+int(not v.u.dead)
+	if _sandbox():
+		var n=g.online
+		cap=n.plan.teams[n.team].lives
+		count=maxi(0,cap-int(n.local.d))
+	return "出击不限" if cap==0 else "剩余 %d 次出击"%count
+
 func draw(panel):
 	ui=panel
 	if v.u.dead:
+		if _sandbox():return # Online overlay owns the respawn countdown.
 		ui.box(0,696,1440,114,INK)
 		ui.txt(720,746,"车辆损失     /     "+v.u.label,25,RED,ui.bold,1)
-		ui.txt(720,784,"剩余 %d 次出击"%g.reserves,17,TEXT,ui.regular,1)
+		ui.txt(720,784,_life_text(),17,TEXT,ui.regular,1)
 		return
 	if v.scope:_optic()
 	else:_reticle()
@@ -65,110 +87,362 @@ func draw(panel):
 	_feedback()
 	if v.replay_age<3.35 and not v.replay.is_empty():_replay()
 
+func _gun_heading()->float:
+	var axis:Vector3=v.u.gun_axis()
+	return atan2(axis.x,-axis.z)
+
+func _view_heading()->float:
+	return _gun_heading() if v.scope else v.yaw
+
+func _target_index()->int:
+	var l=v.l
+	if not _sandbox():return mini(8,l.phase)
+	var n=g.online
+	var route:int=n.plan.teams[n.team].route
+	if n.plan.mode!="fields" or route in [2,4]:return route
+	# A route can start inland. In an airfield battle prefer an unclaimed
+	# strip, otherwise indicate which friendly strip is closer.
+	var nearest:=INF
+	for i in [2,4]:
+		var distance:float=v.u.pos.distance_to(l.zones[i])
+		if l.owners[i]==n.team:distance+=10000.0
+		if distance<nearest:
+			nearest=distance
+			route=i
+	return route
+
+func _own(i:int)->bool:
+	return v.l.owners[i]==g.online.team if _sandbox() else v.l.owners[i]==v.u.us
+
+func _control(i:int)->float:
+	var fraction:float=v.l.control[i]
+	if _sandbox():fraction*=0.01
+	return fraction if v.u.us else 1.0-fraction
+
 func _objective():
-	var l=g.land
-	var i:int=mini(8,l.phase)
-	var p:Vector3=l.locked if l.pending else l.zones[i]
+	var l=v.l
+	var n=g.online
+	var room:=_sandbox()
+	var i:=_target_index()
+	var marked:bool=not room and l.pending
+	var p:Vector3=l.locked if marked else l.zones[i]
 	var distance:=roundi(p.distance_to(v.u.pos))
-	var bearing:=atan2(p.x-v.u.pos.x,v.u.pos.z-p.z)
-	var angle:=wrapf(bearing-v.yaw,-PI,PI)
-	var mark:=clampf(angle*219,-250,250)
-	ui.box(448,17,544,67,INK)
-	ui.txt(467,45,("%02d    "%[i+1]+l.SECTORS[l.code][i]) if not l.pending else "地图标定点",19,TEXT,ui.bold)
-	ui.txt(968,44,"%d m   %s"%[distance,"向后" if absf(angle)>PI*0.66 else ""],17,AMBER,ui.digits,2)
-	ui.fit(468,70,323,l.status_line(),15,BLUE,ui.regular)
-	var time_left:int=maxi(0,ceili(l.LIMIT-l.clock))
-	ui.txt(971,70,"%02d:%02d   /   %d 次出击"%[time_left/60,time_left%60,g.reserves+1],15,TEXT,ui.regular,2)
-	ui.line(452,85,988,85,LINE,2)
+	var angle:=wrapf(atan2(p.x-v.u.pos.x,v.u.pos.z-p.z)-_view_heading(),-PI,PI)
+	var name_:String="地图标定点" if marked else ("%02d   "%[i+1]+SECTORS[l.code][i])
+	var status:String=n._display._objective() if room else l.status_line()
+	var elapsed:int=int(n.state.time/1000.0) if room else int(l.clock)
+	var limit:int=n.plan.minutes*60 if room else int(l.LIMIT)
+	var seconds:=elapsed if limit==0 else maxi(0,limit-elapsed)
+	ui.plaque(448,17,544,67,INK)
+	ui.fit(467,45,284,name_,19,TEXT,ui.bold)
+	ui.txt(972,44,"%d m   %s"%[distance,"向后" if absf(angle)>PI*0.66 else ""],17,AMBER,ui.digits,2)
+	ui.fit(468,70,309,status,15,BLUE,ui.regular)
+	ui.fit(973,70,189,"%02d:%02d   /   %s"%[seconds/60,seconds%60,_life_text()],15,TEXT,ui.regular,2)
+	ui.box(448,83,544,3,RED)
+	ui.box(448,83,544*_control(i),3,BLUE)
 	ui.line(720,81,720,90,TEXT,1)
-	ui.gem(Vector2(720+mark,86),6,AMBER,2)
+	ui.gem(Vector2(720+clampf(angle*219,-250,250),85),6,AMBER,2)
 	if not v.scope:
-		var az:=roundi(fposmod(rad_to_deg(v.yaw),360))
+		var az:=posmod(roundi(rad_to_deg(_view_heading())),360)
 		ui.txt(720,113,"%03d°"%az,17,TEXT,ui.digits,1,true)
 		if g.hints.visible:
 			var k=g.keys
-			ui.box(30,22,360,57,INK)
-			ui.fit(44,46,333,"%s / %s 行驶     %s / %s 转向     %s 作战图"%[k.hint("drive_forward"),k.hint("drive_reverse"),k.hint("drive_left"),k.hint("drive_right"),k.hint("chart")],15,TEXT)
-			ui.fit(44,68,333,"%s 开火    %s 瞄准    %s 维修    %s 操作表"%[k.hint("trigger"),k.hint("scope"),k.hint("fix"),k.hint("pause")],15,SUB)
+			ui.plaque(30,22,375,57,INK)
+			ui.fit(44,46,347,"%s / %s 行驶     %s / %s 转向     %s %s"%[k.hint("drive_forward"),k.hint("drive_reverse"),k.hint("drive_left"),k.hint("drive_right"),k.hint("chart"),"战况" if room else "作战图"],15,TEXT)
+			ui.fit(44,68,347,"%s 开火    %s 瞄准    %s 维修    %s %s"%[k.hint("trigger"),k.hint("scope"),k.hint("fix"),k.hint("pause"),"菜单" if room else "操作表"],15,SUB)
+
+func _condition(value:float)->Color:
+	return RED if value<=0 else (AMBER if value<0.999 else BLUE)
+
+# The schematic stays bow-up. The crew and modules are projected from the
+# live collision layout; in particular the TK and half-track engines sit
+# forward, and turret stations move independently of the hull.
+func _schematic(center:Vector2):
+	var u=v.u
+	var size:Vector3=u.spec.size
+	var factor:=114.0/size.z
+	var width:=size.x*factor
+	var a=u.armor
+	var yaw:float=u.mount.rotation.y
+	var parts:Array=a.layout(yaw)
+	var pivot:=center
+	var hull:=Rect2(center-Vector2(width*0.5,57),Vector2(width,114))
+	ui.draw_rect(hull,Color("203640"))
+	ui.draw_rect(hull,LINE,false,1.3)
+	ui.ring(center,67,Color("aec7ca34"),1)
+	ui.draw_colored_polygon(PackedVector2Array([center+Vector2(-5,-62),center+Vector2(5,-62),center+Vector2(0,-68)]),TEXT)
+	for part in parts:
+		if not a.parts.has(part.key):continue
+		var loc:=center+Vector2(part.center.x,part.center.z)*factor
+		var half:=Vector2(part.size.x,part.size.z)*factor*0.5
+		var tone:=_condition(a.parts[part.key])
+		if part.key=="turret":
+			pivot=loc
+			ui.draw_circle(loc,half.x,Color(tone,0.16))
+			ui.ring(loc,half.x,tone,1.8)
+			continue
+		ui.draw_set_transform(loc,-part.yaw)
+		ui.draw_rect(Rect2(-half,half*2),Color(tone,0.28 if tone==BLUE else 0.81))
+		ui.draw_rect(Rect2(-half,half*2),tone,false,1.1)
+		if part.key in ["left","right","engine"]:
+			for y in range(3,int(half.y*2),6):
+				ui.line(-half.x+1,y-half.y,half.x-1,y-half.y,Color(tone,0.75))
+		ui.draw_set_transform(Vector2.ZERO)
+	var forward:=Vector2.UP.rotated(-yaw)
+	var tip:=pivot+forward*clampf(67-pivot.distance_to(center),31,53)
+	ui.draw_line(pivot,tip,Color("11232e"),6,true)
+	ui.draw_line(pivot,tip,TEXT if a.parts.breech>0 else RED,2.7,true)
+	ui.draw_circle(tip,2.3,TEXT)
+	for part in parts:
+		if not a.crew.has(part.key):continue
+		var loc:=center+Vector2(part.center.x,part.center.z)*factor
+		ui.draw_circle(loc,4.2,Color("11232e"))
+		if a.crew[part.key]:ui.draw_circle(loc,2.7,GREEN)
+		else:_cross(loc,3,RED)
+
+func _cross(p:Vector2,r:float,color:Color):
+	ui.draw_line(p-Vector2(r,r),p+Vector2(r,r),color,1.8,true)
+	ui.draw_line(p-Vector2(r,-r),p+Vector2(r,-r),color,1.8,true)
+
+func _hit_direction():
+	var strength:=clampf(v._touch*1.9,0,1)
+	if strength<=0.0:return
+	var color:=Color(RED,strength)
+	ui.draw_rect(Rect2(4,4,1432,802),Color(RED,strength*0.28),false,7)
+	if not is_finite(v.hit_bearing):return
+	var angle:=wrapf(v.hit_bearing-_view_heading(),-PI,PI)-PI*0.5
+	ui.draw_arc(CENTER,122,angle-0.32,angle+0.32,18,color,4,true)
+	var at:=CENTER+Vector2.RIGHT.rotated(angle)*126
+	var wedge:=PackedVector2Array([at+Vector2.RIGHT.rotated(angle)*9,at+Vector2.UP.rotated(angle)*9,at-Vector2.UP.rotated(angle)*9])
+	ui.draw_colored_polygon(wedge,color)
 
 func _damage():
 	var u=v.u
 	var a=u.armor
-	ui.box(30,624,296,158,INK)
-	ui.fit(46,654,187,u.label,19,TEXT,ui.bold)
-	ui.txt(310,654,"%d km/h"%roundi(v.speed*3.6),18,AMBER,ui.digits,2)
-	ui.line(46,667,310,667,LINE)
+	ui.plaque(27,555,367,228,INK)
+	ui.fit(43,582,213,u.label,19,TEXT,ui.bold)
+	var speed:=roundi(v.speed*3.6)
+	ui.txt(379,582,("倒车   " if speed<0 else "")+"%d km/h"%absi(speed),17,AMBER,ui.digits,2)
+	ui.line(43,595,378,595,LINE)
+	_schematic(Vector2(108,670))
+	ui.line(188,607,188,728,LINE)
+	var relative:=roundi(-rad_to_deg(u.mount.rotation.y))
+	ui.txt(201,620,"炮塔  %s%03d°"%[("左" if relative<0 else "右") if relative!=0 else "",absi(relative)],15,TEXT,ui.bold)
+	ui.txt(380,620,"俯仰 %+.0f°"%rad_to_deg(u.gun.rotation.x),14,SUB,ui.regular,2)
 	for i in 6:
-		var k:String=["left","right","engine","turret","breech","ammo"][i]
-		var condition:float=a.parts[k]
-		var c:Color=RED if condition<=0.0 else (AMBER if condition<0.99 else SUB)
-		var x:=46+88*(i%3)
-		var y:=690+27*(i/3)
-		ui.box(x,y-11,4,11,c)
-		ui.txt(x+10,y,Armor.NAMES[k],15,c)
-	ui.txt(46,759,"乘员  %d / %d"%[a.alive_crew(),u.spec.crew],16,TEXT,ui.bold)
+		var key:String=["left","right","engine","ammo","turret","breech"][i]
+		var condition:float=a.parts[key]
+		var c:=_condition(condition)
+		var x:=202+93*(i%2)
+		var y:=650+32*(i/2)
+		ui.txt(x,y,Armor.NAMES[key],14,c if condition<1.0 else TEXT,ui.regular)
+		ui.box(x,y+6,75,3,LINE)
+		ui.box(x,y+6,75*condition,3,c)
+		if condition<=0:_cross(Vector2(x+71,y-5),3,RED)
+	ui.line(43,740,378,740,LINE)
+	ui.txt(43,766,"乘员 %d/%d"%[a.alive_crew(),u.spec.crew],14,TEXT,ui.bold)
+	var step:float=265.0/u.spec.crew
 	var i:=0
 	for k in a.crew:
-		var c:Color=GREEN if a.crew[k] else RED
-		ui.draw_circle(Vector2(166+i*31,746),3.7,c)
-		ui.box(160+i*31,752,12,6,c)
+		var x:=117+i*step
+		var color:=GREEN if a.crew[k] else RED
+		if a.crew[k]:ui.draw_circle(Vector2(x+3,761),3,color)
+		else:_cross(Vector2(x+3,761),3,color)
+		ui.fit(x+10,766,step-12,ROLE[k],14,color)
 		i+=1
-	if v._touch>0:
-		ui.draw_rect(Rect2(4,4,1432,802),Color(RED,v._touch*0.75),false,8)
+	_hit_direction()
+
+func _round_icon(at:Vector2,kind:String,c:Color):
+	# Distinct silhouettes: a long solid shot, a banded HE shell and a belt.
+	ui.draw_set_transform(at)
+	if kind=="mg":
+		for x in [-9,0,9]:
+			ui.box(x-3,-6,6,17,c)
+			ui.box(x-2,-12,4,6,c)
+			ui.box(x-3,13,6,2,c)
+		ui.box(-14,1,28,4,Color("55727c"))
+	else:
+		var nose:=PackedVector2Array([Vector2(-6,-5),Vector2(-5,-12),Vector2(0,-21),Vector2(5,-12),Vector2(6,-5)])
+		if kind=="he":
+			nose=PackedVector2Array([Vector2(-6,-5),Vector2(-6,-12),Vector2(-3,-17),Vector2(3,-17),Vector2(6,-12),Vector2(6,-5)])
+			ui.box(-3,-20,6,2,c)
+		ui.draw_colored_polygon(nose,c)
+		ui.box(-7,-3,14,18,c)
+		ui.box(-8,17,16,3,c)
+		if kind=="he":
+			ui.box(-7,0,14,3,Color("8d4b2d"))
+			ui.box(-7,6,14,2,Color("8d4b2d"))
+	ui.draw_set_transform(Vector2.ZERO)
+
+func _reload_ratio()->float:
+	return clampf(1.0-v.u.reload/maxf(0.001,v.cooldown),0,1)
 
 func _ammo():
 	var u=v.u
-	var first:int=720-v.store.size()*56
+	var first:int=720-v.store.size()*70
+	var full:=Armor.loadout(u.vehicle)
 	var k=g.keys
 	for i in v.store.size():
 		var slot:String=v.store.keys()[i]
 		var active:bool=v.shell==slot
-		var x:int=first+i*112
-		var c:Color=AMBER if active else SUB
-		ui.box(x,700,106,82,INK)
-		ui.box(x,700,106,3,c if active else LINE)
-		ui.txt(x+11,730,AMMO[slot],15,c,ui.bold)
-		if v.store.size()>1:ui.fit(x+94,730,44,k.hint("coax" if slot=="mg" else slot),13,c,ui.regular,2)
-		ui.txt(x+11,768,str(v.store[slot]),26,TEXT,ui.digits)
+		var x:int=first+i*140
+		var c:Color=RED if v.store[slot]<=0 else (AMBER if active else SUB)
+		ui.box(x,708,134,75,INK)
+		ui.box(x,708,134,3,c if active else LINE)
+		_round_icon(Vector2(x+22,746),slot,c)
+		ui.txt(x+43,735,AMMO[slot],15,c,ui.bold)
+		if v.store.size()>1:ui.fit(x+124,735,36,k.hint("coax" if slot=="mg" else slot),13,c,ui.regular,2)
+		ui.fit(x+43,765,84,"%d/%d"%[v.store[slot],full[slot]],20,TEXT if v.store[slot]>0 else RED,ui.digits)
 	if u.reload>0 and v.cooldown>0.32:
-		ui.box(611,672,218,5,INK)
-		ui.box(611,672,218*clampf(1-u.reload/v.cooldown,0,1),5,AMBER)
-		ui.txt(720,659,"装填   %.1f s"%u.reload,17,TEXT,ui.bold,1,true)
+		ui.box(611,688,218,5,INK)
+		ui.box(611,688,218*_reload_ratio(),5,AMBER)
+		ui.txt(720,677,"装填   %.1f s"%u.reload,17,TEXT,ui.bold,1,true)
+	if u.armor.parts.breech<=0:
+		ui.txt(720,647,"炮闩损坏",17,RED,ui.bold,1,true)
+
+func _xz(p:Vector3)->Vector2:
+	return Vector2(p.x,p.z)
+
+# Sample the same heights as the tracks and gun rays. A 140 m margin lets
+# the image scroll smoothly without hitting the terrain grid every frame.
+func _relief_image():
+	var l=v.l
+	var img:=Image.create(128,128,false,Image.FORMAT_RGB8)
+	img.fill(Color("103145"))
+	var low:=Color("3a5147") if l.code=="okinawa" else Color("554e43")
+	var pos:Vector3=v.u.pos
+	_tile_origin=_xz(pos)-Vector2(640,640)
+	var north:=PackedFloat32Array()
+	north.resize(128)
+	for y in 128:
+		var west:=0.0
+		for x in 128:
+			var h:float=l.terrain.height_at(Vector3(_tile_origin.x+x*10+5,0,_tile_origin.y+y*10+5))
+			var up:=north[x]
+			north[x]=h
+			if h>0:
+				var shade:=low.lightened(minf(0.24,h*0.0014)) if h>3.4 else Color("8b7956")
+				var slope:=clampf((2*h-west-up)*0.036,-0.33,0.26)
+				shade=shade.lightened(slope) if slope>0 else shade.darkened(-slope)
+				if int(h/15)!=int(up/15) or int(h/15)!=int(west/15):shade=shade.darkened(0.24)
+				img.set_pixel(x,y,shade)
+			west=h
+	var origin:=_xz(l.center)-_tile_origin
+	for line in Theatre.lines(l.code):
+		for j in range(1,line.size()):
+			_map_line(img,origin+line[j-1],origin+line[j],Color("a39575"),0)
+	for runway in Theatre.fields(l.code):
+		var mid:=origin+_xz(runway.center)
+		var half:Vector2=Vector2.UP.rotated(runway.heading)*runway.half_length
+		_map_line(img,mid-half,mid+half,Color("242f30"),3)
+		_map_line(img,mid-half,mid+half,Color("978c70"),0)
+	_relief=ImageTexture.create_from_image(img)
+
+func _map_line(img:Image,from:Vector2,to:Vector2,c:Color,width:int):
+	var area:=Rect2i(0,0,128,128)
+	var steps:=ceili(from.distance_to(to)*0.14)
+	for j in steps:
+		var at:=Vector2i((from.lerp(to,float(j)/steps)/10.0).floor())
+		if not area.has_point(at):continue
+		if width==0:img.set_pixelv(at,c)
+		else:img.fill_rect(Rect2i(at-Vector2i.ONE*width,Vector2i.ONE*(width*2+1)).intersection(area),c)
+
+func _map_offset(p:Vector3)->Vector2:
+	return _xz(p-v.u.pos)*MAP_SCALE
+
+func _edge(offset:Vector2,limit:float)->Vector2:
+	return offset*(limit/maxf(limit,maxf(absf(offset.x),absf(offset.y))))
+
+func _visible_enemy(other)->bool:
+	var delta:Vector3=other.pos-v.u.pos
+	if delta.length_squared()>260*260 or absf(wrapf(atan2(delta.x,-delta.z)-_view_heading(),-PI,PI))>0.78:return false
+	var start:Vector3=v.u.aim_point()
+	var finish:Vector3=other.aim_point()
+	return v.l.terrain.trace(start,finish).is_empty() and v.l.forts.trace(start,finish).is_empty()
+
+# Limit terrain occlusion checks to nearby hostiles, and refresh the contacts
+# independently of the render rate. A player-controlled vehicle is not AI.
+func _contacts():
+	_marks.clear()
+	var units:Array=v.l.units if _sandbox() else v.l._near(v.u.pos,500)
+	if _sandbox():units=units+v.l.drivers.values()
+	for other in units:
+		if other==null or other==v.u or other.dead:continue
+		var pos:Vector2=_map_offset(other.pos)
+		if maxf(absf(pos.x),absf(pos.y))>104:continue
+		if not other.friendly and not _visible_enemy(other):continue
+		var kind:String=other.kind
+		if other.armor!=null and other.spec.aa:kind="aa"
+		_marks.append([other.pos,kind,other.friendly])
 
 func _map():
-	var mid:=Vector2(1294,672)
+	var mid:=MAP.get_center()
 	var u=v.u
-	var r:=102.0
-	ui.draw_circle(mid,r,INK)
-	for scale in [0.5,1.0]:ui.ring(mid,r*scale,LINE)
-	for i in 12:
-		var dir:=Vector2.UP.rotated(i*PI/6)
-		ui.draw_line(mid+dir*94,mid+dir*100,SUB)
-	ui.txt(mid.x,563,"N",15,TEXT,ui.digits,1,true)
-	var l=g.land
+	var l=v.l
+	var focus:=_target_index()
+	var goal:Vector3=l.zones[focus]
+	if not _sandbox() and l.pending:goal=l.locked
+	ui.plaque(1175,535,235,248,INK)
+	var scroll:=_xz(u.pos)-_tile_origin-Vector2(640,640)
+	if _relief==null or maxf(absf(scroll.x),absf(scroll.y))>130:
+		_relief_image()
+		scroll=Vector2.ZERO
+	var src:=Rect2(Vector2(14,14)+scroll*0.1,Vector2(100,100))
+	ui.draw_texture_rect_region(_relief,MAP,src)
+	for i in range(1,5):
+		var d:=i*MAP.size.x/5
+		ui.draw_line(MAP.position+Vector2(d,0),MAP.end-Vector2(MAP.size.x-d,0),Color("a0cfde34"))
+		ui.draw_line(MAP.position+Vector2(0,d),MAP.end-Vector2(0,MAP.size.y-d),Color("a0cfde34"))
+	ui.draw_rect(MAP,LINE,false,1)
+	var aim:=Vector2.UP.rotated(_view_heading())
+	var arc:=0.12 if v.scope else 0.53
+	ui.draw_colored_polygon(PackedVector2Array([mid,mid+aim.rotated(-arc)*88,mid+aim.rotated(arc)*88]),Color("faf6cc20"))
 	for i in l.zones.size():
-		var diff:Vector3=l.zones[i]-u.pos
-		var loc:=Vector2(diff.x,diff.z)*0.19
-		if loc.length()>90 and i!=l.phase:continue
-		loc=mid+loc.limit_length(90)
-		var col:=BLUE if l.owners[i]==u.us else RED
-		ui.ring(loc,14,col)
-		ui.txt(loc.x,loc.y+5,str(i+1),14,col,ui.digits,1,true)
-	for other in l._near(u.pos,520):
-		if other==u or other.dead:continue
-		var rel:Vector3=other.pos-u.pos
-		var pos:=Vector2(rel.x,rel.z)*0.19
-		if pos.length()>96:continue
-		if not other.friendly and (pos.length()>49 or absf(wrapf(atan2(rel.x,-rel.z)-v.yaw,-PI,PI))>0.78):continue
-		if not other.friendly and not l.trace(u.aim_point(),other.aim_point(),0.0,false).is_empty():continue
-		var tint:=BLUE if other.friendly else RED
-		if other.kind=="tank":ui.draw_rect(Rect2(mid+pos-Vector2(3,3),Vector2(6,6)),tint)
-		else:ui.draw_circle(mid+pos,1.6,tint)
-	var dir:=Vector2.UP.rotated(u.heading)
-	var barrel:=Vector2.UP.rotated(atan2(u.gun_axis().x,-u.gun_axis().z))
-	ui.draw_line(mid,mid+barrel*39,AMBER,2)
-	ui.draw_line(mid-dir*7,mid+dir*7,TEXT,7)
-	ui.draw_circle(mid+dir*8,3,AMBER)
+		var offset:=_map_offset(l.zones[i])
+		if maxf(absf(offset.x),absf(offset.y))>92:continue
+		var loc:=mid+offset
+		var col:=BLUE if _own(i) else RED
+		ui.draw_circle(loc,12,INK)
+		ui.ring(loc,12,col,1.7)
+		ui.txt(loc.x,loc.y+5,str(i+1),14,col,ui.digits,1)
+	var target:=mid+_edge(_map_offset(goal),94.0)
+	if target.distance_squared_to(mid)>180:
+		ui.draw_dashed_line(mid,target,Color(AMBER,0.74),1.3,5)
+		ui.gem(target,11,AMBER,2)
+	var now:=Time.get_ticks_msec()
+	if now>=_next_scan:
+		_next_scan=now+160
+		_contacts()
+	for mark in _marks:
+		var p:=mid+_map_offset(mark[0])
+		if not MAP.grow(-5).has_point(p):continue
+		var tint:=BLUE if mark[2] else RED
+		match mark[1]:
+			"tank":
+				ui.box(p.x-4,p.y-3,8,6,INK)
+				ui.draw_rect(Rect2(p-Vector2(3.5,2.5),Vector2(7,5)),tint,false,1.6)
+			"aa":
+				ui.draw_colored_polygon(PackedVector2Array([p+Vector2(-4,3),p+Vector2(0,-5),p+Vector2(4,3)]),tint)
+			_:ui.draw_circle(p,1.8,tint)
+	for a in g.allies:
+		if a.dead or a.gone or a.staged or a.state in ["ground","select","queued","deck","rollout","wire","secure","tow"]:continue
+		var p:=mid+_map_offset(a.pos)
+		if not MAP.grow(-10).has_point(p):continue
+		var front:=_xz(a.vel).normalized()
+		var right:=front.orthogonal()
+		ui.draw_line(p-front*6,p+front*6,BLUE,2.5,true)
+		ui.draw_line(p+front-right*7,p+front+right*7,BLUE,2.2,true)
+		ui.draw_line(p-front*4-right*3,p-front*4+right*3,BLUE,1.8,true)
+	var hull:=Vector2.UP.rotated(u.heading)
+	var gun:=Vector2.UP.rotated(_gun_heading())
+	ui.draw_circle(mid,10,INK)
+	ui.draw_line(mid,mid+gun*39,AMBER,2.3,true)
+	ui.draw_line(mid-hull*6,mid+hull*6,TEXT,7)
+	ui.draw_circle(mid+hull*8,3,AMBER)
+	ui.txt(1188,554,"N",14,TEXT,ui.digits)
+	ui.line(1293,550,1346,550,TEXT,2)
+	for x in [1293,1346]:ui.line(x,546,x,552,TEXT,1.5)
+	ui.txt(1397,554,"250 m",14,SUB,ui.digits,2)
 
 func _reticle():
 	var color:=TEXT if v.u.reload<=0 else AMBER
@@ -210,7 +484,7 @@ func _optic():
 			ui.txt(747,410+drop,str(r/100),14,ink,ui.digits)
 			last=drop
 	ui.txt(720,195,"炮镜   /   %d°      %s"%[int(g.cam.fov),AMMO[v.shell]],18,TEXT,ui.bold,1,true)
-	ui.txt(720,589,"> 1800 m" if v.range_m>=1800 else "%d m"%roundi(v.range_m),20,TEXT,ui.digits,1,true)
+	ui.txt(849,586,"> 1800 m" if v.range_m>=1800 else "%d m"%roundi(v.range_m),20,TEXT,ui.digits,1,true)
 	if v.u.spec.aa:
 		for radius in [59,122]:ui.ring(CENTER,radius,Color("211d18ad"),1.5)
 
@@ -227,7 +501,10 @@ func _feedback():
 		info="部件受损   /   停车按住 %s 抢修"%g.keys.hint("fix")
 		c=AMBER
 	elif v.alert_time>0:info=v.alert
-	elif v.supply>0.1:info="补充弹药   %.1f s"%(7.0-v.supply)
+	elif _sandbox() and v.exchange_ready:
+		info="已到补给区   /   "+g.keys.hint("swap_vehicle")+" 安全换乘"
+		c=GREEN
+	elif v.supply>0.1:info="补充弹药   %.1f s"%maxf(0,7.0-v.supply)
 	elif g.f.message_time>0:info=g.f.message
 	if info!="":
 		ui.box(503,132,434,39,INK)

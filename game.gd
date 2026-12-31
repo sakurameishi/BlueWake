@@ -63,8 +63,11 @@ var ships := []
 var planes := []
 var selected
 var mode := "hangar"
-const SORTIE_LIMIT := 3
-var reserves := SORTIE_LIMIT-1
+var rules=preload("res://battle_rules.gd").new()
+var sortie_limit:int:
+	get:return rules.campaign(japanese)
+var reserves:=2
+var replacements:=0
 var support_ordered := false
 var practice := false
 var combat := false
@@ -236,7 +239,8 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	if menu:hangar.reset()
 	hangar.display.scene(menu)
 	practice=drill
-	reserves=0 if practice else SORTIE_LIMIT-1
+	reserves=0 if practice else sortie_limit-1
+	replacements=0
 	support_ordered=false
 	combat=false
 	guidance=false
@@ -362,31 +366,57 @@ func order(kind:String)->bool:
 		if not sound.muted: ambience.command_pending=true
 	return accepted
 
+func airfield_rules()->bool:
+	return online!=null and online.active and online.link.kind=="air"
+
 func apply_loadout():
 	cockpit.sight.gun=true
-	if land!=null:
-		f.ammo=Flight.FULL.duplicate()
-		f.ammo.torpedo=0
-		f.ammo.gun=[480,720,600][loadout]
-		f.ammo.bomb=[2,0,2][loadout]
-		f.ammo.rocket=[8,8,2][loadout]
-		war.weapon="bomb" if loadout==2 else "rocket"
-	else:
-		if loadout==0:
-			f.ammo=Flight.FULL.duplicate()
-		elif loadout==1:
-			f.ammo={"gun":720,"rocket":4,"bomb":0,"torpedo":0}
-		else:
-			f.ammo={"gun":480,"rocket":2,"bomb":0,"torpedo":1}
-		war.weapon="torpedo" if loadout==2 else "rocket"
-	# Maximums follow the fitted racks and stay unchanged as stores are spent.
+	f.ammo=Flight.stores(f.variant,loadout,land!=null,airfield_rules())
+	war.weapon="rocket"
+	if f.ammo.torpedo>0 and (f.variant==2 or loadout==2):war.weapon="torpedo"
+	elif f.ammo.bomb>0 and (f.variant!=0 or loadout==2):war.weapon="bomb"
 	ammo_max=f.ammo.duplicate()
 	war.heat=0.0
 	war.overheated=false
 
 func loadout_name()->String:
-	if land!=null: return ["对地支援","低空扫射","俯冲轰炸"][loadout]
-	return ["混合对舰","轻装截击","低空雷击"][loadout]
+	return Flight.store_name(f.variant,loadout,land!=null,airfield_rules())
+
+func replace_model(old,side:bool,type:int):
+	var craft=Frame.new()
+	world.add_child(craft)
+	craft.build("player",side,type)
+	if is_instance_valid(old):
+		craft.transform=old.transform
+		craft.visible=old.visible
+		var flash=old.get_node_or_null("MuzzleFlash")
+		if flash!=null:war._flashes.erase(flash)
+		old.hide()
+		old.queue_free()
+	return craft
+
+func set_airframe(type:int):
+	if f.variant==type and aircraft.variant==type:return
+	f.variant=type
+	aircraft=replace_model(aircraft,japanese,type)
+	aircraft.stabilize_player_shading()
+
+func change_airframe(type:=-1):
+	if practice or armor!=null or school.active:return
+	if f.state!="deck" or not f.brakes or f.ground_v>0.1:
+		f.notify("仅限起飞位停稳、拉起轮刹时换机")
+		return
+	if field!=null and f.runway and not field.usable():
+		f.notify("机场无法换机  /  "+field.status())
+		return
+	if type<0:type=(int(f.variant)+1)%Flight.VARIANTS.size()
+	if type>=Flight.VARIANTS.size():return
+	set_airframe(type)
+	loadout=1 if airfield_rules() else 0
+	apply_loadout()
+	if online!=null and online.active:online.configuration_changed()
+	sync_model()
+	f.notify(Flight.VARIANTS[type]+"   /   "+loadout_name(),2.6)
 
 func change_loadout():
 	if practice: return
@@ -398,6 +428,7 @@ func change_loadout():
 		return
 	loadout=(loadout+1)%3
 	apply_loadout()
+	if online!=null and online.active:online.configuration_changed()
 	f.notify("挂载  /  "+loadout_name())
 	sync_model()
 
@@ -491,13 +522,14 @@ func finish_crash():
 			ops.grade()
 			_debrief("clear")
 			return
-	_debrief("reserve" if reserves>0 and not f.mission_failed else "lost")
+	_debrief("reserve" if reserves!=0 and not f.mission_failed else "lost")
 
 func replace_aircraft():
 	approach.reset()
 	pointer.reset()
-	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
-	reserves-=1
+	if mode!="reserve" or reserves==0 or not home.usable() or f.mission_failed: return
+	if reserves>0:reserves-=1
+	replacements+=1
 	if armor!=null:
 		land.driver=null
 		armor=null
@@ -531,7 +563,7 @@ func replace_aircraft():
 	sync_model()
 	look(0)
 	f.notify("替补机已就位"+("  /  "+hints.prefix("brake")+"松开轮刹，"+hints.prefix("throttle_up")+"加油门起飞" if hints.visible else ""),5)
-	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else "战斗继续，另有一架备用。"))
+	ops.radio("飞行甲板  /  "+("最后一架，注意安全。" if reserves==0 else ("战斗继续，不限出击次数。" if reserves<0 else "战斗继续，剩余备用 %d 架。"%reserves)))
 
 func _finish_service():
 	approach.reset()
@@ -633,6 +665,9 @@ func _input(ev):
 		bay.event(ev)
 		return
 	if armor!=null and mode=="flying":
+		if online!=null and online.active and online.leaving:
+			pilot.event(ev)
+			return
 		armor.event(ev)
 		return
 	if mode=="controls":
@@ -694,6 +729,7 @@ func flight_key(key:int,token:int=KEY_L):
 		KEY_TAB: pick()
 		KEY_O: open_chart()
 		KEY_J: change_loadout()
+		KEY_P: change_airframe()
 		KEY_N:
 			if field!=null and f.state=="air":
 				navigate=not navigate or f.runway
@@ -728,6 +764,9 @@ func wave_off():
 func _physics_process(d:float):
 	if sim_only: return
 	if online!=null and (mode=="connect" or online.active): online.poll()
+	if online!=null and online.active and (mode=="bay" or armor!=null):
+		online.tick(d,0,0,0,0,false,false,false,false)
+		return
 	if mode=="crash":
 		# Fast forward still integrates every collision at the normal physics rate.
 		var times:=1

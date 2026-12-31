@@ -94,7 +94,7 @@ func poll():
 			slot=int(msg[1])
 			status="正在同步战场…"
 		elif msg.size()==2 and msg[0]=="error" and msg[1] is String:
-			reason="服务器未支持沙盒，请使用 0.17 新服务端" if kind=="sandbox" and msg[1]=="客户端版本不匹配" else msg[1].left(80)
+			reason="服务器版本不兼容，请使用同版本客户端和服务端" if msg[1]=="客户端版本不匹配" else msg[1].left(80)
 			break
 	if not reason.is_empty():
 		close()

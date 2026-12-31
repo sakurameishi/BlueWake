@@ -328,8 +328,50 @@ func queues():
 	room.step(D)
 	check(a.f.ammo.bomb==0 and room.combat.shots.is_empty(),"air mode rejects offensive naval ordnance")
 
+func variants(kind:String):
+	var r=Room.new(kind)
+	var seat=r.players[r.join(301,0)]
+	var f=seat.f
+	var origin:int=seat.generation
+	var apron:=kind=="air"
+	for v in [1,2,0,1]:
+		var c:=controls(seat)+[0,v]
+		check(r.control(seat.id,Wire.read(Wire.small(c))) and f.variant==v,kind+" accepted model "+str(v))
+		check(f.ammo==Flight.stores(v,seat.loadout,false,apron) and seat.generation==origin,kind+" kit follows type without extra sortie")
+		if apron:check(f.ammo.bomb==0 and f.ammo.torpedo==0,kind+" runway limits stores to guns and rockets")
+		var state:=snapshot(r)
+		check(Wire.valid_world(state,r.tick,kind) and state.planes[seat.id-1].variant==v,kind+" variant reaches the frame")
+		state.planes[seat.id-1].erase("variant")
+		check(not Wire.valid_world(state,r.tick,kind),kind+" missing model rejected")
+	for invalid in [-1,3,1.5,INF,null,"2",true]:
+		check(not r.control(seat.id,controls(seat)+[0,invalid]),kind+" invalid type rejected")
+	check(r.control(seat.id,controls(seat)) and f.variant==1,kind+" legacy packet retains bomber")
+	f.ground_v=0.7
+	var change:=controls(seat)+[1,2]
+	change[18]=2
+	check(r.control(seat.id,change) and f.variant==1 and seat.loadout!=2,kind+" no switching while rolling")
+	f.ground_v=0.0
+	f.brakes=false
+	check(r.control(seat.id,controls(seat)+[0,2]) and f.variant==1,kind+" no switching before stopping on brakes")
+	f.state="air"
+	f.p.y=158.0
+	f.speed=105.0
+	f.vel=f.forward()*f.speed
+	f.ammo.gun-=2
+	var saved:Dictionary=f.ammo.duplicate()
+	change=controls(seat)+[1,2]
+	change[14]=1
+	change[18]=2
+	check(r.control(seat.id,change) and f.variant==1 and f.ammo==saved and f.manual_flight,kind+" airborne model locked, direct controls retained")
+	f.state="rollout"
+	f.brakes=true
+	check(r.control(seat.id,controls(seat)+[0,0]) and f.variant==1,kind+" no switching on rollout")
+	r.leave(301)
+	check(f.variant==0 and seat.bot,kind+" no stale model on handover")
+
 func run():
 	for kind in ["air","fleet"]:
+		variants(kind)
 		full(kind)
 		landing(kind)
 		manual_flight(kind)

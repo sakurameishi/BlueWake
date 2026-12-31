@@ -1,9 +1,13 @@
 extends RefCounted
-# Selection is outside the simulation. No new life is spent before confirmation.
+# The campaign waits for confirmation. In a sandbox the battle keeps running
+# and only a server acknowledgement can put the player in a vehicle.
 const Armor=preload("res://armor.gd")
 const Driver=preload("res://driver.gd")
 const Models=preload("res://ground_models.gd")
+const Flight=preload("res://flight.gd")
 const Airframe=preload("res://airframes.gd")
+const Wire=preload("res://net_protocol.gd")
+const Plan=preload("res://sandbox_plan.gd")
 const US=["air","sherman","pershing","m16"]
 const JP=["air","chi_ha","ha_go","tk94","ta_se"]
 const NOTES={
@@ -24,6 +28,7 @@ const MUTED=Color("a8b7b9")
 var g
 var options:Array
 var index:=1
+var plane:=0
 var code:String
 var origin:String
 var retry:=false
@@ -33,13 +38,57 @@ var camera:Camera3D
 var spin:=0.0
 var dragging:=false
 var hover:=-1
+var _sent_until:=-1
 
 func _init(game):g=game
+
+func _sandbox()->bool:
+	return g.online!=null and g.online.active and g.online.sandbox
+
+func open_sandbox():
+	if not _sandbox() or g.online.plan.map=="sea":return
+	close()
+	origin=g.mode
+	retry=false
+	plane=clampi(int(g.online.local.get("variant",0)),0,2)
+	code=g.online.plan.map
+	options=JP if g.online.team==1 else US
+	index=0 if _deck_available() else 1
+	g.mode="bay"
+	g.capture()
+	hover=-1
+	dragging=false
+	_preview()
+
+# The network snapshot stores deck integrity in thousandths.
+func _deck_available()->bool:
+	if not _sandbox():return true
+	var deck:=Wire.PARTS.find("deck")
+	for ship in g.online.state.ships:
+		if ship.team==g.online.team and ship.k=="carrier" and not ship.sink and ship.parts[deck]>70:
+			return true
+	return false
+
+func _sorties()->String:
+	var cap:int=g.sortie_limit
+	var left:int=g.reserves if retry else cap
+	if _sandbox():
+		cap=g.online.plan.teams[g.online.team].lives
+		left=maxi(0,cap-int(g.online.local.get("d",0)))
+	return "出击不限" if cap==0 else "剩余出击    %02d   /   %02d"%[left,cap]
+
+func _waiting()->bool:
+	return _sandbox() and Time.get_ticks_msec()<_sent_until
+
+func retry_selection():
+	_sent_until=-1
+	if index==0 and not _deck_available():select(1)
 
 func open(scenario:String,replace:=false):
 	close()
 	origin=g.mode
 	retry=replace
+	plane=g.f.variant if replace else 0
 	code=scenario
 	options=JP if g.japanese else US
 	index=1
@@ -51,6 +100,7 @@ func open(scenario:String,replace:=false):
 	_preview()
 
 func close():
+	_sent_until=-1
 	if is_instance_valid(viewport):viewport.free()
 	model=null
 	viewport=null
@@ -83,9 +133,10 @@ func _preview():
 	spin=-2.12
 	if id=="air":
 		var craft=Airframe.new()
-		craft.build("player",g.japanese)
+		craft.build("player",g.japanese,plane)
+		craft.pose(0,0,1,0,0,0,0,Flight.stores(plane,0,not _sandbox()),Flight.HEALTH)
 		model=craft
-		camera.position=Vector3(0,5.2,14.6)
+		camera.position=Vector3(0,5.2,14.6+plane*1.35)
 		camera.look_at_from_position(camera.position,Vector3.ZERO,Vector3.UP)
 	else:
 		model=Models.new().build("tank",not g.japanese,false,id)
@@ -101,11 +152,25 @@ func update(d:float):
 	model.rotation.y=spin
 
 func select(i:int):
-	if i<0 or i>=options.size() or i==index:return
+	if i<0 or i>=options.size() or i==index or _waiting():return
 	index=i
 	_preview()
 
+func select_plane(type:int):
+	if _waiting() or type<0 or type>=Flight.VARIANTS.size():return
+	if plane==type and index==0:return
+	plane=type
+	index=0
+	_preview()
+
+func plane_rect(i:int)->Rect2:return Rect2(519+i*281,550,271,87)
+
 func launch():
+	if _sandbox():
+		if _waiting() or (index==0 and not _deck_available()):return
+		_sent_until=Time.get_ticks_msec()+1600
+		g.online.select_vehicle(plane+4 if index==0 and plane>0 else index)
+		return
 	var choice:String=options[index]
 	close()
 	if retry:
@@ -115,7 +180,8 @@ func launch():
 			open(code,true)
 			return
 	else:g.restart(false,false,code)
-	if choice!="air":
+	if choice=="air":g.change_airframe(plane)
+	else:
 		g.armor=Driver.new(g)
 		g.armor.deploy(choice)
 		g.look(0)
@@ -132,6 +198,9 @@ func event(ev):
 		hover=-1
 		for i in options.size():
 			if row(i).has_point(ev.position): hover=i
+		if index==0:
+			for i in 3:
+				if plane_rect(i).has_point(ev.position):hover=10+i
 		if ACTION.has_point(ev.position):hover=9
 		if RETURN.has_point(ev.position):hover=8
 		return
@@ -143,10 +212,17 @@ func event(ev):
 				select(i)
 				if ev.double_click:launch()
 				return
+		if index==0:
+			for i in 3:
+				if plane_rect(i).has_point(ev.position):
+					select_plane(i)
+					return
 		if ACTION.has_point(ev.position):launch()
 		elif RETURN.has_point(ev.position):back()
 		return
 	match g.keys.action(ev,"menu"):
+		"left":select_plane(posmod(plane-1,3))
+		"right":select_plane((plane+1)%3)
 		"up":select(posmod(index-1,options.size()))
 		"down":select((index+1)%options.size())
 		"accept":launch()
@@ -155,24 +231,35 @@ func event(ev):
 
 func back():
 	close()
-	if retry:g.restart(false,true)
+	if _sandbox():g.online.leave()
+	elif retry:g.restart(false,true)
 	else:
 		g.mode=origin
 		g.capture()
 
 func label(id:String)->String:
-	if id=="air":return "日军舰载机" if g.japanese else "美军舰载机"
+	if id=="air":return ("日军 " if g.japanese else "美军 ")+Flight.VARIANTS[plane]
 	return Armor.TYPES[id].label
 
 func draw(ui):
 	var id:String=options[index]
 	var info:Array=NOTES[id]
-	var left:int=g.reserves if retry else g.SORTIE_LIMIT
+	var sandbox:=_sandbox()
+	var deck:=_deck_available()
+	if id=="air":
+		var stores:=Flight.stores(plane,0,not sandbox)
+		var payload:="机炮 %d     火箭 %d     航弹 %d     鱼雷 %d"%[stores.gun,stores.rocket,stores.bomb,stores.torpedo]
+		info=["舰载机",payload,["单座    /    机动拦截","双座    /    俯冲投弹","三座    /    低空雷击与水平轰炸"][plane]]
+	var blocked:=id=="air" and not deck
+	var mission:String="沙盒   /   "+Plan.NAMES[g.online.plan.mode] if sandbox else "装甲与航空"
+	var note:String=(g.f.reason+"   ·   保留当前战况") if retry else "空地共用出击次数    /    可在下次出击更换载具"
+	if sandbox:note="战斗持续进行    /    可在补给区安全换乘，阵亡后可重新选择"
+	if not deck:note="己方航母甲板不可用    /    请从集结区驾驶地面载具"
 	ui.box(0,0,1440,810,Color("07131df7"))
-	ui.txt(78,69,"装甲与航空   /   "+("日军" if g.japanese else "美军")+"    ·    "+("硫磺岛" if code=="iwo" else "冲绳岛"),18,BRASS,ui.bold)
+	ui.txt(78,69,mission+"   /   "+("日军" if g.japanese else "美军")+"    ·    "+("硫磺岛" if code=="iwo" else "冲绳岛"),18,BRASS,ui.bold)
 	ui.txt(76,130,"选择增援载具" if retry else "选择出击载具",37,WHITE,ui.bold)
-	ui.txt(1356,73,"剩余出击    %02d   /   03"%left,20,WHITE,ui.bold,2)
-	ui.fit(1356,126,794,(g.f.reason+"   ·   保留当前战况") if retry else "空地共用出击次数    /    可在下次出击更换载具",17,MUTED,ui.regular,2)
+	ui.txt(1356,73,_sorties(),20,WHITE,ui.bold,2)
+	ui.fit(1356,126,794,note,17,MUTED if deck else BRASS,ui.regular,2)
 	ui.line(78,152,1356,152,Color("8da9b16b"))
 	for i in options.size():
 		var r:=row(i)
@@ -183,8 +270,9 @@ func draw(ui):
 			ui.draw_rect(r,BRASS,false,1)
 			ui.box(r.position.x,r.position.y,5,r.size.y,BRASS)
 		ui.txt(103,r.position.y+46,"%02d"%(i+1),18,BRASS if selected else MUTED,ui.digits)
-		ui.fit(155,r.position.y+34,296,label(k),22,WHITE,ui.bold)
-		ui.txt(155,r.position.y+62,NOTES[k][0],16,BRASS if selected else MUTED)
+		var locked:bool=k=="air" and not deck
+		ui.fit(155,r.position.y+34,296,label(k),22,MUTED if locked else WHITE,ui.bold)
+		ui.txt(155,r.position.y+62,"甲板不可用" if locked else ("三种机型可选" if k=="air" else NOTES[k][0]),16,BRASS if selected or locked else MUTED)
 	ui.draw_rect(STAGE,Color("142733"))
 	for i in 17:
 		ui.line(535+i*50,182,535+i*50,518,Color("8fc8d00d"))
@@ -197,18 +285,32 @@ func draw(ui):
 		ui.draw_set_transform(Vector2.ZERO)
 		ui.draw_texture_rect(viewport.get_texture(),STAGE,false)
 	ui.fit(545,516,784,info[1],18,WHITE,ui.regular)
-	var fields=[["起降","航母 / 机场"],["挂载","火箭 · 航弹"],["地图",g.keys.hint("chart")],["整备","返航补给"]]
+	var fields:=[]
 	if id!="air":
 		var s:Dictionary=Armor.TYPES[id]
 		fields=[["主武器",("4 × " if id=="m16" else "")+str(float(s.caliber)).trim_suffix(".0")+" mm"],["正面装甲","%d mm"%s.plates.x],["最高速度","%d km/h"%roundi(s.speed*3.6)],["乘员","%d 人"%s.crew]]
-	for i in 4:
+	else:
+		for i in 3:
+			var r:=plane_rect(i)
+			ui.draw_rect(r,Color("38413e") if plane==i else (Color("243949") if hover==10+i else Color("152633")))
+			if plane==i:ui.draw_rect(r,BRASS,false,1.5)
+			var c:Color=BRASS if plane==i else WHITE
+			ui.txt(r.position.x+17,584,Flight.VARIANTS[i],21,c,ui.bold)
+			ui.fit(r.position.x+17,614,237,["空中格斗 · 对地支援","四枚航弹 · 俯冲减速","低空投雷 · 水平轰炸" if sandbox else "三枚航弹 · 水平轰炸"][i],16,MUTED)
+	for i in fields.size():
 		ui.txt(545+i*205,579,fields[i][0],16,MUTED)
 		ui.txt(545+i*205,615,fields[i][1],21,WHITE,ui.bold)
 	ui.line(78,660,1356,660,Color("8da9b16b"))
 	ui.draw_rect(RETURN,Color("304554") if hover==8 else Color("1b303f"))
-	ui.txt(193,730,("返回机库" if retry else "返回")+"    "+g.keys.hint("back"),19,WHITE,ui.bold,1)
-	ui.draw_rect(ACTION,Color("ffdb97") if hover==9 else BRASS)
-	ui.txt(1196,731,("从甲板出击" if id=="air" else "从集结区出击")+"    "+g.keys.hint("accept"),21,Color("101d24"),ui.bold,1)
-	if id!="air":
+	var cancel:="退出沙盒" if sandbox else ("返回机库" if retry else "返回")
+	ui.fit(193,730,210,cancel+"    "+g.keys.hint("back"),19,WHITE,ui.bold,1)
+	var action:String=("从甲板出击" if id=="air" else "从集结区出击")+"    "+g.keys.hint("accept")
+	if blocked:action="甲板不可用"
+	elif _waiting():action="等待部署…"
+	ui.draw_rect(ACTION,MUTED if blocked or _waiting() else (Color("ffdb97") if hover==9 else BRASS))
+	ui.fit(1196,731,295,action,21,Color("101d24"),ui.bold,1)
+	if id=="air":
+		ui.fit(334,728,675,"%s / %s 选择机型    ·    起飞前可按 %s 换机、%s 换挂载"%[g.keys.hint("left"),g.keys.hint("right"),g.keys.hint("airframe"),g.keys.hint("loadout")],16,MUTED)
+	else:
 		var keys=g.keys
 		ui.fit(334,728,675,"%s / %s 行驶     %s / %s 转向     %s 开火     %s 瞄准     %s 抢修"%[keys.hint("drive_forward"),keys.hint("drive_reverse"),keys.hint("drive_left"),keys.hint("drive_right"),keys.hint("trigger"),keys.hint("scope"),keys.hint("fix")],16,MUTED)

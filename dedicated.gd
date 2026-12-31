@@ -7,12 +7,22 @@ const Wire=preload("res://net_protocol.gd")
 var net:=ENetMultiplayerPeer.new()
 var password:=OS.get_environment("BLUEWAKE_PASSWORD")
 var rooms:={}
+var rules
+const Rules=preload("res://battle_rules.gd")
 var users:={}
 var elapsed:=0.0
 var frame:=0
 var rng:=Crypto.new()
 
 func _initialize():
+	var config_path:=OS.get_environment("BLUEWAKE_CONFIG")
+	if config_path.is_empty():
+		# In a source checkout the root ini is the player's own preset.
+		# A packaged dedicated server has only its server-specific file.
+		var folder:=ProjectSettings.globalize_path("res://")
+		config_path=folder.path_join("server/battle.ini")
+		if not FileAccess.file_exists(config_path):config_path=folder.path_join("battle.ini")
+	rules=Rules.new(config_path)
 	if DisplayServer.get_name()!="headless":
 		quit(2)
 		return
@@ -31,7 +41,7 @@ func _initialize():
 		printerr("UDP bind failed: ",error_string(err))
 		quit(3)
 		return
-	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.17.0-test.1 sandbox=4v4")
+	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.19.0-test.1 sandbox=4v4")
 
 func accept_peer(id:int):
 	var nonce:=rng.generate_random_bytes(24).hex_encode()
@@ -100,7 +110,7 @@ func packet(id:int,bytes:PackedByteArray):
 			if rooms.has(kind):
 				reject(id,"沙盒已开设，请从编辑器选择加入")
 				return
-			rooms[kind]=Custom.new(config)
+			rooms[kind]=Custom.new(rules.apply(config))
 	elif not rooms.has(kind): rooms[kind]=Room.new(kind)
 	var slot:int=rooms[kind].join(id,int(msg[2]))
 	if slot==0:

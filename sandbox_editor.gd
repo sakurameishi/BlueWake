@@ -1,6 +1,7 @@
 extends RefCounted
 # The player's seat and the force currently being edited are independent.
 # Only validated plans go to disk or across the network.
+const Armor=preload("res://armor.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Map=preload("res://sandbox_editor_map.gd")
 const MODES:=Plan.MODES
@@ -9,7 +10,7 @@ const MAP_NAMES:={"sea":"西太平洋","iwo":"硫磺岛","okinawa":"冲绳岛"}
 const SIDES:=["美军","日军"]
 const STATIONS:=["甲","乙","丙"]
 const BRANCHES:=["fighter","bomber","carrier","battleship","cruiser","destroyer","rifle","tank","aa","wave","lives"]
-const NAMES:=["战斗机","轰炸机","航母","战列舰","巡洋舰","驱逐舰","步兵","坦克","高射炮","增援间隔","玩家总架次"]
+const NAMES:=["战斗机","轰炸机","航母","战列舰","巡洋舰","驱逐舰","步兵","装甲车辆总计","固定高炮","增援间隔","玩家总次数"]
 const WEIGHTS:=["不驻防","轻兵","常规","重兵"]
 const INK:=Color("0a1920")
 const CREAM:=Color("f5f2e6")
@@ -49,7 +50,7 @@ var _u
 func _init(game,storage:=STORAGE):
 	g=game
 	_storage=storage
-	plan=Plan.defaults()
+	plan=preload("res://battle_rules.gd").new().defaults()
 
 func open():
 	g.mode="sandbox"
@@ -147,6 +148,10 @@ func _layout():
 				if plan.map=="sea" and i in [6,7,8]:continue
 				for t in 2:
 					_buttons[BRANCHES[i]+str(t)]=Rect2(209+188*t,_row(i),177,40)
+			if plan.map!="sea":
+				for t in 2:
+					for j in Armor.ROSTERS[t].size():
+						_buttons["mix%d%d"%[t,j]]=Rect2(648+t*363,281+j*81,346,72)
 		2:
 			_buttons.side=Rect2(54,167,524,51)
 			_buttons.station=Rect2(54,241,524,56)
@@ -204,6 +209,18 @@ func _change(n:int,d:int,lo:int,hi:int,loop:=false)->int:
 
 func _adjust(id:String,d:int):
 	var unit:Dictionary=plan.teams[side]
+	if id.begins_with("mix"):
+		side=int(id[3])
+		var slot:=int(id[4])
+		unit=plan.teams[side]
+		var mix:=Plan.distribution(unit,side)
+		var max_value:int=Plan.CAPS.tank-unit.tank+mix[slot]
+		if d>0 and max_value==mix[slot]:_status("该方装甲车辆已达 16 辆，请先减少其他车型",true)
+		var amount:=_change(mix[slot],d,0,max_value)
+		unit.tank+=amount-int(mix[slot])
+		mix[slot]=amount
+		unit.mix=mix
+		return
 	match id:
 		"seat":team=1-team
 		"map":
@@ -229,6 +246,7 @@ func _adjust(id:String,d:int):
 			side=int(id.right(1))
 			unit=plan.teams[side]
 			var hi:int=Plan.CAPS[key]
+			if key=="tank":unit.erase("mix")
 			if key in ["fighter","bomber"]:
 				hi-=unit.bomber if i==0 else unit.fighter
 				if d>0 and unit[key]>=hi:
@@ -250,7 +268,7 @@ func _activate(id:String):
 	elif id.begins_with("save") or id.begins_with("load"):_archive(id)
 	elif id=="reset":
 		if _prompt=="reset":
-			plan=Plan.defaults()
+			plan=preload("res://battle_rules.gd").new().defaults()
 			set_page(0)
 			_status("已恢复默认编制")
 		else:
@@ -273,7 +291,7 @@ func _activate(id:String):
 
 func _click(p:Vector2):
 	_repeat=""
-	if chart.AREA.has_point(p):
+	if chart.AREA.has_point(p) and (page!=1 or plan.map=="sea"):
 		var spot:Array=chart.pick(self,p)
 		if not spot.is_empty():
 			if page!=2:set_page(2)
@@ -292,7 +310,13 @@ func _click(p:Vector2):
 	if id.is_empty():return
 	_move_focus(id)
 	var r:Rect2=_buttons[id]
-	if id in ["side","seat"]:
+	if id.begins_with("mix"):
+		if p.x<r.end.x-135:return
+		_delta=-1 if p.x<r.end.x-76 else 1
+		_adjust(id,_delta)
+		_repeat=id
+		_next=Time.get_ticks_msec()+360
+	elif id in ["side","seat"]:
 		var split:=r.get_center().x if id=="side" else 452.0
 		if (side if id=="side" else team)!=int(p.x>split):_adjust(id,1)
 	elif id in ["map","goal","minutes","station","route","beach","post","weight"] or id.left(-1) in BRANCHES:
@@ -318,6 +342,7 @@ func _scale(p:Vector2):
 	var t:=clampf((p.x-r.position.x-42)/(r.size.x-84),0.0,1.0)
 	var unit:Dictionary=plan.teams[int(_focus.right(1))]
 	var hi:int=Plan.CAPS[key]
+	if key=="tank":unit.erase("mix")
 	if i<2:hi-=unit.bomber if i==0 else unit.fighter
 	if key=="wave":
 		unit.wave=roundi(t*106)
@@ -357,7 +382,7 @@ func event(ev):
 			if page==1 and _focus.left(-1) in BRANCHES:
 				var target:int=current+d*2
 				if d<0 and target<4:target=1
-				if d>0 and ids[target].left(-1) not in BRANCHES:target=ids.find("back")
+				if d>0 and ids[target].left(-1) not in BRANCHES:target=ids.find("mix00") if _buttons.has("mix00") else ids.find("back")
 				_move_focus(ids[target])
 			else:_move_focus(ids[posmod(current+d,ids.size())])
 		"left","right","first","last","scroll_up","scroll_down":
@@ -579,5 +604,37 @@ func draw(ui):
 		1:_forces()
 		2:_deploy()
 		3:_archives()
-	chart.draw(ui,self)
+	if page==1 and plan.map!="sea":_vehicles()
+	else:chart.draw(ui,self)
 	_footer()
+
+func _vehicles():
+	_u.box(620,120,766,526,Color("0c2029"))
+	_u.txt(648,158,"装甲分队",22,CREAM,_u.bold)
+	_u.fit(1356,156,525,"调整左侧总数可恢复自动配车，玩家载具单独选择",16,DIM,_u.regular,2)
+	_u.line(648,181,1358,181,RULE)
+	for t in 2:
+		var x:=648+t*363
+		var team_data:Dictionary=plan.teams[t]
+		var mix:=Plan.distribution(team_data,t)
+		_insignia(x+14,219,t)
+		_u.txt(x+40,226,SIDES[t],20,TINT[t],_u.bold)
+		_u.txt(x+330,225,"%02d  /  16"%team_data.tank,20,CREAM,_u.digits,2)
+		_u.box(x,245,346,4,RULE)
+		_u.box(x,245,346*team_data.tank/16.0,4,TINT[t])
+		for j in mix.size():
+			var spec:Dictionary=Armor.TYPES[Armor.ROSTERS[t][j]]
+			var id:="mix%d%d"%[t,j]
+			var r:Rect2=_buttons[id]
+			var y:=r.get_center().y
+			var hot:=_hot(id)
+			_u.draw_rect(r,HL if hot else Color("132d37"))
+			if hot:_u.draw_rect(r,GOLD,false,1.3)
+			_u.box(x,y-16,3,32,GOLD if spec.aa else TINT[t])
+			_u.fit(x+16,y-2,185,spec.label,18,CREAM,_u.bold)
+			_u.fit(x+16,y+21,185,"%s    %s mm"%[spec.class_label,str(spec.caliber)],14,DIM,_u.regular)
+			var c:Color=GOLD if hot else DIM
+			for h in [x+233,x+321]:_u.line(h-7,y,h+7,y,c,2)
+			_u.line(x+321,y-7,x+321,y+7,c,2)
+			_u.txt(x+277,y+7,str(mix[j]),20,CREAM,_u.bold,1)
+	_u.fit(648,632,700,"自行防空车随装甲部队推进，固定高炮守卫阵地和跑道。",16,DIM)

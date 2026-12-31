@@ -2,6 +2,9 @@ extends RefCounted
 ## Authoritative, camera-independent island game. All positions are metres,
 ## centered on the surveyed island origin. Team 0 assaults, team 1 defends.
 const Terrain=preload("res://sandbox_terrain.gd")
+const Plan=preload("res://sandbox_plan.gd")
+const Motor=preload("res://sandbox_motor.gd")
+const Armor=preload("res://armor.gd")
 const Theatre=preload("res://theatre.gd")
 const Layout=preload("res://island_layout.gd")
 const KINDS:=["rifle","tank","aa"]
@@ -87,6 +90,18 @@ class Unit:
 	var anchor:=Vector3.ZERO
 	var stalled:=0.0
 
+	var armor
+	var motor
+	var spec:Dictionary={}
+	var vehicle:=""
+	var driver:=0
+	var pilot:Dictionary={}
+	var vel:=Vector3.ZERO
+	var escort:=-1
+
+var drivers:={}
+var _claims:=[{},{}]
+var _front:=[[],[]]
 var plan:Dictionary
 var code:String
 var terrain
@@ -151,15 +166,120 @@ func _init(settings:Dictionary):
 				u.index=units.size()
 				u.team=team
 				u.mg=k<2 and j%6==2
+				if k==1:
+					u.motor=Motor.new(u,Plan.vehicle(plan,team,j))
+					u.mg=false
 				units.append(u)
 				if team==0:_embark(u,j)
 				else:
 					var post:=_station(team,allocation)
 					_deploy(u,post,allocation[post])
 					allocation[post]+=1
+				if k==1:u.motor.pose(self,u)
 				u.cooldown=_rng.randf_range(0.6,3.0)
 				strength[team][k]+=1
 	_index()
+
+func _supplied(team:int)->Array:
+	var source:int=_beach.post if team==0 else owners.rfind(1)
+	var connected:=[]
+	if source>=0 and owners[source]==team:connected.append(source)
+	for i in connected:
+		for j in _routes[i]:
+			if owners[j]==team and j not in connected:connected.append(j)
+	return connected
+
+func _nearest_post(p:Vector3)->int:
+	var best:=INF
+	var result:=0
+	for i in zones.size():
+		var distance:float=p.distance_squared_to(zones[i])
+		if distance<best:
+			best=distance
+			result=i
+	return result
+
+func deploy_driver(a:Dictionary,vehicle:String)->bool:
+	if terrain==null or a.id<1 or a.id>8 or a.team not in [0,1] or vehicle not in Armor.ROSTERS[a.team]:return false
+	var side:int=a.team
+	var friendly:=_supplied(side)
+	var post:int=_beach.post
+	var forward:Vector3=_beach.dir*(1 if side==0 else -1)
+	var center_at:Vector3=_beach.pos+_beach.dir*65
+	if not friendly.is_empty():
+		var best:=INF
+		for i in friendly:
+			var dist:float=zones[i].distance_to(_beach.pos)
+			for j in _routes[i]:
+				if owners[j]!=side:dist=minf(dist,zones[j].distance_to(zones[i])*0.48)
+			if dist<best:
+				best=dist
+				post=i
+		var goal:Vector3=zones[plan.teams[side].route]
+		var gap:=INF
+		for i in 9:
+			if owners[i]==side:continue
+			var dist:float=zones[post].distance_to(zones[i])
+			if dist<gap:
+				gap=dist
+				goal=zones[i]
+		if side==1 and owners[_beach.post]==1:goal=_beach.pos
+		goal.y=zones[post].y
+		if goal.distance_squared_to(zones[post])>1:forward=zones[post].direction_to(goal)
+		center_at=zones[post]-forward*47
+	elif side==1:return false
+	var spawn:Vector3
+	var best_gap:=-1.0
+	for j in 120:
+		var angle:float=j*2.4+a.id
+		var p:=center_at+Vector3(cos(angle),0,sin(angle))*sqrt(j+1)*5.6
+		p.y=height(p)
+		if p.y<0.45 or _strip(p,9)>=0 or forts.blocked(p,3.5):continue
+		if absf(height(p+forward*4)-p.y)>1.8 or absf(height(p-forward*4)-p.y)>1.8:continue
+		var distance:=1000.0
+		for v in _near(p,115):
+			if v.hp<=0 or v.driver==a.id:continue
+			var sep:float=p.distance_to(v.pos)
+			if sep<(3.0 if v.kind==0 else 8.0):
+				distance=-1
+				break
+			if side!=v.team:distance=minf(distance,sep)
+		if distance>best_gap:
+			spawn=p
+			best_gap=distance
+		if distance>115:break
+	if best_gap<0:return false
+	var u:=Unit.new()
+	u.team=side
+	u.kind=1
+	u.driver=a.id
+	u.pilot=a
+	u.index=units.size()+a.id-1
+	u.pos=spawn
+	u.post=post
+	u.heading=atan2(forward.x,-forward.z)
+	u.aim=u.heading
+	u.motor=Motor.new(u,vehicle)
+	u.motor.base=spawn
+	u.motor.pose(self,u)
+	drivers[a.id]=u
+	a.attacker=0
+	return true
+
+func remove_driver(id:int):
+	drivers.erase(id)
+
+func driver_state(id:int)->Dictionary:
+	if not drivers.has(id):return {}
+	var u:Unit=drivers[id]
+	return u.motor.state(u)
+
+func can_supply(u:Unit,base:Vector3)->bool:
+	var post:=_nearest_post(u.pos)
+	if u.pos.distance_squared_to(base)>900 and (u.pos.distance_squared_to(zones[post])>72*72 or post not in _supplied(u.team)):return false
+	for enemy in _near(u.pos,110):
+		if enemy.team!=u.team and enemy.hp>0 and u.pos.distance_squared_to(enemy.pos)<110*110:return false
+	return true
 
 func height(p:Vector3)->float:
 	return 0.0 if terrain==null else maxf(0.0,terrain.height_at(p))
@@ -303,6 +423,14 @@ func _plan_orders():
 				for j in _routes[i]:
 					if owners[j]==team:cost[i]=mini(cost[i],cost[j]+3)
 		var assigned:=[0,0,0,0,0,0,0,0,0]
+		_front[team].clear()
+		for i in 9:
+			if cost[i]>=1000:continue
+			for j in _routes[i]:
+				if owners[j]!=team:
+					if i not in _front[team]:_front[team].append(i)
+					if j not in _front[team]:_front[team].append(j)
+		if _beach.post not in _front[team]:_front[team].append(_beach.post)
 		var wave_size:int=strength[team][0]+strength[team][1]
 		var total:=0
 		for i in 9:
@@ -334,6 +462,9 @@ func _plan_orders():
 			u.road=_routes[i][j]
 			u.leg=1
 			u.anchor=_station_point(u)
+	var attached:={}
+	for u in units:
+		if u.hp>0 and u.kind==1 and u.spec.aa and not u.aboard:_escort(u,attached)
 	_replan=elapsed+5.0
 
 func _reinforce(team:int):
@@ -343,13 +474,7 @@ func _reinforce(team:int):
 	# Severed beach roads force the next American wave to reopen the coast.
 	# Defenders use the northern/southern rear HQ, falling back to the last
 	# surviving inland position if that original command post has fallen.
-	var source:int=_beach.post if team==0 else owners.rfind(1)
-	var supply:Array=_supply[team]
-	supply.clear()
-	if source>=0 and owners[source]==team:supply.append(source)
-	for i in supply:
-		for j in _routes[i]:
-			if owners[j]==team and j not in supply:supply.append(j)
+	_supply[team]=_supplied(team)
 	var allocation:=[0,0,0,0,0,0,0,0,0]
 	for u in units:
 		if u.team==team and u.hp>0:allocation[u.post]+=1
@@ -370,6 +495,11 @@ func _reinforce(team:int):
 			_deploy(u,i,allocation[i])
 			allocation[i]+=1
 		u.hp=1.0
+		if u.kind==1:
+			u.escort=-1
+			u.vel=Vector3.ZERO
+			u.motor=Motor.new(u,u.vehicle)
+			u.motor.pose(self,u)
 		u.cooldown=1.4
 		u.stalled=0
 		strength[team][u.kind]+=1
@@ -383,10 +513,18 @@ func _move(u:Unit,dt:float):
 		else:
 			var across:Vector3=(u.road[u.leg]-u.road[u.leg-1]).cross(Vector3.UP).normalized()
 			dst=u.road[u.leg]+across*(int(u.index*13%33)-16)
+	if u.escort>=0:
+		var leader:Unit=units[u.escort] if u.escort<units.size() else drivers.get(u.escort-units.size()+1)
+		if leader==null or leader.hp<=0 or u.pos.distance_squared_to(leader.pos)>400*400:
+			u.escort=-1
+		else:
+			u.post=leader.post
+			var forward:=Vector3(sin(leader.heading),0,-cos(leader.heading))
+			dst=leader.pos-forward*22+forward.cross(Vector3.UP)*(12 if u.index%2 else -12)
 	var dir:=dst-u.pos
 	dir.y=0
 	if dir.length_squared()<4:return
-	var speed:=10.7 if u.kind==1 else 5.2
+	var speed:float=u.spec.speed*u.armor.speed_factor() if u.kind==1 else 5.2
 	if u.leg==0:speed*=0.58
 	var heading:=atan2(dir.x,-dir.z)
 	var side:=-1.0 if u.index%2 else 1.0
@@ -399,6 +537,15 @@ func _move(u:Unit,dt:float):
 		p.y=height(p)
 		if p.y<0.10:continue
 		if forts.blocked(p,1.4 if u.kind==1 else 0.4):continue
+		if not drivers.is_empty():
+			var blocked:=false
+			for other:Unit in drivers.values():
+				if other.hp<=0:continue
+				var gap:=p.distance_squared_to(other.pos)
+				if gap<(25 if u.kind==1 else 6) and gap<u.pos.distance_squared_to(other.pos):
+					blocked=true
+					break
+			if blocked:continue
 		if u.stalled>3.0 or p.distance_squared_to(dst)>=u.pos.distance_squared_to(dst)-0.4:
 			u.stalled+=dt
 		else:u.stalled=maxf(0,u.stalled-dt*0.45)
@@ -409,7 +556,8 @@ func _move(u:Unit,dt:float):
 
 func _capture(dt:float):
 	var margin:=[0,0,0,0,0,0,0,0,0]
-	for u in units:
+	for u:Unit in units+drivers.values():
+		if u.driver>0:u.post=_nearest_post(u.pos)
 		if u.aboard or u.hp<=0 or u.kind==2:continue
 		if u.pos.distance_squared_to(zones[u.post])<=RADIUS*RADIUS:
 			margin[u.post]+=(1 if u.team==0 else -1)*(3 if u.kind==1 else 1)
@@ -432,6 +580,9 @@ func _index():
 
 func _near(p:Vector3,r:float)->Array:
 	var found:=[]
+	# Driver positions update every physics tick, independently of AI cells.
+	for u:Unit in drivers.values():
+		if u.hp>0 and u.pos.distance_squared_to(p)<=(r+4.0)*(r+4.0):found.append(u)
 	for x in range(floori((p.x-r)/175),floori((p.x+r)/175)+1):
 		for z in range(floori((p.z-r)/175),floori((p.z+r)/175)+1):
 			var key:=Vector2i(x,z)
@@ -479,20 +630,21 @@ func _damage(u:Unit,amount:float):
 	if u.hp<=0:
 		u.hp=0.0
 		u.ready=elapsed+8
+		if u.driver>0:return
 		strength[u.team][u.kind]-=1
 		_changed=true
 
 func _fire(u:Unit):
-	var tank:=u.kind==1
-	var range_m:=495.0 if tank else 212.0
-	var origin:=u.pos+Vector3.UP*(2.1 if tank else 1.5)
+	# Infantry exchanges alone use the lightweight hit model. A rifle
+	# squad cannot destroy an armored vehicle by chipping its hit points.
+	var range_m:=212.0
+	var origin:=u.pos+Vector3.UP*1.5
 	var best:=INF
 	var enemy:Unit
 	for v:Unit in _near(origin,range_m):
-		if v.team==u.team or v.hp<=0 or (not tank and v.kind==1):continue
+		if v.team==u.team or v.hp<=0 or v.kind==1:continue
 		var distance:=origin.distance_squared_to(v.pos)
 		if distance>range_m*range_m:continue
-		if tank and v.kind==1:distance*=0.28
 		if distance>=best:continue
 		best=distance
 		enemy=v
@@ -503,19 +655,108 @@ func _fire(u:Unit):
 	var dir:=dst-origin
 	u.aim=atan2(dir.x,-dir.z)
 	u.raised=0.0
-	u.cooldown=_rng.randf_range(4,7) if tank else _rng.randf_range(1.5,2.6)
+	u.cooldown=_rng.randf_range(1.5,2.6)
 	u.flash=true
-	var probability:float=clampf(0.75-dir.length()/1000,0.21,0.75) if tank else clampf(0.25-dir.length()/960,0.045,0.25)
+	var probability:=clampf(0.25-dir.length()/960,0.045,0.25)
 	if _rng.randf()<probability:
-		var power:=0.58 if tank else 0.43
-		if enemy.kind==0:power=1.0 if tank else 0.56
-		_damage(enemy,power)
+		_damage(enemy,0.56 if enemy.kind==0 else 0.43)
 	if _shots.size()>=18:_shots.pop_front()
 	_shots.append(u.index|(enemy.index<<8))
 	_shot_id+=1
 
+func _escort(u:Unit,attached:Dictionary):
+	# Guard the column from the flank. Distribute escorts across columns,
+	# including player-driven tanks. Preserve the original route as fallback.
+	var leader:Unit
+	var best:=380.0
+	for v:Unit in _near(u.pos,380):
+		if v.team!=u.team or v.hp<=0 or v.aboard or v.kind==2 or attached.has(v.index):continue
+		if v.leg<=0 and v.driver==0:continue
+		if v.kind==1 and v.spec.aa:continue
+		var score:=v.pos.distance_to(u.pos)+(95 if v.kind==0 else 0)-(85 if v.driver>0 else 0)
+		if v.index==u.escort:score-=75
+		if score>=best:continue
+		leader=v
+		best=score
+	u.escort=-1
+	if leader!=null:
+		u.escort=leader.index
+		attached[leader.index]=true
+		if leader.driver==0:
+			u.post=leader.post
+			u.leg=leader.leg
+			u.road=leader.road
+			u.anchor=_station_point(u)
+
+func _armor_ai(u:Unit,players:Dictionary,combat):
+	var m=u.motor
+	m.pose(self,u)
+	m.reload=maxf(0,m.reload-STEP)
+	m.coax=maxf(0,m.coax-STEP)
+	u.cooldown-=STEP
+	if u.cooldown>0 or m.reload>0 or m.fixing:return
+	var origin:Vector3=m.origin(u)
+	var dir:=Vector3.ZERO
+	var range_m:=INF
+	var ammo:=2 if u.vehicle in ["tk94","m16"] else 0
+	var airborne:=false
+	if u.spec.aa:
+		range_m=1280
+		for seat in players.values():
+			if seat.team==u.team or seat.f.state!="air":continue
+			var f=seat.f
+			var dist:float=origin.distance_to(f.p)
+			if dist>=range_m or not _visible(origin,f.p):continue
+			var lead:Vector3=f.p
+			for i in 2:lead=f.p+f.vel*origin.distance_to(lead)/u.spec.velocity
+			dir=lead-origin
+			range_m=dist
+			airborne=true
+	if not airborne:
+		var best:=INF
+		var enemy:Unit
+		for v:Unit in _near(origin,590):
+			if v.team==u.team or v.hp<=0:continue
+			var distance:=origin.distance_to(v.pos)
+			if distance>590:continue
+			var score:=distance
+			if u.spec.aa or u.vehicle=="tk94":
+				if v.kind==0:score-=125
+				elif v.kind==1 and v.spec.plates.y>u.spec.pen:score+=470
+			elif v.kind==1:score-=230
+			elif v.kind==2:score-=110
+			if score>=best:continue
+			var p:Vector3=v.pos+Vector3.UP*(v.spec.turret_y*0.73 if v.kind==1 else 1.02)
+			if not _visible(origin,p):continue
+			enemy=v
+			dir=p-origin+v.vel*distance/u.spec.velocity
+			best=score
+		if enemy==null:
+			u.cooldown=0.6
+			return
+		if ammo==0 and enemy.kind!=1 and m.store.he>0:ammo=1
+	if ammo<2 and m.store[Motor.AMMO[ammo]]==0:ammo=1-ammo
+	dir.y+=4.905*dir.length_squared()/pow(u.spec.velocity,2)
+	if not m.train(u,dir,STEP):return
+	if m.fire(self,u,combat,ammo,true):
+		u.cooldown=0.38 if airborne else (0.62 if u.spec.aa or ammo==2 else 0.0)
+
+func _ai_tick(u:Unit,players:Dictionary,combat):
+	var m=u.motor
+	m.fixing=u.armor.fire>0 or u.armor.speed_factor()<=0 or u.armor.parts.breech<=0 or u.armor.parts.turret<=0
+	if u.armor.step(STEP,m.fixing):
+		_damage(u,2)
+		if combat!=null:combat._event("boom",u.pos,0)
+		return
+	var previous:=u.pos
+	if not m.fixing:_move(u,STEP)
+	u.vel=(u.pos-previous)/STEP
+	_armor_ai(u,players,combat)
+
 func step(d:float,players:Dictionary,combat):
 	if terrain==null:return
+	for u:Unit in drivers.values():
+		if u.hp>0:u.motor.tick(self,u,d,combat)
 	_accum+=d
 	while _accum+0.000001>=STEP:
 		elapsed+=STEP
@@ -534,27 +775,75 @@ func step(d:float,players:Dictionary,combat):
 		for u in units:
 			u.flash=false
 			if u.hp<=0 or u.aboard:continue
-			if u.kind!=2:_move(u,STEP)
+			if u.kind==1:
+				_ai_tick(u,players,combat)
+				continue
+			if u.kind==0:
+				var prior:=u.pos
+				_move(u,STEP)
+				u.vel=(u.pos-prior)/STEP
 			u.cooldown-=STEP
 			if u.cooldown>0:continue
 			if u.kind==2 or u.mg:_gun(u,players,combat)
 			if u.kind!=2 and u.cooldown<=0:_fire(u)
 		_capture(STEP)
 
-func target(team:int)->Vector3:
+func cover(team:int,phase:float,slot:int)->Vector3:
+	var front:Array=_front[team]
+	var at:Vector3=zones[front[slot%front.size()] if not front.is_empty() else _beach.post]
+	if slot%2==0:
+		for v:Unit in drivers.values():
+			if v.team==team and v.hp>0:
+				at=v.pos
+				break
+	return at+Vector3(cos(phase)*660,280+slot*36,sin(phase)*660)
+
+func threatens_column(team:int,at:Vector3)->bool:
+	for v:Unit in _near(at,820):
+		if v.team==team and v.kind==1 and v.hp>0 and at.distance_squared_to(v.pos)<820*820:return true
+	return false
+
+func target(team:int,slot:=0,travel:=0.0)->Vector3:
 	if terrain==null:return Vector3.ZERO
-	var p:Vector3=zones[plan.teams[team].route]
-	var cost:=INF
-	var best:=p
-	for u in units:
+	# Pick threats against the front, not the far end of a fixed route.
+	# Space out incoming strikes and retain assignments during a bomb run.
+	var route:int=plan.teams[team].route
+	var objective:Vector3=zones[route]
+	var best:=INF
+	var result:=Vector3.ZERO
+	var contact:=false
+	var claims:Dictionary=_claims[team]
+	for key in claims.keys():
+		if claims[key].until<elapsed:claims.erase(key)
+	for u:Unit in units+drivers.values():
 		if u.hp<=0 or u.team==team:continue
-		var d:=p.distance_to(u.pos)
-		if u.kind==2:d-=400
-		if u.kind==1:d-=210
-		if d<cost:
-			best=u.pos
-			cost=d
-	return best+Vector3.UP
+		var distance:=objective.distance_to(u.pos)
+		var score:=distance*0.17
+		if u.kind==2 or (u.kind==1 and u.spec.aa):score-=350
+		elif u.kind==1:score-=215
+		if u.aboard:score+=175
+		if u.kind==0 and u.index%4!=slot%4:score+=22
+		if u.post in _front[team]:score-=540
+		if u.post in [2,4] and plan.mode=="fields":score-=250
+		for key in claims:
+			var sep:float=u.pos.distance_to(claims[key].point)
+			if key==slot and sep<35:score-=205
+			elif key!=slot and sep<105:score+=1400
+		if score>=best:continue
+		contact=true
+		result=u.pos+u.vel*clampf(travel,0,8)
+		best=score
+	if not contact:
+		claims.erase(slot)
+		return objective+Vector3.UP
+	claims[slot]={"point":result,"until":elapsed+5.0}
+	return result+Vector3.UP
+
+func bombing_clear(team:int,slot:int,p:Vector3)->bool:
+	if not _claims[team].has(slot):return false
+	for v:Unit in _near(p,35):
+		if v.team==team and v.hp>0 and v.pos.distance_squared_to(p)<35*35:return false
+	return true
 
 func _soil(a:Vector3,b:Vector3)->Array:
 	var steps:=maxi(1,ceili(a.distance_to(b)/4))
@@ -573,6 +862,26 @@ func _soil(a:Vector3,b:Vector3)->Array:
 		last=p
 	return []
 
+func _armor_hit(u:Unit,end:Vector3,dir:Vector3,s:Dictionary,amount:float,direct:bool,combat):
+	var inv:Basis=u.motor.hull.transposed()
+	var source:="blast"
+	var ammo:="he"
+	var distance:=amount
+	if s.k=="gun" and direct:
+		source=s.get("vehicle","gun")
+		ammo=s.get("ammo_type","ap")
+		distance=end.distance_to(s.get("origin",end))
+	else:dir=end.direction_to(u.pos+Vector3.UP)
+	var r:Dictionary=u.armor.strike(inv*(end-u.pos),inv*dir,distance,source,ammo,u.motor.turret)
+	var owner:int=s.get("owner",0)
+	if direct and drivers.has(owner) and s.has("vehicle"):
+		var shooter:Unit=drivers[owner]
+		if shooter.motor==s.get("motor"):shooter.motor.replay(u,r)
+	u.motor.struck(u,dir,owner,not r.hit_parts.is_empty())
+	if u.armor.dead:
+		_damage(u,2)
+		if u.driver==0 and combat!=null:combat._event("boom",u.pos,owner)
+
 func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 	if terrain==null or minf(start.y,finish.y)>235:return false
 	if minf(start.x,finish.x)>3840 or maxf(start.x,finish.x)<-3840:return false
@@ -587,10 +896,14 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 	var direct:Unit
 	for u:Unit in _near((start+end)/2,8+0.5*start.distance_to(end)):
 		if u.hp<=0 or u.team==s.team:continue
-		var size:Vector3=SIZE[u.kind]
-		var box:=AABB(Vector3(-size.x/2,-0.1,-size.z/2),size).grow(0.12)
-		var inv:=Basis(Vector3.UP,u.heading)
-		var v=box.intersects_segment(inv*(start-u.pos),inv*(end-u.pos))
+		var inv:Basis=u.motor.hull.transposed() if u.kind==1 else Basis(Vector3.UP,u.heading)
+		var v
+		if u.kind==1:
+			v=u.armor.contact(inv*(start-u.pos),inv*(end-u.pos),0.04 if s.k=="gun" else 0.15,u.motor.turret)
+		else:
+			var size:Vector3=SIZE[u.kind]
+			var box:=AABB(Vector3(-size.x/2,-0.1,-size.z/2),size).grow(0.12)
+			v=box.intersects_segment(inv*(start-u.pos),inv*(end-u.pos))
 		if v!=null:
 			direct=u
 			end=u.pos+inv.transposed()*v
@@ -598,23 +911,32 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 	var radius:float=BLAST[k]
 	var power:float=FORCE[k]
 	var struck:=false
+	var explosive:bool=s.get("ammo_type","")=="he"
+	if s.has("vehicle"):
+		var scale:=clampf(s.caliber/75.0,0.24,1.20)
+		if explosive:
+			radius=7.6*scale
+			power=0.78*scale
+		else:power=clampf(s.caliber*0.011,0.12,1.0)
 	if k!=5:
-		for u:Unit in _near(end,radius+8):
+		var victims:Array=[direct] if k==0 and not explosive and direct!=null else _near(end,radius+8)
+		for u:Unit in victims:
 			if u.hp<=0 or u.team==s.team:continue
 			var at:=u.pos+Vector3.UP
 			var amount:=power
 			if direct!=u:
-				if k==0 or end.distance_to(at)>radius+2:continue
+				if (k==0 and not explosive) or end.distance_to(at)>radius+2:continue
 				amount*=1.0-smoothstep(0,radius+2,end.distance_to(at))
 				if not forts.first(end.lerp(at,0.05),at).is_empty():amount*=0.19
 			if u.kind==0:amount*=9.8
-			if u.kind==1 and k==0:amount*=0.39
 			if amount>0:
-				_damage(u,amount)
+				if u.kind==1:_armor_hit(u,end,start.direction_to(finish),s,amount,direct==u,combat)
+				else:_damage(u,amount)
 				struck=true
 		if not contact.is_empty() and direct==null:
 			contact[1].health-=power
 			struck=true
+			if k==0 and contact[1].health<=0:_mark(0,end)
 		if k!=0:
 			for site in forts.sites:
 				if site.health<=0 or end.distance_squared_to(site.pos)>pow(radius+20.0,2):continue
@@ -631,7 +953,7 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 			_mark(k,end,soil_hit)
 	if combat!=null:
 		if struck:combat._event("hit",end,s.get("owner",0))
-		if k!=0:combat._event("boom" if k!=5 else "splash",end,s.get("owner",0))
+		if k!=0 or explosive:combat._event("boom" if k!=5 else "splash",end,s.get("owner",0))
 	return true
 
 # Fixed roster slots preserve identity across packets and reinforcement waves.

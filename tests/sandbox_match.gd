@@ -58,7 +58,11 @@ func rules():
 		if code=="free":p.map="sea"
 		var r:=Room.new(p)
 		check(r.players.values().all(func(a):return a.f.state=="queued"),code+" empty skies")
-		check(r.join(1,0)==1 and r.players[1].f.state=="deck",code+" pilot first")
+		check(r.join(1,0)==1,code+" first seat")
+		if p.map!="sea":
+			check(r.players[1].role=="select" and r.players[1].f.state=="queued",code+" waiting for choice")
+			check(r.control(1,[0,1,r.players[1].generation,0]),code+" aircraft selected")
+		check(r.players[1].f.state=="deck",code+" pilot first")
 		r.step(DT)
 		var data:=Wire.decode(Wire.snapshot(r))
 		check(Wire.valid_world(data,r.tick,"sandbox"),code+" valid initial world")
@@ -133,6 +137,7 @@ func scramble():
 	var solo:=Room.new(Plan.defaults())
 	solo.local_only=true
 	solo.join(1,0)
+	check(solo.control(1,[0,1,solo.players[1].generation,0]),"solo aircraft selected")
 	solo.players[1].deaths=2
 	solo.players[1].f.die("test")
 	solo.step(DT)
@@ -149,7 +154,13 @@ func main():
 	g.hangar.activate(31)
 	var p:Dictionary=g.editor.plan.duplicate(true)
 	g.editor._activate("solo")
-	check(g.online.active and g.online.link.peer==null and g.online.solo_room!=null and g.mode=="flying","offline flight from editor")
+	check(g.online.active and g.online.link.peer==null and g.online.solo_room!=null and g.mode=="bay","offline vehicle bay from editor")
+	g.bay.select(0)
+	g.bay.launch()
+	for i in 9:
+		if g.mode=="flying" and g.f.state=="deck":break
+		g.online.tick(DT,0,0,0,0,false,false,false,false)
+	check(g.mode=="flying" and g.f.state=="deck","offline flight from bay")
 	g.f.brakes=false
 	for i in 670:
 		g.f.target_p=0.16 if g.f.state=="air" else 0.0

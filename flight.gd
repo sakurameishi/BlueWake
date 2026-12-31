@@ -31,6 +31,39 @@ const HOOK_FREE := 0.56
 const HOOK_DOWN := 0.42741684
 const HEALTH = {"engine":1.0, "left":1.0, "right":1.0, "tail":1.0, "gear":1.0, "hook":1.0, "fuel":1.0, "guns":1.0}
 const FULL = {"gun": 480, "rocket":8, "bomb":2, "torpedo":1}
+const VARIANTS := ["舰载战斗机","俯冲轰炸机","鱼雷攻击机"]
+# Rows use the same J-key order on the client and the authoritative server.
+# Columns are name, gun rounds, rockets, bombs and torpedoes.
+const _FIGHTER := [["混合对舰",480,8,2,1],["轻装截击",720,4,0,0],["低空雷击",480,2,0,1]]
+const _SUPPORT := [["对地支援",480,8,2,0],["低空扫射",720,8,0,0],["俯冲轰炸",600,2,2,0]]
+const _DIVE := [["俯冲轰炸",480,2,4,0],["火箭扫射",600,8,0,0],["混合支援",480,6,2,0]]
+const _ATTACK := [["低空雷击",480,2,0,1],["低空扫射",600,6,0,0],["水平轰炸",480,0,3,0]]
+const _ROLL := [1.0,0.74,0.58]
+const _PULL := [1.0,0.84,0.72]
+const _STALL_OFFSET := [0.0,1.8,3.2]
+const _DRAG := [0.0002,0.00027,0.000335]
+var variant:int=0:
+	set(value):variant=clampi(value,0,VARIANTS.size()-1)
+
+static func _store_row(model:int,loadout:int,land:bool,airfield:bool)->Array:
+	if airfield:return ["机场空战",720,4,0,0]
+	var slot:=clampi(loadout,0,2)
+	match model:
+		1:return _DIVE[slot]
+		2:return ["对地轰炸",480,2,3,0] if land and slot==0 else _ATTACK[slot]
+		_:return _SUPPORT[slot] if land else _FIGHTER[slot]
+
+static func stores(model:int,loadout:int,land:=false,airfield:=false)->Dictionary:
+	var row:=_store_row(model,loadout,land,airfield)
+	return {"gun":row[1],"rocket":row[2],"bomb":row[3],"torpedo":row[4]}
+
+static func store_name(model:int,loadout:int,land:=false,airfield:=false)->String:
+	return _store_row(model,loadout,land,airfield)[0]
+
+static func bomb_port(count:int)->Vector3:
+	var side:=-1.0 if count%2==0 else 1.0
+	return Vector3(side*3.17,-0.805,-0.674) if count>2 else Vector3(side*2.6,-0.87,-0.674)
+
 var p := Vector3.ZERO
 var vel := Vector3.ZERO
 var body := Basis.IDENTITY
@@ -149,8 +182,13 @@ func set_manual(enabled:bool)->bool:
 	pedal_bank=0
 	return true
 
+func _lift_reference(flap_amount:float)->float:
+	# One common mass and flap model for rotation, both controllers and the
+	# approach director, including the reduced loading after each release.
+	return 45.8+_STALL_OFFSET[variant]-7.4*flap_amount+1.5*ammo.torpedo+0.6*ammo.bomb+0.11*ammo.rocket
+
 func _one_g_speed()->float:
-	return (45.8-7.4*flaps+1.5*ammo.torpedo+0.6*ammo.bomb+0.11*ammo.rocket)/sqrt(0.54+0.23*(hp.left+hp.right))
+	return _lift_reference(flaps)/sqrt(0.54+0.23*(hp.left+hp.right))
 
 func _free_attitude():
 	var nose:Vector3=-track.z
@@ -186,10 +224,10 @@ func _free_clean()->float:
 	return 1.0-0.21*_store_load()-0.24*gear-0.12*flaps
 
 func _roll_authority(wing:float,response:float,clean:float)->float:
-	return (1.68 if japanese else 1.51)*wing*response*clean
+	return (1.68 if japanese else 1.51)*wing*response*clean*_ROLL[variant]
 
 func _pull_authority(response:float,clean:float)->float:
-	return 5.35*hp.tail*clean*response
+	return 5.35*hp.tail*clean*response*_PULL[variant]
 
 func progressive_pull(demand:float,held:float)->float:
 	# Start below the lift limit for the actual airframe, including stores
@@ -221,7 +259,7 @@ func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:flo
 	_travel(d,rudder)
 	# The neutral stick trims for +1g, not for holding altitude or bank.
 	var clean:=_free_clean()
-	var command:=1.0+pitch_cmd*(_pull_authority(response,clean) if pitch_cmd>0 else 4.0*tail*clean*response)
+	var command:float=1.0+pitch_cmd*(_pull_authority(response,clean) if pitch_cmd>0 else 4.0*tail*clean*response*_PULL[variant])
 	if _bow_drop:
 		# Without rotation, the wing at deck incidence cannot carry the
 		# whole aircraft. Gravity and actual remaining height set the window.
@@ -236,7 +274,7 @@ func _free_step(d:float,turn:float,rudder:float,pull:float,thrust:float,drag:flo
 	var desired:=clampf(command,-limit,limit)*(1.0-0.56*stall)
 	load_g=move_toward(load_g,desired,d*(7.5+6.5*response))
 	var roll_input:=roll_cmd*_roll_authority(wing,response,clean)+_damage_roll_rate()
-	roll_rate=move_toward(roll_rate,roll_input*(1.0-0.72*stall),d*(2.7+1.5*response)*wing)
+	roll_rate=move_toward(roll_rate,roll_input*(1.0-0.72*stall),d*(2.7+1.5*response)*wing*_ROLL[variant])
 	yaw_rate=lerpf(yaw_rate,rudder_angle/MAX_RUDDER*0.115*response,1.0-exp(-d*6.5))
 	slip=lerpf(slip,0.74*yaw_rate,1.0-exp(-d*7.0))
 	var rolled:=track*Basis(Vector3.BACK,-roll_rate*d)
@@ -305,7 +343,7 @@ func respot(home, practice := false):
 	cable = -1
 	fuel = 1
 	hp = HEALTH.duplicate()
-	ammo = RUNWAY_AMMO.duplicate() if runway else FULL.duplicate()
+	ammo = stores(variant,0,false,runway)
 	brakes = true
 	state = "deck"
 	vel = home.vel
@@ -534,13 +572,13 @@ func forward() -> Vector3:
 
 func approach_speed() -> float:
 	# Wings-level reference in the landing configuration plus a lift margin.
-	var weight:float=38.4+1.5*ammo.torpedo+0.6*ammo.bomb+0.11*ammo.rocket
+	var weight:=_lift_reference(1.0)
 	var wing_lift:float=0.54+0.23*(hp.left+hp.right)
 	return clampf(1.18*weight/sqrt(wing_lift),51.0,61.0)
 
 func stall_speed() -> float:
 	if manual_flight: return _one_g_speed()*sqrt(maxf(0.15,absf(load_g)/(0.62 if load_g<0 else 1.0)))
-	return (45.8 - 7.4*flaps + 1.5*ammo.torpedo + 0.6*ammo.bomb + 0.11*ammo.rocket) / sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
+	return _lift_reference(flaps)/sqrt(maxf(0.2,cos(bank)) * (0.54+0.23*(hp.left+hp.right)))
 
 func rotation_speed()->float:
 	# Airspeed, including carrier headwind. A deck-edge drop must use the
@@ -670,7 +708,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 	rpm = move_toward(rpm, (0.12+0.88*power)*avail,d*1.32)
 	fuel = maxf(0,fuel - d*(rpm*0.00061 + (1-hp.fuel)*0.005))
 	var thrust:float = (8.6-0.024*speed)*power*avail
-	var drag:float = 0.0002*speed*speed + 0.40 + (0.47*gear + 0.77*flaps + 0.21*ammo.torpedo + 0.082*ammo.bomb + 0.012*ammo.rocket)*(speed/60.0) + (2-hp.left-hp.right)*1.7
+	var drag:float = _DRAG[variant]*speed*speed + 0.40 + (0.47*gear + 0.77*flaps + 0.21*ammo.torpedo + 0.082*ammo.bomb + 0.012*ammo.rocket)*(speed/60.0) + (2-hp.left-hp.right)*1.7
 	if state != "air":
 		# Allow a control check with wheel brakes on. Deck travel remains
 		# aligned with the runway, with no fictitious yaw at a standstill.
@@ -770,7 +808,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		var load_fraction:=_store_load()
 		var wing:=_wing_control()
 		var control:float=clampf((speed-28)/49,0.34,1.0)*clampf(1.0-(speed-108)*0.0046,0.55,1.0)
-		var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)
+		var response:float=control*wing*(1.0-0.19*load_fraction-0.05*fuel)*(1.08 if japanese else 1.0)*_ROLL[variant]
 		var lim := lerpf(0.46,1.22-0.06*load_fraction,clampf((speed-42)/41,0,1))
 		# Reserve some lift for the wing loading at this bank angle.
 		var vs_level := stall_speed()*sqrt(maxf(0.2,cos(bank)))
@@ -779,7 +817,7 @@ func step(d: float, home, throttle: float, turn: float, rudder: float, dive: flo
 		stall = clampf((stall_speed()-speed)/11.0,0,1)
 		_move_surfaces(d,roll_demand,(target_p-pitch)*4.0)
 		# Elevator authority and acceleration remain bounded, even with high input gain.
-		var max_pitch:=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)
+		var max_pitch:float=clampf(29.5/maxf(45,speed),0.14,0.37)*(1.0-0.13*load_fraction)*_PULL[variant]
 		var command:float=clampf((target_p-pitch)*2.15,-0.86*max_pitch,max_pitch)*hp.tail
 		if _bow_drop: command=minf(command,-0.65*9.81/maxf(speed,12.0))
 		pitch_rate=move_toward(pitch_rate,command*(1.0-0.85*stall)-stall*0.51-(1-hp.tail)*0.043,d*(0.42+0.43*control))

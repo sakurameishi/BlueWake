@@ -27,7 +27,7 @@ func hud(u):
 	u.txt(385,56,"%02d:%02d"%[int(seconds/60.0),seconds%60],17,u.IVORY,u.digits,2)
 	u.fit(50,89,340,_objective(),18,u.IVORY,u.bold)
 	var lives:int=p.teams[n.team].lives
-	var text:="架次 %s    击落 %d"%["不限" if not lives else "%d/%d"%[maxi(0,lives-n.local.d),lives],n.local.k]
+	var text:="出击 %s    击毁 %d"%["不限" if not lives else "%d/%d"%[maxi(0,lives-n.local.d),lives],n.local.k]
 	var key:String=n.g.keys.hint("chart")
 	if key!="未绑定":text+="    "+key+" 战况"
 	u.fit(50,120,335,text,15,u.DIM)
@@ -71,11 +71,16 @@ func board(u,ended:bool):
 				u.txt(x,y,"%02d      空席"%(i+1),16,u.DIM)
 				continue
 			u.txt(x,y,"%02d      %s"%( [i+1,"本机" if int(a.id)==n.link.slot else "玩家"] ),16,u.IVORY)
-			u.txt(x+121,y,n.LABELS.get(a.s,""),16,u.DIM)
+			var role:String=a.get("role","air")
+			var status:String=n.LABELS.get(a.s,"")
+			if role=="air" and a.s in ["deck","air"]:status=preload("res://flight.gd").VARIANTS[int(a.get("variant",0))]
+			if role=="select":status="选择载具"
+			if role=="vehicle":status="车辆损失" if a.car.dead else preload("res://armor.gd").TYPES[a.car.type].label
+			u.fit(x+121,y,106,status,16,u.DIM)
 			u.txt(x+238,y,"击落 %d     损失 %d"%[a.k,a.d],16,u.IVORY)
 		if n.ground!=null:
 			var units:Array=n.ground.strength[side]
-			u.txt(x,395,"步兵 %d    坦克 %d    高射炮 %d"%[units[0],units[1],units[2]],17,ink)
+			u.txt(x,395,"步兵 %d    装甲 %d    固定高炮 %d"%[units[0],units[1],units[2]],17,ink)
 	u.line(242,416,1195,416,u.DIM)
 	if n.ground!=null:
 		for i in 9:

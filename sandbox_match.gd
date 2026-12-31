@@ -3,6 +3,7 @@ extends "res://net_match.gd"
 const Plan=preload("res://sandbox_plan.gd")
 const TerrainWar=preload("res://sandbox_ground.gd")
 const Theatre=preload("res://theatre.gd")
+const Armor=preload("res://armor.gd")
 const HOLD:=45.0
 var plan:Dictionary
 var ground
@@ -37,13 +38,15 @@ func _init(config:Dictionary):
 func _seat(id:int,side:int,index:int,peer:int,bomber:bool)->Dictionary:
 	var f=Flight.new()
 	f.japanese=side==1
+	f.variant=1 if bomber else 0
 	f.state="queued"
 	f.p=combat.ships[side].pos+Vector3.UP*60
 	var a:={"id":id,"team":side,"slot":index,"bot":peer==0,"peer":peer,
 		"f":f,"kills":0,"deaths":0,"shoot":false,"drop":false,"attacker":0,
 		"weapon":"rocket","loadout":1 if id>8 and not bomber else 0,"seq":-1,"wait":0.0,
 		"age":0.0,"input":[],"quiet":0.0,"generation":round_id*10000,"ticket":0,
-		"base":side,"bomber":bomber,"due":1.0+10.0*index,"climb":0.0,"spent":false}
+		"base":side,"bomber":bomber,"due":1.0+10.0*index,"climb":0.0,"spent":false,
+		"role":"select" if peer!=0 and ground!=null else "air"}
 	combat.reset_pilot(a)
 	return a
 
@@ -118,11 +121,72 @@ func leave(peer:int):
 		var a:Dictionary=players[id]
 		if a.peer!=peer:continue
 		combat.clear_owner(id,players)
+		if a.role=="vehicle":ground.remove_driver(id)
+		a.role="air"
 		a.peer=0
 		a.bot=true
 		a.f.state="queued"
 		a.generation+=1
 		return
+
+# A human owns one seat for the whole round. A selecting player or a driver
+# keeps an inactive airframe so aircraft, targets and ordnance retain their IDs.
+func _select(a:Dictionary):
+	if a.role=="vehicle":ground.remove_driver(a.id)
+	_queue(a)
+	a.role="select"
+	a.generation+=1
+	a.quiet=0.0
+	combat.reset_pilot(a)
+
+func _choose(a:Dictionary,choice:int)->bool:
+	if choice==-2:
+		if a.role!="vehicle" or not ground.driver_state(a.id).get("ready",false):return false
+		_select(a)
+		return true
+	if a.role!="select":return false
+	if choice in [0,5,6]:
+		if _carrier(a.team)<0:return false
+		a.f.variant=0 if choice==0 else choice-4
+		a.loadout=0
+		_load(a)
+		a.role="air"
+		_queue(a)
+		a.due=elapsed
+		_launch()
+		# _spawn handles a free deck. Invalidate the menu generation even
+		# when this pilot must queue behind an earlier departure.
+		if a.f.state=="queued":a.generation+=1
+	else:
+		var vehicle:String=Armor.ROSTERS[a.team][choice-1]
+		if not ground.deploy_driver(a,vehicle):return false
+		a.role="vehicle"
+		a.generation+=1
+		a.input=[]
+		a.quiet=0.0
+		combat.reset_pilot(a)
+	return true
+
+func control(id:int,c:Array)->bool:
+	if ground==null:return super.control(id,c)
+	if id<1 or id>8:return false
+	var a:Dictionary=players[id]
+	if a.bot:return false
+	if c.size() in [21,22,23]:return a.role=="air" and super.control(id,c)
+	if not Wire.valid_vehicle_control(c,a.team) or int(c[1])<=a.seq or int(c[2])!=a.generation:return false
+	# Menu heartbeats keep the peer connected but must never extend the
+	# last steering or firing command after the driving stream is lost.
+	var heartbeat:bool=c.size()==4 and c[3]==-1
+	if not heartbeat:
+		if a.spent or a.f.state=="dead" or winner>=0:return false
+		if c.size()==4:
+			if not _choose(a,int(c[3])):return false
+		else:
+			if a.role!="vehicle":return false
+			a.input=c
+			a.quiet=0.0
+	a.seq=int(c[1])
+	return true
 
 func _carrier(team:int)->int:
 	for i in combat.ships.size():
@@ -160,7 +224,10 @@ func _lane(a:Dictionary)->int:
 func _launch():
 	var queue:=[]
 	for a in players.values():
-		if a.f.state!="queued" or a.spent or a.due>elapsed or (a.id<=8 and a.bot):continue
+		if a.role!="air" or a.f.state!="queued" or a.spent or a.due>elapsed or (a.id<=8 and a.bot):continue
+		if ground!=null and not a.bot and _carrier(a.team)<0:
+			_select(a)
+			continue
 		queue.append(a)
 	queue.sort_custom(func(a,b):return a.ticket<b.ticket if a.bot==b.bot else not a.bot)
 	for a in queue:
@@ -171,6 +238,11 @@ func _launch():
 
 func _spawn(a:Dictionary):
 	var f=a.f
+	# NetMatch also invokes _spawn after a completed arrest and service.
+	# A real launch always arrives here from queued, never from deck.
+	if ground!=null and not a.bot and f.state=="deck" and f.recoveries>0:
+		_select(a)
+		return
 	var strip:bool=a.base<0
 	var base=strips[-1-a.base] if strip else combat.ships[a.base]
 	f.use_strip(base if strip else null)
@@ -255,6 +327,9 @@ func step(d:float):
 		return
 	elapsed+=d
 	if ground!=null:
+		for id in range(1,9):
+			var a:Dictionary=players[id]
+			if a.role=="vehicle":a.quiet+=d
 		ground.step(d,players,combat)
 		for s in combat.ships:
 			if s.kind=="carrier":s.vel=Vector3.ZERO
@@ -267,8 +342,9 @@ func step(d:float):
 		if f.state=="dead":
 			if a.wait<=0:continue
 			a.wait=maxf(0,a.wait-d)
-			if a.wait<=0:
+			if a.wait<=0.00001:
 				if a.bot:_retire(a,true)
+				elif ground!=null:_select(a)
 				else:
 					_queue(a)
 					a.due=elapsed
@@ -282,7 +358,7 @@ func step(d:float):
 		if not a.bot:
 			if f.state=="deck" and f.brakes and a.age>25.0:
 				for waiting in players.values():
-					if waiting.team!=a.team or waiting.spent or waiting.f.state!="queued" or (waiting.id<=8 and waiting.bot) or waiting.due>elapsed:continue
+					if waiting.role!="air" or waiting.team!=a.team or waiting.spent or waiting.f.state!="queued" or (waiting.id<=8 and waiting.bot) or waiting.due>elapsed:continue
 					_queue(a)
 					a.due=elapsed+2.5
 					break
@@ -291,6 +367,11 @@ func step(d:float):
 	combat.step(d,players)
 	for a in players.values():
 		var f=a.f
+		if a.role=="vehicle" and f.state!="dead":
+			var driver=ground.drivers[a.id]
+			if driver.hp<=0:
+				f.p=driver.pos
+				f.die("战车被击毁")
 		if a.bot and a.bot_return and f.state=="air":
 			_retire(a,false)
 			continue
@@ -299,7 +380,7 @@ func step(d:float):
 		a.wait=RESPAWN
 		a.shoot=false
 		a.drop=false
-		combat._event("splash" if f.p.y<2 else "boom",f.p,a.id)
+		combat._event("splash" if f.p.y<2 and a.role!="vehicle" else "boom",f.p,a.id)
 		if players.has(a.attacker) and players[a.attacker].team!=a.team:
 			var killer:Dictionary=players[a.attacker]
 			killer.kills+=1

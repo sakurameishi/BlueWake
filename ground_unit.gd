@@ -63,8 +63,7 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 	route_side=1.0 if serial%2 else -1.0
 	label={"tank":"中型坦克","aa":"双联高炮","rifle":"步兵","landing":"登陆艇"}[kind]
 	var size:Vector3=SIZE[kind]
-	# The network sandbox passes no vehicle identifier. It still owns its
-	# visual replicas and never starts a second local damage simulation.
+	# A sandbox replica uses the same geometry but receives damage from its host.
 	if kind=="tank" and not vehicle_id.is_empty():
 		vehicle=vehicle_id
 		armor=Armor.new(vehicle)
@@ -172,13 +171,9 @@ func pose(terrain,d:float):
 	pos.y=maxf(0.0,terrain.height_at(pos))
 	var basis:=Basis(Vector3.UP,-heading)
 	if kind in ["tank","aa"]:
-		var half_z:float=spec.size.z*0.32 if armor!=null else 1.84
-		var half_x:float=spec.size.x*0.38 if armor!=null else 1.04
-		var fore:Vector3=-basis.z*half_z
-		var side:Vector3=basis.x*half_x
-		var tilt:=atan2(terrain.height_at(pos+fore)-terrain.height_at(pos-fore),half_z*2.0)
-		var roll:=atan2(terrain.height_at(pos+side)-terrain.height_at(pos-side),half_x*2.0)
-		basis=basis*Basis(Vector3.RIGHT,clampf(tilt,-0.5,0.5))*Basis(Vector3.BACK,clampf(roll,-0.4,0.4))
+		var size:Vector3=spec.size if armor!=null else Vector3(1.04/0.38,0,1.84/0.32)
+		var half_x:float=size.x*0.38
+		basis=Armor.slope(terrain,pos,heading,size)
 		if armor!=null and d>0.0:
 			var travel:=vel.dot(-basis.z)*d
 			var turning:=wrapf(heading-_last_angle,-PI,PI)*half_x

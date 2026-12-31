@@ -1,6 +1,7 @@
 extends RefCounted
 ## Render replica only. The host owns movement, fire, captures and casualties.
 const Terrain=preload("res://island.gd")
+const Plan=preload("res://sandbox_plan.gd")
 const Ground=preload("res://sandbox_ground.gd")
 const Theatre=preload("res://theatre.gd")
 const Layout=preload("res://island_layout.gd")
@@ -21,6 +22,9 @@ var strength:=[[0,0,0],[0,0,0]]
 var repairs:=[0,0]
 var units:=[]
 var models=Models.new()
+var drivers:={}
+var _drive_targets:={}
+var _plan:Dictionary
 var _boats:=[]
 var _boat_yaw:=0.0
 var _event_id:=0
@@ -32,6 +36,7 @@ var _new:=true
 
 func _init(game,plan:Dictionary):
 	g=game
+	_plan=plan
 	code=plan.map
 	if code=="sea":return
 	terrain=Terrain.new()
@@ -91,6 +96,7 @@ func _update_units(rows:Array):
 	while units.size()>rows.size():
 		units.pop_back().model.queue_free()
 		_targets.pop_back()
+	var vehicles:=[0,0]
 	for i in rows.size():
 		var bits:=int(rows[i])
 		var team:=(bits>>32)&1
@@ -104,6 +110,10 @@ func _update_units(rows:Array):
 		var aim:=((bits>>42)&63)*TAU/64.0
 		var high:=bool((bits>>51)&1)
 		var k:String=Ground.KINDS[kind]
+		var vehicle:=""
+		if k=="tank":
+			vehicle=Plan.vehicle(_plan,team,vehicles[team])
+			vehicles[team]+=1
 		if not dead:strength[team][kind]+=1
 		var u=units[i] if i<units.size() else null
 		if u!=null and ((u.dead and not dead) or u.kind!=k or u.us!=(team==0)):
@@ -111,7 +121,7 @@ func _update_units(rows:Array):
 			u=null
 		if u==null:
 			u=Unit.new()
-			u.setup(g.world,models,k,team==0,(team==1)==g.japanese,p,yaw,i,mg)
+			u.setup(g.world,models,k,team==0,(team==1)==g.japanese,p,yaw,i,mg,vehicle)
 			if i==units.size():
 				units.append(u)
 				_targets.append({})
@@ -121,13 +131,23 @@ func _update_units(rows:Array):
 			if not u.dead:
 				u.pos=p
 				u.pose(terrain,0)
-				u.hurt(2,p,models)
+				if u.armor!=null:u.destroy(models)
+				else:u.hurt(2,p,models)
 				if k!="rifle" and not _new and g.fx!=null:g.fx.explode(p,4.8,false,true)
 			continue
 		var flash:=bool((bits>>50)&1)
 		_targets[i]={"p":p,"yaw":aim if flash and k=="rifle" else yaw,"aim":aim,
 			"pitch":0.64 if high else 0.095,"aboard":aboard}
-		if (k=="aa" or mg) and flash and not _new and g.fx!=null:g.fx.flash(u.barrel(),1.0)
+		if flash and not _new:
+			if k=="tank":
+				# AI vehicles fire through the ballistic simulation, outside
+				# the infantry tracer stream and human seat event stream.
+				var heavy:bool=u.spec.caliber>=35.0
+				u.recoil=1.0 if heavy else 0.19
+				var muzzle:Vector3=u.barrel()
+				if g.fx!=null:g.fx.flash(muzzle,2.8 if heavy else 0.95)
+				if g.sound!=null:g.sound.at("light" if heavy else "aa",muzzle,0.6)
+			elif (k=="aa" or mg) and g.fx!=null:g.fx.flash(u.barrel(),1.0)
 
 func _update_boats(rows:Array):
 	while _boats.size()>rows.size():_boats.pop_back().model.queue_free()
@@ -160,6 +180,7 @@ func _tracer(a:int,b:int):
 
 func step(d:float):
 	if terrain==null:return
+	_step_drivers(d)
 	forts.step(d)
 	forts.secondary.clear()
 	for b in _boats:
@@ -177,7 +198,8 @@ func step(d:float):
 		var to:Dictionary=_targets[i]
 		u.heading=rotate_toward(u.heading,to.yaw,d*4.8)
 		var before:Vector3=u.pos
-		u.pos=u.pos.move_toward(to.p,d*(7.2 if to.aboard else (11.2 if u.kind=="tank" else 5.6)))
+		var pace:float=7.2 if to.aboard else (u.spec.speed+0.8 if u.kind=="tank" else 5.6)
+		u.pos=u.pos.move_toward(to.p,d*pace)
 		u.vel=(u.pos-before)/maxf(d,0.0001)
 		if to.aboard:u.model.transform=Transform3D(Basis(Vector3.UP,-u.heading),u.pos)
 		else:u.pose(terrain,d)
@@ -192,3 +214,92 @@ func step(d:float):
 			if t.tank:g.fx.earth_hit(t.node.position,1.7,code=="iwo")
 			t.node.queue_free()
 			_trails.remove_at(i)
+
+# The compressed AI stream stays unchanged. Human vehicles have their own
+# authoritative snapshots, including precise gun angles and the seat generation.
+func apply_drivers(rows:Array):
+	for row in rows:
+		var id:=int(row.id)
+		if id>8:break
+		var prev:Dictionary=_drive_targets.get(id,{})
+		var car:Dictionary=row.get("car",{})
+		var u=drivers.get(id)
+		if u!=null and (car.is_empty() or prev.gen!=row.gen or u.vehicle!=car.type):
+			u.model.hide()
+			u.model.queue_free()
+			drivers.erase(id)
+			_drive_targets.erase(id)
+			u=null
+		if car.is_empty():continue
+		var at:=Vector3(car.p[0],car.p[1],car.p[2])*0.01
+		var angle:float=car.h*0.0001
+		if u==null:
+			u=Unit.new()
+			u.setup(g.world,models,"tank",row.team==0,(row.team==1)==g.japanese,at,angle,1000+id,false,car.type)
+			u.pose(terrain,0.0)
+			u.mount.rotation.y=car.t*0.0001
+			u.gun.rotation.x=car.b*0.0001
+			drivers[id]=u
+		elif car.shots>prev.shots:
+			u.recoil=1.0
+		_drive_targets[id]={"gen":row.gen,"p":at,"h":angle,"t":car.t*0.0001,"b":car.b*0.0001,
+			"shots":car.shots,"speed":car.speed*0.01,"age":0.0}
+		u.reload=car.reload*0.001
+		u.repairing=car.fix
+		u.armor.repair=car.repair*0.001
+		u.armor.fire=car.fire*0.001
+		var i:=0
+		for k in ["left","right","engine","turret","breech","ammo"]:
+			u.armor.parts[k]=car.parts[i]*0.001
+			i+=1
+		i=0
+		for k in u.armor.crew:
+			u.armor.crew[k]=(int(car.crew)>>i)&1
+			i+=1
+		u.sync_armor()
+		if car.dead and not u.dead:
+			u.armor.dead=true
+			u.destroy(models)
+
+func _step_drivers(d:float):
+	for id in drivers:
+		var u=drivers[id]
+		if not u.dead:
+			var to:Dictionary=_drive_targets[id]
+			to.age+=d
+			var v:Vector3=Vector3(sin(to.h),0,-cos(to.h))*to.speed
+			var at:Vector3=to.p+v*minf(to.age,0.075)
+			var factor:=minf(1.0,22*d)
+			if at.distance_squared_to(u.pos)>16.0:factor=1
+			u.pos=u.pos.lerp(at,factor)
+			u.vel=v
+			u.heading=lerp_angle(u.heading,to.h,factor)
+			u.mount.rotation.y=lerp_angle(u.mount.rotation.y,to.t,factor)
+			u.gun.rotation.x=lerpf(u.gun.rotation.x,to.b,factor)
+			u.pose(terrain,d)
+		elif u.burn_time>0:u.burn_time-=d
+		if (u.burn_time>0 or (not u.dead and u.armor.fire>0)) and g.fx!=null:
+			u.smoke_time-=d
+			if u.smoke_time<=0:
+				u.smoke_time=0.24
+				g.fx.smoke(u.pos+Vector3.UP*1.7,2.1,true)
+
+# Camera clipping and range observation only. The server resolves live rounds.
+func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true,ignore_serial:=-1)->Array:
+	var result:Array=terrain.trace(a,b,pad)
+	var end:Vector3=b if result.is_empty() else result[0]
+	var wall:Array=forts.trace(a,end,pad)
+	if not wall.is_empty():
+		result=wall
+		end=wall[0]
+	if not with_units:return result
+	var bounds:=AABB(a,Vector3.ZERO).expand(end).grow(pad+7.0)
+	var best:=a.distance_squared_to(end)+0.01
+	for group in [units,drivers.values()]:
+		for u in group:
+			if u.dead or u.serial==ignore_serial or not bounds.has_point(u.pos):continue
+			var hit=u.contact(a,end,pad)
+			if hit!=null and hit.distance_squared_to(a)<best:
+				result=[hit,u]
+				best=hit.distance_squared_to(a)
+	return result

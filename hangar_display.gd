@@ -321,7 +321,7 @@ func _brief():
 		var stars:int=g.records.get(g.record_id(code),0)
 		if stars>0:u.insignia(185,522,stars,10.0,PALE)
 		else:u.txt(177,528,"暂无",17,PALE,u.regular)
-		if not training:u.txt(508,528,"32 分钟    /    3 次出击" if land else "3 架飞机",17,PALE,u.regular,2)
+		if not training:u.txt(508,528,("32 分钟    /    " if land else "")+("不限出击" if g.sortie_limit==0 else "%d 次出击"%g.sortie_limit),17,PALE,u.regular,2)
 	var r:=rect(28)
 	if _hot(28):_band(r)
 	else:u.draw_rect(r,LINE,false,1.5)

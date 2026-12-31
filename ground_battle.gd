@@ -162,6 +162,9 @@ func _armour_hit(u,p:Vector3,kind:String,team:int,damage:float,direct:bool,shot:
 		source="chi_ha" if u.us else "sherman"
 	var yaw:float=u.mount.rotation.y
 	var result:Dictionary=u.impact(p,dir,distance,source,ammo)
+	if u==driver and g.armor!=null:
+		g.armor.hit_bearing=atan2(-dir.x,dir.z)
+		g.armor._touch=0.55
 	if team==0 and direct and shot.has("vehicle") and not u.friendly and result.has("entry"):
 		_replay_serial+=1
 		last_armor=result.duplicate()

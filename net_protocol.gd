@@ -1,7 +1,8 @@
 extends RefCounted
-const VERSION:=3
+const VERSION:=4
 const Plan=preload("res://sandbox_plan.gd")
 const Ground=preload("res://sandbox_ground.gd")
+const Armor=preload("res://armor.gd")
 const PORT:=27888
 const SLOTS:=4
 const WEAPONS:=["rocket","bomb","torpedo"]
@@ -69,16 +70,30 @@ func receive(part:PackedByteArray,now:int,last_tick:int,kind:String)->Dictionary
 static func integer(value,low:int,high:int)->bool:
 	return (value is int or value is float) and is_finite(value) and value>=low and value<=high and value==int(value)
 
-# A v3 control carries only the mode request in addition to the existing
-# stick axes. Older 21-field controllers continue to request assisted flight.
+# Legacy 21/22-field commands do not request an aircraft change. The last
+# two fields in a full command are direct flight and the desired variant.
 static func valid_control(c:Array)->bool:
-	if c.size()!=21 and c.size()!=22: return false
+	if c.size() not in [21,22,23]: return false
 	if not integer(c[0],0,0) or not integer(c[1],0,2147483647) or not integer(c[2],0,2147483647): return false
-	if c.size()==22 and not integer(c[21],0,1): return false
+	if c.size()>=22 and not integer(c[21],0,1): return false
+	if c.size()==23 and not integer(c[22],0,2):return false
 	for i in range(3,21):
 		var v=c[i]
 		if typeof(v) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(v)) or absf(float(v))>2147483647: return false
 	return true
+
+# A seat command carries intent only. The server owns model choice by faction,
+# position, armor, reload, supply eligibility and the hit report.
+static func valid_vehicle_control(c:Array,side:int)->bool:
+	if side not in [0,1] or c.size() not in [4,12]:return false
+	if not integer(c[0],0,0) or not integer(c[1],0,2147483647) or not integer(c[2],0,2147483647):return false
+	if c.size()==4:return integer(c[3],-2,Armor.ROSTERS[side].size()) or integer(c[3],5,6)
+	for i in range(3,7):
+		if typeof(c[i]) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(c[i])):return false
+	if absf(c[3])>1.0 or absf(c[4])>1.0 or absf(c[5])>PI+0.000001 or c[6]<-0.4 or c[6]>1.5:return false
+	for i in range(7,11):
+		if not integer(c[i],0,1):return false
+	return integer(c[11],0,2)
 
 static func _row(row,count:int,low:int,high:int)->bool:
 	if not row is Array or row.size()!=count: return false
@@ -88,6 +103,45 @@ static func _row(row,count:int,low:int,high:int)->bool:
 
 static func _point(row)->bool:
 	return _row(row,3,-100000000,100000000)
+
+static func _valid_replay(r)->bool:
+	if not r is Dictionary:return false
+	if r.is_empty():return true
+	if not r.get("id") is String or not Armor.TYPES.has(r.id) or not integer(r.get("serial"),1,2147483647):return false
+	if not integer(r.get("yaw"),-31416,31416) or not integer(r.get("thickness"),0,2000) or not integer(r.get("penetration"),0,165):return false
+	if not r.get("face") is String or r.face.length()>8 or not r.get("note") is String or r.note.length()>100:return false
+	if not r.get("penetrated") is bool or not r.get("killed") is bool:return false
+	if not r.get("hit_parts") is Array or r.hit_parts.size()>11:return false
+	for part in r.hit_parts:
+		if not part is String or part not in Armor.NAMES.values():return false
+	if not r.get("fragments") is Array or r.fragments.size()>7:return false
+	for fragment in r.fragments:
+		if not _row(fragment,3,-5000,5000):return false
+	for key in ["entry","exit","spall_origin"]:
+		if not _row(r.get(key),3,-5000,5000):return false
+	return _row(r.get("direction"),3,-100,100)
+
+static func _valid_seat(a:Dictionary,side:int)->bool:
+	if not a.get("role") is String or not a.get("car") is Dictionary:return false
+	if a.role=="select":return a.s=="queued" and a.car.is_empty()
+	if a.role=="air":return a.car.is_empty()
+	if a.role!="vehicle" or a.s not in ["queued","dead"]:return false
+	var c:Dictionary=a.car
+	if not c.get("type") is String or c.type not in Armor.ROSTERS[side]:return false
+	if not c.get("dead") is bool or c.dead!=(a.s=="dead") or not c.get("fix") is bool or not c.get("ready") is bool:return false
+	if not _point(c.get("p")) or not _row(c.get("parts"),6,0,1000):return false
+	if not integer(c.get("crew"),0,(1<<int(Armor.TYPES[c.type].crew))-1):return false
+	if not integer(c.get("speed"),-2000,2000) or not integer(c.get("b"),-1800,14700):return false
+	for angle in ["h","t","bearing"]:
+		if not integer(c.get(angle),-31416,31416):return false
+	if not integer(c.get("fire"),0,12000) or not integer(c.get("repair"),0,1000) or not integer(c.get("supply"),0,7000):return false
+	if not integer(c.get("reload"),0,30000) or not integer(c.get("cycle"),1,30000):return false
+	if not integer(c.get("shots"),0,2147483647) or not integer(c.get("hit"),0,2147483647):return false
+	if not _row(c.get("store"),3,0,3200) or not integer(c.get("shell"),0,2):return false
+	var ammo:=Armor.loadout(c.type)
+	if ammo.has("ap")== (int(c.shell)==2):return false
+	if c.store[0]>ammo.get("ap",0) or c.store[1]>ammo.get("he",0) or c.store[2]>ammo.get("mg",0):return false
+	return _valid_replay(c.get("report"))
 
 static func _rotation(row)->bool:
 	if not _row(row,4,-10000,10000): return false
@@ -132,6 +186,9 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		var a=state.planes[i]
 		if not a is Dictionary or not integer(a.get("id"),i+1,i+1) or not a.get("s") is String or a.s not in PLANE_STATES: return false
 		if not a.get("bot") is bool or not a.get("hot") is bool or not a.get("br") is bool: return false
+		if custom and p.map!="sea" and i<8 and not a.bot:
+			if not _valid_seat(a,i>>2):return false
+		elif a.has("role") or a.has("car"):return false
 		if not a.get("manual") is bool: return false
 		if a.manual:
 			if a.s!="air" or not _rotation(a.get("q")): return false
@@ -139,7 +196,10 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		if not _row(a.get("rates"),4,-100000,100000) or not _row(a.get("cmd"),2,-1000,1000): return false
 		if not integer(a.get("ng"),-10000,10000) or not integer(a.get("stall"),0,1000) or not integer(a.get("spd"),0,100000): return false
 		if not _point(a.get("p")) or not _point(a.get("v")): return false
-		if not _row(a.get("a"),4,0,1000) or not _row(a.get("hp"),GEAR.size(),0,1000): return false
+		if not integer(a.get("variant"),0,2):return false
+		if not _row(a.get("a"),4,0,720) or not _row(a.get("hp"),GEAR.size(),0,1000): return false
+		if a.a[1]>8 or a.a[2]>4 or a.a[3]>1:return false
+		if kind=="air" and (a.a[2]>0 or a.a[3]>0):return false
 		if not integer(a.get("c"),-1,4) or not integer(a.get("load"),0,2): return false
 		for field in ["k","d","gen","land"]:
 			if not integer(a.get(field),0,2147483647): return false
@@ -232,7 +292,7 @@ static func aircraft(a:Dictionary)->Dictionary:
 		"fuel":roundi(f.fuel*10000),"heat":roundi(a.get("heat",0.0)*100),
 		"hot":a.get("overheated",false),"w":roundi((f.timer if f.state=="service" else a.wait)*1000),
 		"n":a.seq,"gen":a.generation,"br":f.brakes,"yaw":roundi(f.rudder_angle*1000),
-		"load":a.loadout,"power":roundi(f.power*1000),"land":f.recoveries,
+		"load":a.loadout,"variant":f.variant,"power":roundi(f.power*1000),"land":f.recoveries,
 		"manual":f.state=="air" and f.manual_flight,
 		"rates":[roundi(f.roll_rate*10000),roundi(f.pitch_rate*10000),roundi(f.yaw_rate*10000),roundi(f.slip*10000)],
 		"cmd":[roundi(f.roll_cmd*1000),roundi(f.pitch_cmd*1000)],
@@ -250,7 +310,12 @@ static func frame_data(room)->Dictionary:
 	var ships:=[]
 	var shots:=[]
 	var events:=[]
-	for a in room.players.values(): planes.append(aircraft(a))
+	for a in room.players.values():
+		var row:=aircraft(a)
+		if room.kind=="sandbox" and room.ground!=null and not a.bot:
+			row.role=a.role
+			row.car=room.ground.driver_state(a.id) if a.role=="vehicle" else {}
+		planes.append(row)
 	for s in room.combat.ships:
 		ships.append({"k":s.kind,"team":s.team,"p":xyz(s.pos),"v":xyz(s.vel),"sink":s.sinking,
 			"hp":roundi(s.hp*1000),"parts":meters(s.parts,PARTS),"target":xyz(s.target),

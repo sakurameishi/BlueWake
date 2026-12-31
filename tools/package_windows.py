@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.18.1-test.1")
+    cli.add_argument("--version", default="0.19.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -79,7 +79,8 @@ def main():
         manual = "\n".join(row.strip("| ") if row.startswith("|") else row
                            for row in manual.splitlines())
         write_txt(source / "飞行手册.txt", manual)
-        files = ["BlueWake.exe", "BlueWake.pck", "Godot-LICENSE.txt", "先读我.txt", "飞行手册.txt"]
+        shutil.copyfile(PROJECT / "battle.ini", source / "battle.ini")
+        files = ["battle.ini", "BlueWake.exe", "BlueWake.pck", "Godot-LICENSE.txt", "先读我.txt", "飞行手册.txt"]
         with zipfile.ZipFile(work / name, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for item in files:
                 z.write(source / item, f"BlueWake/{item}")
@@ -113,7 +114,8 @@ def main():
                               ("optical_impact", "OPTICAL IMPACT "), ("cockpit_optics", "COCKPIT OPTICS "),
                               ("weapon_migration", "WEAPON MIGRATION "), ("weapon_input", "WEAPON INPUT "),
                               ("manual_launch", "MANUAL LAUNCH "), ("landing_assist", "LANDING ASSIST "),
-                              ("net_approach", "NET APPROACH "), ("ship_detail", "MODELS "),
+                              ("aircraft_models", "AIRCRAFT MODELS "), ("aircraft_physics", "AIRCRAFT PHYSICS "),
+                              ("aircraft_selection", "AIRCRAFT SELECTION "), ("net_approach", "NET APPROACH "), ("ship_detail", "MODELS "),
                               ("fortifications", "FORTIFICATIONS "), ("land", "LAND "),
                               ("theatre_layout", "THEATRE LAYOUT "), ("island_scale", "ISLAND SCALE "), ("island_airfield", "ISLAND AIRFIELD "),
                               ("island_aa", "ISLAND AA "), ("aa_tracers", "AA TRACERS "), ("field_aa", "FIELD AA "), ("air_support", "AIR SUPPORT "),
@@ -122,6 +124,8 @@ def main():
                               ("runway", "RUNWAY "), ("net_combat", "NET COMBAT "),
                               ("sandbox_editor", "SANDBOX EDITOR "), ("sandbox_ground", "SANDBOX GROUND "),
                               ("sandbox_match", "SANDBOX MATCH "),
+                              ("sandbox_motors", "SANDBOX MOTORS "), ("sandbox_seats", "SANDBOX SEATS "),
+                              ("vehicle_instruments", "VEHICLE INSTRUMENTS "), ("battle_rules", "BATTLE RULES "),
                               ("net_match", "NET MATCH "), ("net_fragments", "NET FRAGMENTS ")]
 
         def verify_suite(suite, marker, *case):

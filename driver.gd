@@ -1,6 +1,6 @@
 extends RefCounted
-# Solo island battles only. The pilot remains the shared listener and credit
-# holder, never an extra target or a second simulated vehicle.
+# Sandbox and campaign use the same input mapping, optics and HUD.
+const Armor=preload("res://armor.gd")
 const Display=preload("res://vehicle_hud.gd")
 var g
 var l
@@ -30,6 +30,8 @@ var _ray_time:=0.0
 var _base:Vector3
 var _throttle:=0.0
 var _touch:=0.0
+var hit_bearing:=0.0
+var exchange_ready:=false
 var _previous_parts:Dictionary={}
 var _shots:=0
 var _turret_aim:Vector3
@@ -89,13 +91,8 @@ func deploy(id:String):
 	u.mg_cooldown=0.0
 	_previous_parts=u.armor.parts.duplicate()
 	_base=u.pos
-	var main:int=u.spec.ammo
-	if id in ["m16","tk94"]:
-		shell="mg"
-		store={"mg":main}
-	else:
-		store={"ap":ceili(main*0.6),"he":floori(main*0.4)}
-		if id!="ta_se":store.mg=900
+	store=Armor.loadout(id)
+	shell="ap" if store.has("ap") else "mg"
 	g.f.state="ground"
 	g.f.vel=Vector3.ZERO
 	g.f.rpm=0
@@ -138,6 +135,25 @@ func event(ev):
 			steer_sight(ev.relative*gain)
 		return
 	var a:String=g.keys.action(ev,"armor")
+	if g.online!=null and g.online.active:
+		match a:
+			"pause","leave_flight":
+				g.online.leaving=true
+				g.online.roster=false
+				g.guns_safe=true
+				return
+			"chart":
+				g.online.roster=not g.online.roster
+				g.guns_safe=true
+				return
+			"flight_settings":
+				message("沙盒对战中无法改键，请返回机库调整")
+				return
+			"swap_vehicle":
+				if exchange_ready:g.online.select_vehicle(-2)
+				else:message("在安全的己方补给区停车停火 7 秒后换乘")
+				return
+		if g.online.state.winner>=0 or u.dead:return
 	match a:
 		"pause","leave_flight":g.pause_game()
 		"sound":g.pilot.toggle_sound()
@@ -244,11 +260,7 @@ func _supply(d:float):
 		if not _supply_zone():
 			supply=0
 			return
-		if store.has("ap"):
-			store.ap=ceili(u.spec.ammo*0.6)
-			store.he=floori(u.spec.ammo*0.4)
-			if store.has("mg"):store.mg=900
-		else:store.mg=u.spec.ammo
+		store=Armor.loadout(u.vehicle)
 		_shots=0
 		supply=0
 		message("弹药补充完毕")
@@ -326,7 +338,7 @@ func step(d:float):
 		speed=0
 		if wreck_time>2.65:
 			g.f.reason=u.label+" 已损失"
-			g._debrief("reserve" if g.reserves>0 else "lost")
+			g._debrief("reserve" if g.reserves!=0 else "lost")
 		return
 	if _previous_parts!=u.armor.parts:
 		for key in _previous_parts:

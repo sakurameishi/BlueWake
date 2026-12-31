@@ -119,7 +119,9 @@ func _draw():
 			else:manual()
 		"clear","lost","reserve","victory": result()
 		"flying":
-			if g.armor!=null:g.armor.hud.draw(self)
+			if g.armor!=null:
+				if g.online==null or not g.online.active or g.online.state.winner<0:g.armor.hud.draw(self)
+				if g.online!=null and g.online.active:g.online.draw_overlay(self)
 			elif g.online!=null and g.online.active:
 				if g.f.state not in ["dead","queued"] and g.online.state.winner<0: instruments()
 				g.online.draw_overlay(self)
@@ -169,8 +171,8 @@ func manual():
 		"05   航母连按两次 "+key("ils")+" 取消，机场单按"]
 	if g.f.state=="deck":
 		notes=[
-			"01   保持襟翼放下，"+throttle_key()+" 加至全油门",
-			"02   "+key("brake")+" 松轮刹，留意滑跑进度",
+			"01   停稳拉轮刹，"+key("airframe")+" 换机，"+key("loadout")+" 换挂载",
+			"02   "+throttle_key()+" 加至全油门，"+key("brake")+" 松轮刹",
 			"03   显示可拉杆时，"+key("pitch_up")+" 抬头起飞",
 			"04   离地后松杆，"+key("gear")+" 收轮",
 			"05   速度稳定后 "+key("flaps")+" 收襟翼"]
@@ -235,7 +237,7 @@ func result():
 	else: badge(720,208)
 	var title:="任务失败"
 	if win: title="着舰合格" if g.practice else "任务胜利"
-	elif spare: title="本机损失，尚有 %d 架备用机"%g.reserves
+	elif spare: title="本机损失，可再次出击" if g.reserves<0 else "本机损失，尚有 %d 架备用机"%g.reserves
 	txt(720,265,title,34,IVORY,bold,1)
 	if offer:
 		var outcome:="战果已保存"
@@ -453,7 +455,7 @@ func status_panel():
 	box(32,28,4,95,GOLD)
 	txt(53,56,g.ops.title,17,GOLD,bold)
 	if not g.practice:
-		var stock:="已获胜" if g.ops.stars>0 else ("备用机 × %d"%g.reserves if g.reserves>0 else "最后一架")
+		var stock:="已获胜" if g.ops.stars>0 else ("不限出击" if g.reserves<0 else ("备用机 × %d"%g.reserves if g.reserves>0 else "最后一架"))
 		txt(260,56,stock,15,GOOD if g.ops.stars>0 else (IVORY if g.reserves>0 else ALERT),bold,2)
 	var shown:=int(g.seconds)
 	txt(350,56,"%02d:%02d" % [int(shown/60),shown%60],17,GOLD if g.land!=null else DIM,digits,2)
@@ -905,16 +907,16 @@ func instruments():
 	match f.state:
 		"deck":
 			takeoff()
+			if f.brakes and not g.practice:
+				var label:String=g.hints.prefix("airframe")+preload("res://flight.gd").VARIANTS[f.variant]
+				var load_name:String=("" if g.airfield_rules() else g.hints.prefix("loadout"))+g.loadout_name()
+				fit(720,524 if g.view==1 else 624,740,label+"     /     "+load_name,17,IVORY,bold,1,true)
 			if not g.hints.visible:return
 			var gas:=throttle_key()
 			var source:="推满油门" if gas=="未绑定" else "按住 "+gas+" 推满油门"
 			if f.brakes:tip=source+"，"+g.hints.prefix("brake")+"松开轮刹"
 			elif f.speed>=f.rotation_speed():tip=g.hints.prefix("pitch_up")+"拉起机头，离地后松杆"
 			else:tip="保持全油门，达到起飞空速后 "+g.hints.prefix("pitch_up")+"拉杆"
-			if f.brakes and not g.practice:
-				var y:=524 if g.view==1 else 624
-				var stores_info:String="机场截击 · 机炮与火箭" if f.runway and g.land==null else g.hints.prefix("loadout")+"挂载 · "+g.loadout_name()
-				fit(720,y,680,stores_info+"    /    "+g.hints.prefix("chart")+("战绩" if g.online!=null and g.online.active else "战术图与友机派遣"),16,IVORY,bold,1,true)
 		"rollout":
 			if g.guidance:
 				tip=g.approach.status()+"   ·   滑跑速度 %.0f km/h"%(f.ground_v*3.6)

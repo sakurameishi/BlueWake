@@ -61,8 +61,13 @@ func run():
 	var saw_runway:=false
 	var climbed:=false
 	var synchronized:=false
+	var opened_bay:=false
+	var observed_driver:=false
+	var observed_fire:=false
 	var flew:=false
 	var fired:=false
+	var released:=false
+	var bomber_seen:=false
 	var points:=[]
 	var last:={}
 	until=Time.get_ticks_msec()+24500
@@ -78,16 +83,31 @@ func run():
 			invited=true
 			host.open(addr,secret,"sandbox",1)
 			duplicate.open(addr,secret,"sandbox",0,proposal)
+		if g.mode=="bay":
+			opened_bay=true
+			g.bay.select(0)
+			g.bay.select_plane(1)
+			g.bay.launch()
 		duplicate.poll()
 		host.poll()
 		if not host.frames.is_empty():
 			last=host.frames.pop_back()
 			host.events.clear()
 			var pilot=last.planes[host.slot-1]
-			host.send([0,0,pilot.gen,0.0,0.15,1.0,0,0,0.9,1,0,1,1,0,0,0,0,0,0,1,0])
+			if pilot.role=="select":
+				host.send([0,0,pilot.gen,4])
+			elif pilot.role=="vehicle" and not pilot.car.dead:
+				host.send([0,0,pilot.gen,0.5,0.2,0.15,0.35,0,0,1,0,0])
+			else:host.send([0,0,pilot.gen,-1])
+			var remote=client.state.planes[host.slot-1]
+			if remote.get("role","")=="vehicle" and remote.car.type=="ta_se":
+				observed_driver=true
+				if remote.car.shots>0 and remote.car.store[0]<288:observed_fire=true
 			if client.link.slot>0:
 				var other=last.planes[client.link.slot-1]
 				if other.s=="air" and other.a[0]<480:fired=true
+				if other.s=="deck" and other.variant==1 and other.a[2]==4:bomber_seen=true
+				if other.s=="air" and other.variant==1 and other.a[2]<4:released=true
 			for i in range(8,last.planes.size()):
 				var row=last.planes[i]
 				if row.base>=0 or row.team!=1:continue
@@ -99,16 +119,20 @@ func run():
 		if g.f.state=="deck":
 			saw_deck=true
 			g.f.brakes=false
-		if g.f.state=="air":flew=true
+		if g.f.state=="air":
+			flew=true
+			g.war.weapon="bomb"
 		g.f.target_p=0.15 if g.f.state=="air" else 0.0
-		client.tick(1.0/60,1,0,0,0.85 if g.f.state=="deck" and g.f.speed>=g.f.rotation_speed() else 0.0,true,false,flew,false)
+		client.tick(1.0/60,1,0,0,0.85 if g.f.state=="deck" and g.f.speed>=g.f.rotation_speed() else 0.0,true,false,flew,flew and not released)
 		g.look(1.0/60)
 		g.ui.queue_redraw()
 		client.roster=climbed
-		if climbed and fired and synchronized and last.time>13500:break
+		if climbed and fired and released and synchronized and observed_fire and last.time>13500:break
 	check(client.active and client.link.slot==1 and host.slot==5,"requested sides respected")
 	check(duplicate.reason.contains("已开设"),"room locked while occupied")
-	check(saw_deck and flew and fired,"host takes off and guest sees firing")
+	check(opened_bay and saw_deck and flew and fired,"host selects aircraft, takes off and guest sees firing")
+	check(bomber_seen and released and g.f.variant==1,"guest sees dive bomber with four bombs, then live release")
+	check(observed_driver and observed_fire,"host sees invited driver, AA ammunition and shots")
 	check(saw_runway and climbed,"guest sees wheels on runway then climb")
 	check(synchronized and client.plan==plan,"guest shares host plan and ground battle")
 	if not last.is_empty():
