@@ -12,6 +12,8 @@ var _repair:=false
 func enter(unit,row:Dictionary):
 	u=unit
 	l=g.online.ground
+	guns=l.driver_guns[u.serial-1000]
+	gun_mode=0
 	store=Armor.loadout(u.vehicle)
 	shell=AMMO[int(row.shell)]
 	yaw=wrapf(u.heading-u.mount.rotation.y,-PI,PI)
@@ -58,6 +60,11 @@ func apply(row:Dictionary):
 		speed=0
 		exchange_ready=false
 
+func cycle_station():
+	super.cycle_station()
+	_main=false
+	_coax=false
+
 func advance(d:float,locked:bool):
 	alert_time-=d
 	_touch=maxf(0,_touch-d)
@@ -78,6 +85,7 @@ func advance(d:float,locked:bool):
 		_repair=false
 		g.guns_safe=true
 		return
+	if gun_mode>0:steer_sight(Vector2.ZERO)
 	var j:int=g.controls.joy_id()
 	var keys=g.keys
 	var trim:=Vector2(axis("turret_right","turret_left",j),axis("depress","elevate",j))
@@ -89,16 +97,16 @@ func advance(d:float,locked:bool):
 	_brake=keys.down("brake_track",j)
 	_repair=keys.down("fix",j)
 	var trigger:bool=keys.down("trigger",j)
-	var coax:bool=keys.down("coax",j) and store.has("ap") and store.has("mg")
+	var coax:bool=keys.down("coax",j) and not guns.stations.is_empty()
 	if g.guns_safe:
 		g.guns_safe=trigger or coax
 		return
-	if trigger and store[shell]<(4 if u.vehicle=="m16" else 1):message("弹药用尽  /  在己方补给区停车补弹")
+	if gun_mode==0 and trigger and store[shell]<(4 if u.vehicle=="m16" else 1):message("弹药用尽  /  在己方补给区停车补弹")
 	_main=_main or trigger
 	_coax=_coax or coax
 
 func packet(generation:int)->Array:
-	var result:=[0,0,generation,_throttle,turn,yaw,pitch,int(_brake),int(_repair),int(_main),int(_coax),AMMO.find(shell)]
+	var result:=[0,0,generation,_throttle,turn,yaw,pitch,int(_brake),int(_repair),int(_main),int(_coax),AMMO.find(shell),gun_mode]
 	_main=false
 	_coax=false
 	return result

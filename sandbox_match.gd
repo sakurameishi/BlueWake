@@ -183,6 +183,7 @@ func control(id:int,c:Array)->bool:
 			if not _choose(a,int(c[3])):return false
 		else:
 			if a.role!="vehicle":return false
+			if c.size()==13 and c[12]>ground.drivers[id].motor.guns.stations.size():return false
 			a.input=c
 			a.quiet=0.0
 	a.seq=int(c[1])

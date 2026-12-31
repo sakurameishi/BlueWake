@@ -1,5 +1,6 @@
 extends RefCounted
-const VERSION:=4
+const VERSION:=5
+const Guns=preload("res://tank_guns.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Ground=preload("res://sandbox_ground.gd")
 const Armor=preload("res://armor.gd")
@@ -85,7 +86,7 @@ static func valid_control(c:Array)->bool:
 # A seat command carries intent only. The server owns model choice by faction,
 # position, armor, reload, supply eligibility and the hit report.
 static func valid_vehicle_control(c:Array,side:int)->bool:
-	if side not in [0,1] or c.size() not in [4,12]:return false
+	if side not in [0,1] or c.size() not in [4,12,13]:return false
 	if not integer(c[0],0,0) or not integer(c[1],0,2147483647) or not integer(c[2],0,2147483647):return false
 	if c.size()==4:return integer(c[3],-2,Armor.ROSTERS[side].size()) or integer(c[3],5,6)
 	for i in range(3,7):
@@ -93,7 +94,7 @@ static func valid_vehicle_control(c:Array,side:int)->bool:
 	if absf(c[3])>1.0 or absf(c[4])>1.0 or absf(c[5])>PI+0.000001 or c[6]<-0.4 or c[6]>1.5:return false
 	for i in range(7,11):
 		if not integer(c[i],0,1):return false
-	return integer(c[11],0,2)
+	return integer(c[11],0,2) and (c.size()==12 or integer(c[12],0,3))
 
 static func _row(row,count:int,low:int,high:int)->bool:
 	if not row is Array or row.size()!=count: return false
@@ -121,6 +122,25 @@ static func _valid_replay(r)->bool:
 		if not _row(r.get(key),3,-5000,5000):return false
 	return _row(r.get("direction"),3,-100,100)
 
+# These read-only descriptors let the decoder reject impossible cartridges,
+# belt sizes and timers before the render replica sees a vehicle.
+static var _station_specs:={}
+static func _valid_guns(c:Dictionary)->bool:
+	if not _station_specs.has(c.type):_station_specs[c.type]=Guns.new(c.type).stations
+	var specs:Array=_station_specs[c.type]
+	if not integer(c.get("station"),0,specs.size()):return false
+	if not c.get("guns") is Array or c.guns.size()!=specs.size():return false
+	for i in specs.size():
+		var s:Dictionary=specs[i]
+		var r=c.guns[i]
+		if not r is Array or r.size()!=8:return false
+		if not integer(r[0],-31416,31416) or not integer(r[1],-2100,14700):return false
+		if not integer(r[2],0,s.capacity) or not integer(r[3],0,mini(s.size,int(r[2]))):return false
+		if not integer(r[4],0,ceili(s.cycle*1000)) or not integer(r[5],0,ceili(s.gap*1000)):return false
+		if not integer(r[6],0,3) or not integer(r[7],0,2147483647):return false
+		if i==0 and r[2]!=c.store[2]:return false
+	return true
+
 static func _valid_seat(a:Dictionary,side:int)->bool:
 	if not a.get("role") is String or not a.get("car") is Dictionary:return false
 	if a.role=="select":return a.s=="queued" and a.car.is_empty()
@@ -141,7 +161,7 @@ static func _valid_seat(a:Dictionary,side:int)->bool:
 	var ammo:=Armor.loadout(c.type)
 	if ammo.has("ap")== (int(c.shell)==2):return false
 	if c.store[0]>ammo.get("ap",0) or c.store[1]>ammo.get("he",0) or c.store[2]>ammo.get("mg",0):return false
-	return _valid_replay(c.get("report"))
+	return _valid_guns(c) and _valid_replay(c.get("report"))
 
 static func _rotation(row)->bool:
 	if not _row(row,4,-10000,10000): return false

@@ -4,9 +4,26 @@
 
 ## 下载与试玩
 
-从 [v0.19.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.19.0-test.1) 下载 `BlueWake-0.19.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+从 [v0.20.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.20.0-test.1) 下载 `BlueWake-0.20.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
 
-联机采用 **协议 4**。开服者从同一发布页下载 `BlueWake-0.19.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+联机采用 **协议 5**。开服者从同一发布页下载 `BlueWake-0.20.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+
+## v0.20.0-test.1 坦克机枪与独立瞄准
+
+### 车载机枪
+
+在两岛战役、单人沙盒和联网沙盒中，带副武器的坦克默认采用联射模式。**左键**开主炮，**空格**让各枪手向瞄准方向开火。可以同时开炮和压制步兵。主炮装填或炮闩损坏时，机枪仍可使用。
+
+| 车型 | 按 G 循环的枪位 | 用途 |
+| --- | --- | --- |
+| M4A3 谢尔曼、M26 潘兴 | 同轴 7.62 → 车体 7.62 → 车顶 12.7 → 联射 | 同轴枪随主炮，车体枪守车前，车顶重机枪可独立转向、高仰角对空 |
+| 九五式、九七式改 | 车体 7.7 → 炮塔后 7.7 → 联射 | 车体枪只覆盖前方扇区，后机枪朝炮塔尾部射击，可独立观察后方 |
+
+单选后，**左键或空格**均只打所选机枪。右键进入该枪瞄具，V 调倍率。用车体枪、车顶枪或后枪时，主炮保留原有相对车体的朝向。手柄用十字键下切换枪位，RT 和 RB 对应左键与空格，LT 开镜。可在设置中改键或解绑。
+
+每挺机枪有各自的弹带或弹匣，打空后自动换装。枪手阵亡会使对应枪位停用。普通机枪能击倒暴露步兵，车顶重机枪对轻装甲更有效，掩体和装甲仍会挡住子弹。停车补给可以补满各枪位。M16、九四式和 Ta-Se 沿用原有主武器。
+
+枪位参考 [M4 系列](https://afvdatabase.com/usa/m4sherman.html)、[M26](https://afvdatabase.com/usa/m26pershing.html)、[九五式](https://tanks-encyclopedia.com/ww2/jap/type_95_ha-go.php)和[九七式改](https://www.wardrawings.be/WW2/Files/1-Vehicles/Axis/3-Japan/02-MediumTanks/Type97/Data/Chi-Ha-Shinhoto.htm)的布置。射界、弹量、装填及穿透按游戏节奏简化。
 
 ## v0.19.0-test.1 三种舰载机与沙盒空地联合作战
 
@@ -28,7 +45,7 @@
 - **安全换乘**　战车回到本次出生点 30 米内，或有补给的己方据点 72 米内。周围 110 米内没有敌方地面单位，完成装填、灭火和抢修后，停稳停火 7 秒。看到提示后按 **J / 手柄 Y** 换乘。飞机返舰挂索停稳，整备后自动返回选择页。两种换乘都不扣出击次数。
 - **协同**　己方步坦和玩家车辆都能进圈夺点。双方 AI 轰炸机会分散攻击前线装甲与防空阵地，投弹前检查友军。自行防空车随队掩护，优先射击低空飞机，也能打击暴露步兵。固定高炮独立编制。
 - **仪表**　左下车体图显示实际炮向、部件和乘员岗位。下方显示弹种图标、余量上限及装填进度。红色弧线提示来袭方向。右下地形图北向朝上，显示附近友军、目标和前方视线内的敌军。右上保留击穿回放。
-- **常用键**　W / S 行驶，A / D 转向，B 刹车，鼠标转炮，右键开镜，V 切倍率，左键射击。1 / 2 或滚轮换弹种，空格使用辅助机枪，停稳按住 F 灭火或抢修。沙盒按 O 查战况，Esc 确认退出。
+- **常用键**　W / S 行驶，A / D 转向，B 刹车，鼠标转炮，右键开镜，V 切倍率，左键射击。1 / 2 或滚轮换弹种，空格联射，G 切换枪位，停稳按住 F 灭火或抢修。沙盒按 O 查战况，Esc 确认退出。
 
 ### 自定义兵力与出击次数
 
@@ -68,7 +85,7 @@
 
 沙盒和原七项单人任务开局时双方空中均无战机。AI 依次从甲板或跑道滑跑、抬头、爬升。守方优先用己方机场，攻方可从母舰出动，夺下机场后也能使用跑道。
 
-**和朋友玩沙盒**　开服者须部署本版 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 4。
+**和朋友玩沙盒**　开服者须部署本版 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 5。
 
 ## v0.16.0-test.1 机库菜单
 
@@ -163,7 +180,7 @@
 
 常规联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**　从 [v0.19.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.19.0-test.1) 下载 `BlueWake-0.19.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**　从 [v0.20.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.20.0-test.1) 下载 `BlueWake-0.20.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## 历史更新 · v0.7.0-test.1 空地协同与航母轮换
 
@@ -352,7 +369,7 @@ python tools/test_network.py --godot $godot --script net_vehicles
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.19.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.20.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、battle.ini、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

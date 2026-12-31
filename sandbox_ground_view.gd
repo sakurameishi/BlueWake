@@ -1,5 +1,6 @@
 extends RefCounted
 ## Render replica only. The host owns movement, fire, captures and casualties.
+const Guns=preload("res://tank_guns.gd")
 const Terrain=preload("res://island.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Ground=preload("res://sandbox_ground.gd")
@@ -23,6 +24,9 @@ var repairs:=[0,0]
 var units:=[]
 var models=Models.new()
 var drivers:={}
+var driver_guns:={}
+var _ai_guns:={}
+var _last_guns:=[]
 var _drive_targets:={}
 var _plan:Dictionary
 var _boats:=[]
@@ -68,6 +72,9 @@ func apply(data:Array):
 	if _last!=data[1]:
 		_update_units(data[1])
 		_last=data[1]
+	if _last_guns!=data[8]:
+		_apply_ai_guns(data[8])
+		_last_guns=data[8]
 	_update_boats(data[2])
 	var shots:Array=data[6]
 	if not _new:
@@ -120,6 +127,7 @@ func _update_units(rows:Array):
 			u.model.queue_free()
 			u=null
 		if u==null:
+			_ai_guns.erase(i)
 			u=Unit.new()
 			u.setup(g.world,models,k,team==0,(team==1)==g.japanese,p,yaw,i,mg,vehicle)
 			if i==units.size():
@@ -148,6 +156,58 @@ func _update_units(rows:Array):
 				if g.fx!=null:g.fx.flash(muzzle,2.8 if heavy else 0.95)
 				if g.sound!=null:g.sound.at("light" if heavy else "aa",muzzle,0.6)
 			elif (k=="aa" or mg) and g.fx!=null:g.fx.flash(u.barrel(),1.0)
+
+func _pose_guns(u,rig):
+	if u.dead or rig.stations.is_empty():return
+	rig.update_frame(u.pos,u.model.basis,u.mount.rotation.y)
+	rig.pose(u.model)
+
+func _flash_station(s:Dictionary):
+	if g.fx!=null:
+		if g.fx.has_method("station_flash"):g.fx.station_flash(s)
+		else:g.fx.flash(s.muzzle,0.44 if s.caliber>=12 else 0.29)
+	if g.sound!=null:g.sound.at("aa",s.muzzle,0.61 if s.caliber>=12 else 0.39)
+
+# AI poses arrive in the low-rate ground stream. Only new firing counters
+# trigger muzzle flashes. Repeated snapshots must stay silent.
+func _apply_ai_guns(rows:Array):
+	for row in rows:
+		var index:=int(row[0])
+		var u=units[index]
+		if u.dead or u.kind!="tank":continue
+		var fresh:=not _ai_guns.has(index)
+		if fresh:_ai_guns[index]=Guns.new(u.vehicle)
+		var rig=_ai_guns[index]
+		if rig.stations.size()!=row.size()-1:continue
+		var fired:=[]
+		for j in rig.stations.size():
+			var bits:=int(row[j+1])
+			var s:Dictionary=rig.stations[j]
+			s.yaw=wrapf((bits&511)*TAU/512,-PI,PI)
+			s.pitch=(((bits>>9)&511)-64)*0.00390625
+			if not fresh and s.shots!=bits>>18:fired.append(s)
+			s.shots=bits>>18
+		_pose_guns(u,rig)
+		for s in fired:_flash_station(s)
+
+func _apply_station_state(u,rig,rows:Array,fresh:bool):
+	if rig.stations.size()!=rows.size():return
+	var fired:=[]
+	for j in rows.size():
+		var record:Array=rows[j]
+		var s:Dictionary=rig.stations[j]
+		s.yaw=record[0]*0.0001
+		s.pitch=record[1]*0.0001
+		s.ammo=int(record[2])
+		s.belt=int(record[3])
+		s.reload=record[4]*0.001
+		s.wait=record[5]*0.001
+		s.ready=(int(record[6])&1)!=0
+		s.on=(int(record[6])&2)!=0
+		if not fresh and int(record[7])>s.shots:fired.append(s)
+		s.shots=int(record[7])
+	_pose_guns(u,rig)
+	for s in fired:_flash_station(s)
 
 func _update_boats(rows:Array):
 	while _boats.size()>rows.size():_boats.pop_back().model.queue_free()
@@ -206,6 +266,7 @@ func step(d:float):
 		if u.mount!=null:
 			u.mount.rotation.y=rotate_toward(u.mount.rotation.y,u.heading-to.aim,d*2.4)
 			u.gun.rotation.x=move_toward(u.gun.rotation.x,to.pitch,d*1.4)
+			if _ai_guns.has(i):_pose_guns(u,_ai_guns[i])
 	for i in range(_trails.size()-1,-1,-1):
 		var t:Dictionary=_trails[i]
 		t.node.position+=t.v*minf(d,t.t)
@@ -215,7 +276,7 @@ func step(d:float):
 			t.node.queue_free()
 			_trails.remove_at(i)
 
-# The compressed AI stream stays unchanged. Human vehicles have their own
+# Human vehicles have their own
 # authoritative snapshots, including precise gun angles and the seat generation.
 func apply_drivers(rows:Array):
 	for row in rows:
@@ -228,18 +289,21 @@ func apply_drivers(rows:Array):
 			u.model.hide()
 			u.model.queue_free()
 			drivers.erase(id)
+			driver_guns.erase(id)
 			_drive_targets.erase(id)
 			u=null
 		if car.is_empty():continue
 		var at:=Vector3(car.p[0],car.p[1],car.p[2])*0.01
 		var angle:float=car.h*0.0001
-		if u==null:
+		var fresh:bool=u==null
+		if fresh:
 			u=Unit.new()
 			u.setup(g.world,models,"tank",row.team==0,(row.team==1)==g.japanese,at,angle,1000+id,false,car.type)
 			u.pose(terrain,0.0)
 			u.mount.rotation.y=car.t*0.0001
 			u.gun.rotation.x=car.b*0.0001
 			drivers[id]=u
+			driver_guns[id]=Guns.new(car.type)
 		elif car.shots>prev.shots:
 			u.recoil=1.0
 		_drive_targets[id]={"gen":row.gen,"p":at,"h":angle,"t":car.t*0.0001,"b":car.b*0.0001,
@@ -257,6 +321,7 @@ func apply_drivers(rows:Array):
 			u.armor.crew[k]=(int(car.crew)>>i)&1
 			i+=1
 		u.sync_armor()
+		if not car.dead:_apply_station_state(u,driver_guns[id],car.guns,fresh)
 		if car.dead and not u.dead:
 			u.armor.dead=true
 			u.destroy(models)
@@ -277,6 +342,7 @@ func _step_drivers(d:float):
 			u.mount.rotation.y=lerp_angle(u.mount.rotation.y,to.t,factor)
 			u.gun.rotation.x=lerpf(u.gun.rotation.x,to.b,factor)
 			u.pose(terrain,d)
+			_pose_guns(u,driver_guns[id])
 		elif u.burn_time>0:u.burn_time-=d
 		if (u.burn_time>0 or (not u.dead and u.armor.fire>0)) and g.fx!=null:
 			u.smoke_time-=d

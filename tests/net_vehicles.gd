@@ -87,6 +87,12 @@ func run():
 	var guest_left:=false
 	var releases:=0
 	var first_gen:=-1
+	var selected:=false
+	var linked:=false
+	var roof:=false
+	var rear:=false
+	var replica:=false
+	var local_station:=false
 	while Time.get_ticks_msec()<until:
 		await process_frame
 		host.poll()
@@ -116,16 +122,25 @@ func run():
 					jp_at=Wire.vec(own.car.p)
 					jp_aim=wrapf(own.car.h*0.0001+0.85,-PI,PI)
 				var go:bool=drive_time>0 and last.time-drive_time<1200
-				guest.send([0,0,own.gen,0.8 if go else 0,0.0,jp_aim,0.26,int(not go),0,int(go),0,0])
+				var rear_fire:bool=drive_time>0 and last.time-drive_time>=1400 and last.time-drive_time<2600
+				if rear_fire:
+					var back:=wrapf((own.car.h-own.car.t)*0.0001+PI,-PI,PI)
+					guest.send([0,0,own.gen,0,0,back,0.08,1,0,1,0,0,2])
+				else:
+					guest.send([0,0,own.gen,0.8 if go else 0,0.0,jp_aim,0.26,int(not go),0,int(go),0,0])
 			else:guest.send([0,0,own.gen,-1])
-			if remote.role=="vehicle" and remote.car.type=="m16":
+			if remote.role=="vehicle" and remote.car.type=="sherman":
 				if not seen[0]:
 					us_at=Wire.vec(remote.car.p)
 					first_gen=int(remote.gen)
 				seen[0]=true
 				travel[0]=maxf(travel[0],us_at.distance_to(Wire.vec(remote.car.p)))
 				rotation[0]=maxi(rotation[0],absi(remote.car.t))
-				fired[0]=fired[0] or (remote.car.shots>0 and remote.car.store[2]<3200)
+				fired[0]=fired[0] or (remote.car.shots>0 and remote.car.store[0]<54)
+				if remote.car.guns.size()==3:
+					var rows:Array=remote.car.guns
+					linked=linked or (rows[0][7]>0 and rows[1][7]>0 and rows[2][7]>0 and remote.car.reload>0)
+					roof=roof or (remote.car.station==3 and rows[2][7]>0 and rows[2][1]>2300 and remote.car.shots==1)
 			if remote.role=="air" and remote.s=="deck" and remote.d==0 and remote.gen>first_gen and remote.variant==2 and remote.a[3]==1:
 				restored=true
 		if not last.is_empty():
@@ -135,8 +150,13 @@ func run():
 				travel[1]=maxf(travel[1],jp_at.distance_to(Wire.vec(opponent.car.p)))
 				rotation[1]=maxi(rotation[1],absi(opponent.car.t))
 				fired[1]=fired[1] or (opponent.car.shots>0 and opponent.car.store[0]<63)
+				if opponent.car.station==2 and opponent.car.guns[1][7]>0 and opponent.car.guns[0][7]==0:
+					rear=true
+					var remote_guns=host.ground.driver_guns[5]
+					var detail:Dictionary=remote_guns.stations[1]
+					replica=replica or (detail.ammo==opponent.car.guns[1][2] and detail.shots==opponent.car.guns[1][7] and detail.dir.dot(host.ground.drivers[5].gun_axis())< -0.88)
 			if long_select and g.mode=="bay":
-				g.bay.select(0 if switched else 3)
+				g.bay.select(0 if switched else 1)
 				if switched:g.bay.select_plane(2)
 				g.bay.launch()
 			if seen[0] and seen[1] and g.armor!=null:
@@ -146,6 +166,17 @@ func run():
 				if drive!=held:
 					moving(drive)
 					held=drive
+				key(KEY_SPACE,age>=150 and age<980)
+				if age>1450 and not selected:
+					selected=true
+					var station_key:=InputEventKey.new()
+					station_key.pressed=true
+					station_key.keycode=KEY_G
+					for i in 3:g.armor.event(station_key)
+					g.armor.pitch=0.54
+				if selected:
+					key(KEY_F9,age>1650 and age<2450)
+					local_station=local_station or (g.armor.gun_mode==3 and g.armor.guns.stations[2].shots>0 and g.armor.guns.stations[2].pitch>0.28)
 				if age>7000 and g.armor.exchange_ready:
 					var ev:=InputEventKey.new()
 					ev.keycode=KEY_J
@@ -164,6 +195,7 @@ func run():
 			g.look(DT)
 			g.ui.queue_redraw()
 	moving(false)
+	key(KEY_SPACE,false)
 	key(KEY_B,false)
 	if not opened or not host.active:print("Vehicle host connection ",host.link.reason)
 	if not guest.reason.is_empty():print("Vehicle guest connection ",guest.reason)
@@ -174,6 +206,9 @@ func run():
 		check(travel[i]>0.12,"driver %d movement replicated"%i)
 		check(rotation[i]>2100,"driver %d turret replicated"%i)
 		check(fired[i],"driver %d ammunition replicated"%i)
+	check(linked,"coax, bow and roof guns during main gun reload")
+	check(roof and local_station,"G selects elevated roof gun and sends the pose and shots to the guest")
+	check(rear and replica,"remote Japanese rear gun fires from its own pivot and updates the host")
 	check(switched and restored,"safe resupply and J exchange to torpedo aircraft without loss")
 	check(releases>0,"guest departure releases driver")
 	print("ENET VEHICLES frames=",frames," travel=",travel," turret=",rotation," fired=",fired," exchange=",restored)

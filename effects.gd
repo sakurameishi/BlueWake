@@ -34,6 +34,7 @@ class TracerPath:
 	var overrun:=0.0
 
 class Puff:
+	var station:Variant=null
 	var kind: int
 	var position: Vector3
 	var velocity: Vector3
@@ -139,6 +140,15 @@ func _emit(kind: int, pos: Vector3, v: Vector3, size: Vector2, life: float, colo
 
 func _scatter() -> Vector3:
 	return Vector3(_rng.randf_range(-1,1), _rng.randf_range(-0.51,1), _rng.randf_range(-1,1))
+
+# Hold a reference only for the short luminous phase. Both local guns
+# and network replicas update these simulation coordinates as they move.
+func station_flash(s:Dictionary):
+	var scale:=0.44 if s.caliber>=12.0 else 0.29
+	_emit(GLOW,s.muzzle,Vector3.ZERO,Vector2.ONE*scale*3.6,0.067,FIRE,0.35)
+	_particles.back().station=s
+	_emit(GLOW,s.muzzle,Vector3.ZERO,Vector2(6.2,1.1)*scale,0.046,HOT,0.16,0.0,_rng.randf_range(-0.28,0.28))
+	_particles.back().station=s
 
 func flash(pos: Vector3, size: float) -> void:
 	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*4.29,0.16,FIRE,0.69)
@@ -396,7 +406,8 @@ func step(d: float, ships: Array, eye: Vector3) -> void:
 			continue
 		_particles[alive]=p
 		alive+=1
-		p.position += p.velocity*d
+		if p.station!=null:p.position=p.station.muzzle+p.station.dir*0.075
+		else:p.position += p.velocity*d
 		p.velocity.y -= p.gravity*d
 		p.rotation += p.spin*d
 		var u := p.age/p.duration

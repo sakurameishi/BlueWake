@@ -475,6 +475,7 @@ func step(d:float):
 			if u.armor!=null and u.spec.aa:
 				if not _mobile_aa(u,dt):_fire(u,dt)
 			elif not watching or u.kind=="tank":_fire(u,dt)
+			if near and u.armor!=null:_support_guns(u,dt)
 		u.pose(terrain,dt)
 	if clock>=_next_check or clock>=LIMIT:
 		_progress(clock-(_next_check-0.6))

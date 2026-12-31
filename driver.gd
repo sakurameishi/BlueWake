@@ -1,6 +1,9 @@
 extends RefCounted
 # Sandbox and campaign use the same input mapping, optics and HUD.
 const Armor=preload("res://armor.gd")
+const Guns=preload("res://tank_guns.gd")
+var guns=Guns.new("")
+var gun_mode:=0
 const Display=preload("res://vehicle_hud.gd")
 var g
 var l
@@ -86,6 +89,11 @@ func deploy(id:String):
 	yaw=atan2(toward.x,-toward.z)
 	u=l.spawn("tank",us,spot,yaw,false,id)
 	l.driver=u
+	guns=Guns.new(id)
+	u.auxiliaries=guns
+	gun_mode=0
+	guns.step(0,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,u.gun_axis())
+	guns.pose(u.model)
 	u.post=post
 	u.reload=0.0
 	u.mg_cooldown=0.0
@@ -166,6 +174,7 @@ func event(ev):
 				scope=not scope
 				magnify=false
 		"armor_zoom":magnify=not magnify
+		"mg_station":cycle_station()
 		"cycle_shell","ap","he":
 			if not store.has("ap"):return
 			var choice:String=("he" if shell=="ap" else "ap") if a=="cycle_shell" else a
@@ -176,9 +185,45 @@ func event(ev):
 			cooldown=u.reload
 			g.sound.play("select",0.55)
 
+func selected_station()->Dictionary:
+	if gun_mode<=0 or gun_mode>guns.stations.size():return {}
+	return guns.stations[gun_mode-1]
+
+func sight_axis()->Vector3:
+	var station:=selected_station()
+	return u.gun_axis() if station.is_empty() else station.dir
+
+func cycle_station():
+	if u.dead or guns.stations.is_empty():return
+	gun_mode=(gun_mode+1)%(guns.stations.size()+1)
+	# Enter at the actual bore direction. The rear gun on a Japanese tank
+	# faces away from the turret, so copying the old aim would be misleading.
+	_point_sight(sight_axis())
+	g.guns_safe=true
+	observe()
+	g.sound.play("select",0.55)
+
+func _point_sight(dir:Vector3):
+	yaw=atan2(dir.x,-dir.z)
+	pitch=clampf(asin(clampf(dir.y,-1.0,1.0)),-0.39,1.495)
+
 func steer_sight(delta:Vector2):
 	yaw=wrapf(yaw+delta.x,-PI,PI)
-	pitch=clampf(pitch-delta.y*(-1 if g.controls.invert_y else 1),-0.39,1.495 if u.spec.aa else 0.66)
+	pitch=clampf(pitch-delta.y*(-1 if g.controls.invert_y else 1),-0.39,1.495 if u.spec.aa or gun_mode>0 else 0.66)
+	var station:=selected_station()
+	if station.is_empty():return
+	# Keep the reticle within the selected station's travel, including on
+	# uneven terrain. Otherwise a long drag against the stop leaves a large
+	# dead zone in the opposite direction, most obvious through a gunsight.
+	var base:Basis=u.model.basis
+	var arc:Vector3=station.arc
+	if station.key=="coax":arc=Vector3(PI,-0.18,0.44)
+	elif station.key!="bow":base=base*u.mount.basis
+	var local:=base.transposed()*(-(Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,pitch)).z)
+	var offset:=wrapf(atan2(-local.x,-local.z)-station.zero,-PI,PI)
+	var train:float=station.zero+clampf(offset,-arc.x,arc.x)
+	var tilt:=clampf(asin(clampf(local.y,-1.0,1.0)),arc.y,arc.z)
+	_point_sight(-(base*Basis(Vector3.UP,train)*Basis(Vector3.RIGHT,tilt)).z)
 
 func axis(a:String,b:String,pad:int)->float:
 	return clampf(float(g.keys.held(a))-float(g.keys.held(b))+g.keys.pad(a,pad)-g.keys.pad(b,pad),-1,1)
@@ -261,17 +306,32 @@ func _supply(d:float):
 			supply=0
 			return
 		store=Armor.loadout(u.vehicle)
+		guns.refill()
 		_shots=0
 		supply=0
 		message("弹药补充完毕")
 
 func aim(d:float):
+	if gun_mode>0:steer_sight(Vector2.ZERO)
 	var basis:=Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,pitch)
 	_turret_aim=u.aim_point()-basis.z*2000
-	u.train(_turret_aim,d)
+	if gun_mode==0 or selected_station().get("key","")=="coax":
+		u.train(_turret_aim,d)
+	guns.step(d,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,-basis.z)
+	guns.pose(u.model)
 
 func shoot(ammo:String)->bool:
 	if not store.has(ammo) or u.dead or u.repairing:return false
+	if ammo=="mg" and not guns.stations.is_empty():
+		var fired:=false
+		for i in guns.stations.size():
+			if gun_mode!=0 and gun_mode!=i+1:continue
+			if l.fire_station(u,i,0):
+				_shots+=1
+				fired=true
+		store.mg=guns.stations[0].ammo
+		if fired:supply=0.0
+		return fired
 	var cost:=4 if u.vehicle=="m16" else 1
 	if store[ammo]<cost:
 		message("弹药用尽  /  在己方补给区停车补弹")
@@ -285,8 +345,9 @@ func shoot(ammo:String)->bool:
 	return true
 
 func observe():
-	var origin:Vector3=u.barrel()
-	var axis_v:Vector3=u.gun_axis()
+	var station:=selected_station()
+	var origin:Vector3=u.barrel() if station.is_empty() else station.muzzle
+	var axis_v:=sight_axis()
 	var distance:=1800.0
 	var end:=origin+axis_v*distance
 	var contact:Array=l.trace(origin,end,0.025,true,u.serial)
@@ -303,12 +364,12 @@ func _inputs(d:float):
 	move(d,throttle if absf(throttle)>0.13 else 0.0,steer if absf(steer)>0.15 else 0.0,keys.down("brake_track",j),keys.down("fix",j))
 	aim(d)
 	var firing:bool=keys.down("trigger",j)
-	var secondary:bool=keys.down("coax",j) and store.has("ap")
+	var secondary:bool=keys.down("coax",j) and not guns.stations.is_empty()
 	if g.guns_safe:
 		if not firing and not secondary:g.guns_safe=false
 		return
-	if firing:shoot(shell)
-	if secondary:shoot("mg")
+	if firing and gun_mode==0:shoot(shell)
+	if secondary or (firing and gun_mode>0):shoot("mg")
 
 func step(d:float):
 	_alert_cd-=d
@@ -364,17 +425,20 @@ func look(d:float):
 	g.aircraft.hide()
 	var cam:Camera3D=g.cam
 	cam.near=0.38
-	var axis_v:Vector3=u.gun_axis()
+	var axis_v:=sight_axis()
 	if scope:
-		cam.fov=10.0 if magnify else (32.0 if u.spec.aa else 19.0)
-		var pivot:Vector3=u.model.transform*(u.mount.transform*u.gun.position)
-		var stop:Array=l.trace(pivot,u.barrel()+axis_v*0.45,0.04,false)
-		cam.position=u.barrel()+axis_v*0.04 if stop.is_empty() else stop[0]-axis_v*0.52
+		var station:=selected_station()
+		var gun:=not station.is_empty()
+		cam.fov=(19.0 if magnify else 40.0) if gun else (10.0 if magnify else (32.0 if u.spec.aa else 19.0))
+		var pivot:Vector3=station.origin if gun else u.model.transform*(u.mount.transform*u.gun.position)
+		var muzzle:Vector3=station.muzzle if gun else u.barrel()
+		var stop:Array=l.trace(pivot,muzzle+axis_v*0.45,0.04,false)
+		cam.position=muzzle+axis_v*0.04 if stop.is_empty() else stop[0]-axis_v*0.52
 		cam.look_at(g.to_global(cam.position+axis_v*20.0+Vector3.UP*kick*0.09))
 	else:
 		var focus:Vector3=u.pos+Vector3.UP*(u.spec.size.y*0.84)
 		var dist:float=(u.spec.size.z*0.85+8.5)*(0.91 if magnify else 1.0)
-		var look_pitch:=clampf(pitch,-0.36,1.15)
+		var look_pitch:=clampf(pitch,-0.36,1.43 if gun_mode>0 else 1.15)
 		var b:=Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,look_pitch)
 		var ray:Vector3=-b.z
 		var sight:Vector3=focus+ray*22

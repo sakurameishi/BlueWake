@@ -44,6 +44,7 @@ var muzzle:Node3D
 var _left:Node3D
 var _right:Node3D
 var _volume:AABB
+var auxiliaries
 var mg_mount:Node3D
 var mg_gun:Node3D
 var mg_tip:Node3D
@@ -195,13 +196,13 @@ func sync_armor():
 	turret=armor.parts.turret
 	if mg_mount!=null and turret<=0:mg_gun.rotation.x=-0.26
 
-func impact(impact_point:Vector3,direction:Vector3,distance:float,source:String,ammo_type:String)->Dictionary:
+func impact(impact_point:Vector3,direction:Vector3,distance:float,source:String,ammo_type:String,round_mm:=0.0)->Dictionary:
 	if source!="blast" and mg_ready() and MG_BOX.grow(0.12).has_point((mg_frame()*mg_gun.transform).affine_inverse()*impact_point):
 		mg_health=0.0
 		mg_gun.rotation.x=-0.26
 		return {"note":"车顶机枪已摧毁","penetrated":false,"killed":false}
 	var local:Vector3=model.basis.transposed()*(impact_point-pos)
-	var result:Dictionary=armor.strike(local,model.basis.transposed()*direction,distance,source,ammo_type,mount.rotation.y)
+	var result:Dictionary=armor.strike(local,model.basis.transposed()*direction,distance,source,ammo_type,mount.rotation.y,round_mm)
 	sync_armor()
 	if armor.dead:destroy(_models)
 	return result

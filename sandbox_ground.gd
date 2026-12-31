@@ -692,7 +692,54 @@ func _armor_ai(u:Unit,players:Dictionary,combat):
 	var m=u.motor
 	m.pose(self,u)
 	m.reload=maxf(0,m.reload-STEP)
-	m.coax=maxf(0,m.coax-STEP)
+	_main_gun(u,players,combat)
+	if not m.guns.stations.is_empty():_machine_guns(u,players,combat)
+
+# The ball, pintle and rear mounts can track a separate threat even while
+# the main breech is reloading. The coax mount always follows the main axis.
+func _machine_guns(u:Unit,players:Dictionary,combat):
+	var m=u.motor
+	var axis:Vector3=-(m.hull*Basis(Vector3.UP,m.turret)*Basis(Vector3.RIGHT,m.barrel)).z
+	m.guns.step(STEP,u.armor,u.pos,m.hull,m.turret,m.barrel,axis)
+	if m.fixing or combat==null:return
+	var nearby:=_near(u.pos,290)
+	for i in m.guns.stations.size():
+		var s:Dictionary=m.guns.stations[i]
+		if not s.ready or s.ammo==0:continue
+		var origin:Vector3=s.origin
+		var lead:=Vector3.ZERO
+		var best:=INF
+		if s.key=="roof":
+			for a in players.values():
+				if a.team==u.team or a.f.state!="air":continue
+				var f=a.f
+				var dist:=origin.distance_to(f.p)
+				if dist>680 or dist>=best or f.p.y<origin.y or not _visible(origin,f.p):continue
+				var point:Vector3=f.p
+				for n in 2:point=f.p+f.vel*(origin.distance_to(point)/s.velocity)
+				lead=point-origin
+				best=dist
+		if best==INF:
+			var base:Basis=m.hull if s.key=="bow" else m.hull*Basis(Vector3.UP,m.turret)
+			var mid:Vector3=axis if s.key=="coax" else -(base*Basis(Vector3.UP,s.zero)).z
+			var limit:=cos(0.024 if s.key=="coax" else s.arc.x)
+			for v:Unit in nearby:
+				if v.team==u.team or v.kind!=0 or v.aboard or v.hp<=0:continue
+				var point:=v.pos+Vector3.UP*1.12
+				var dist:=origin.distance_to(point)
+				if dist>290 or dist>=best or origin.direction_to(point).dot(mid)<limit:continue
+				if not _visible(origin,point):continue
+				lead=point-origin+v.vel*(dist/s.velocity)
+				best=dist
+		if not is_finite(best):continue
+		lead.y+=4.905*lead.length_squared()/pow(s.velocity,2)
+		m.guns.aim(i,lead)
+		# Stagger short bursts across the column to bound the number of rounds.
+		if (roundi(elapsed/STEP)+u.index+2*i)%9<3:
+			m.fire_station(self,u,combat,i,true)
+
+func _main_gun(u:Unit,players:Dictionary,combat):
+	var m=u.motor
 	u.cooldown-=STEP
 	if u.cooldown>0 or m.reload>0 or m.fixing:return
 	var origin:Vector3=m.origin(u)
@@ -872,7 +919,7 @@ func _armor_hit(u:Unit,end:Vector3,dir:Vector3,s:Dictionary,amount:float,direct:
 		ammo=s.get("ammo_type","ap")
 		distance=end.distance_to(s.get("origin",end))
 	else:dir=end.direction_to(u.pos+Vector3.UP)
-	var r:Dictionary=u.armor.strike(inv*(end-u.pos),inv*dir,distance,source,ammo,u.motor.turret)
+	var r:Dictionary=u.armor.strike(inv*(end-u.pos),inv*dir,distance,source,ammo,u.motor.turret,s.get("caliber",0.0))
 	var owner:int=s.get("owner",0)
 	if direct and drivers.has(owner) and s.has("vehicle"):
 		var shooter:Unit=drivers[owner]
@@ -979,7 +1026,9 @@ func snapshot()->Array:
 	var progress:=[]
 	for i in 9:progress.append(roundi(control[i])|(owners[i]<<7))
 	var soldiers:=[]
+	var guns:=[]
 	for u in units:
+		if u.kind==1 and not u.motor.guns.stations.is_empty():guns.append([u.index]+u.motor.gun_pose())
 		soldiers.append(_xy(u.pos)|(u.team<<32)|(u.kind<<33)|(int(u.hp<=0)<<35)|
 			(_angle(u.heading)<<36)|(_angle(u.aim)<<42)|(int(u.mg)<<48)|
 			(int(u.aboard)<<49)|(int(u.flash)<<50)|(int(u.raised>0.25)<<51))
@@ -988,7 +1037,7 @@ func snapshot()->Array:
 		if b.drop>32:continue
 		boats.append(_xy(b.pos)|(clampi(roundi(b.drop*10),0,15)<<32))
 	_snapshot=[progress,soldiers,boats,_event_id,_events.duplicate(),_shot_id,_shots.duplicate(),
-		[ceili(repairs[0]),ceili(repairs[1])]]
+		[ceili(repairs[0]),ceili(repairs[1])],guns]
 	_changed=false
 	return _snapshot
 
@@ -998,8 +1047,8 @@ static func _int(v,limit:int)->bool:
 static func valid(data)->bool:
 	if not data is Array:return false
 	if data.is_empty():return false
-	if data.size()!=8:return false
-	for i in [0,1,2,4,6,7]:
+	if data.size()!=9:return false
+	for i in [0,1,2,4,6,7,8]:
 		if not data[i] is Array:return false
 	if data[0].size()!=9 or data[1].size()>248 or data[2].size()>40 or data[7].size()!=2:return false
 	if not _int(data[3],2147483647) or not _int(data[5],2147483647):return false
@@ -1016,4 +1065,13 @@ static func valid(data)->bool:
 		if not _int(v,65535) or (int(v)&255)>=data[1].size() or (int(v)>>8)>=data[1].size():return false
 	for v in data[7]:
 		if not _int(v,48):return false
+	if data[8].size()>32:return false
+	var last:=-1
+	for row in data[8]:
+		if not row is Array or row.size() not in [3,4]:return false
+		if not _int(row[0],data[1].size()-1) or row[0]<=last:return false
+		last=int(row[0])
+		if (int(data[1][last])>>33)&3!=1:return false
+		for i in range(1,row.size()):
+			if not _int(row[i],(1<<23)-1):return false
 	return true

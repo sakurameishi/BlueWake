@@ -1,6 +1,7 @@
 extends RefCounted
 ## Physics shared by remote and local sandbox drivers. No scene nodes,
 ## player camera or client-authored state is used for hits or movement.
+const Guns=preload("res://tank_guns.gd")
 const Armor=preload("res://armor.gd")
 const AMMO:=["ap","he","mg"]
 const BARREL:={"sherman":2.516,"pershing":4.181,"ha_go":1.118,"chi_ha":1.883,"tk94":0.688,"m16":1.343,"ta_se":1.728}
@@ -11,7 +12,8 @@ var barrel:=0.0
 var hull:=Basis.IDENTITY
 var cycle:=0.0
 var reload:=0.0
-var coax:=0.0
+var guns
+var gun_mode:=0
 var supply:=0.0
 var ready:=false
 var fixing:=false
@@ -31,6 +33,7 @@ func _init(u,vehicle:String):
 	u.armor=Armor.new(vehicle)
 	u.spec=Armor.TYPES[vehicle]
 	store=Armor.loadout(vehicle)
+	guns=Guns.new(vehicle)
 	shell=0 if store.has("ap") else 2
 	cycle=u.spec.reload
 	var size:Vector3=u.spec.size
@@ -46,6 +49,23 @@ func _init(u,vehicle:String):
 static func _cm(p:Vector3)->Array:
 	return [roundi(p.x*100),roundi(p.y*100),roundi(p.z*100)]
 
+# Each gun has its own counter. Delayed frames can skip multiple bullets without
+# ever replaying an old muzzle flash or kicking the main gun.
+func gun_state()->Array:
+	var result:=[]
+	for s in guns.stations:
+		result.append([roundi(s.yaw*10000),roundi(s.pitch*10000),s.ammo,s.belt,
+			roundi(s.reload*1000),roundi(s.wait*1000),int(s.ready)|(int(s.on)<<1),s.shots])
+	return result
+
+# AI needs direction and flash edges only. Keep each packed integer below
+# JSON's exact precision bound. Yaw wraps, pitch is signed around zero.
+func gun_pose()->Array:
+	var result:=[]
+	for s in guns.stations:
+		result.append((roundi(s.yaw*512/TAU)&511)|((roundi(s.pitch*256)+64)<<9)|((s.shots&31)<<18))
+	return result
+
 func state(u)->Dictionary:
 	var parts:=[]
 	for k in ["left","right","engine","turret","breech","ammo"]:
@@ -60,7 +80,7 @@ func state(u)->Dictionary:
 		"fire":roundi(u.armor.fire*1000),"repair":roundi(u.armor.repair*1000),"fix":fixing,
 		"store":[store.get("ap",0),store.get("he",0),store.get("mg",0)],"shell":shell,
 		"reload":roundi(reload*1000),"cycle":roundi(cycle*1000),"supply":roundi(supply*1000),
-		"ready":ready,"shots":shots,"hit":hits,"bearing":roundi(bearing*10000),"report":report}
+		"guns":gun_state(),"station":gun_mode,"ready":ready,"shots":shots,"hit":hits,"bearing":roundi(bearing*10000),"report":report}
 
 func replay(v,r:Dictionary):
 	var fragments:=[]
@@ -147,21 +167,44 @@ func train(u,dir:Vector3,d:float)->bool:
 func origin(u)->Vector3:
 	return u.pos+hull*(_pivot+Basis(Vector3.UP,turret)*_axis)
 
+func fire_station(world,u,combat,index:int,ai:=false)->bool:
+	if combat==null or fixing or u.hp<=0 or not guns.fire(index):return false
+	var s:Dictionary=guns.stations[index]
+	var spread:=0.006 if ai else (0.0016 if s.caliber>12 else 0.0023)
+	var aim:=Basis.looking_at(s.dir,Vector3.UP if absf(s.dir.y)<0.99 else Vector3.RIGHT)
+	var dir:Vector3=(s.dir+aim.x*world._rng.randf_range(-spread,spread)+aim.y*world._rng.randf_range(-spread,spread)).normalized()
+	_round(world,u,combat,s.origin,s.muzzle,dir,s.velocity,s.caliber,"mg")
+	if index==0:store.mg=s.ammo
+	interrupt()
+	return true
+
+func _round(world,u,combat,axis:Vector3,port:Vector3,dir:Vector3,velocity:float,caliber:float,ammo:String):
+	# The renderer does not decide whether a protruding barrel cleared cover.
+	var wall:Array=world.forts.first(axis,port)
+	if not wall.is_empty():port=wall[0]-dir*0.035
+	var soil:Array=world._soil(axis,port)
+	if not soil.is_empty():port=soil[0]-dir*0.035
+	var s=combat._spawn("gun",u.team,u.driver,port,dir*velocity,clampf(2800.0/velocity,2.4,5.5))
+	if s is Dictionary:
+		s.vehicle=u.vehicle
+		s.motor=self
+		s.ammo_type=ammo
+		s.caliber=caliber
+		s.origin=port
+
 func fire(world,u,combat,ammo:int,ai:=false)->bool:
-	if combat==null or fixing or u.hp<=0:return false
+	if combat==null or fixing or u.hp<=0 or ammo<0 or ammo>=AMMO.size():return false
 	var name:String=AMMO[ammo]
-	var secondary:bool=ammo==2 and store.has("ap")
+	if ammo==2 and store.has("ap"):return fire_station(world,u,combat,0,ai)
 	var quad:bool=u.vehicle=="m16"
 	var cost:=4 if quad else 1
 	if store.get(name,0)<cost:return false
-	if secondary:
-		if coax>0:return false
-	elif reload>0 or u.armor.parts.breech<=0:return false
+	if reload>0 or u.armor.parts.breech<=0:return false
 	var frame:=hull*Basis(Vector3.UP,turret)*Basis(Vector3.RIGHT,barrel)
 	var axis:=origin(u)
 	var muzzle:Vector3=axis-frame.z*BARREL[u.vehicle]
-	var speed_m:float=750.0 if secondary else u.spec.velocity
-	var caliber:float=7.62 if secondary else u.spec.caliber
+	var speed_m:float=u.spec.velocity
+	var caliber:float=u.spec.caliber
 	var spread:=0.0007
 	if ai:spread=0.004 if u.spec.aa else 0.002
 	for i in cost:
@@ -171,23 +214,10 @@ func fire(world,u,combat,ammo:int,ai:=false)->bool:
 			offset=frame*Vector3(0.463 if i%2 else -0.463,0.186 if i<2 else -0.186,0)
 			port+=offset
 		var dir:Vector3=(-frame.z-offset/240+frame.x*world._rng.randf_range(-spread,spread)+frame.y*world._rng.randf_range(-spread,spread)).normalized()
-		# A protruding gun must not shoot through a wall or a ridge.
-		var wall:Array=world.forts.first(axis,port)
-		if not wall.is_empty():port=wall[0]-dir*0.035
-		var soil:Array=world._soil(axis,port)
-		if not soil.is_empty():port=soil[0]-dir*0.035
-		var s=combat._spawn("gun",u.team,u.driver,port,dir*speed_m,clampf(2800.0/speed_m,2.4,5.5))
-		if s is Dictionary:
-			s.vehicle=u.vehicle
-			s.motor=self
-			s.ammo_type=name
-			s.caliber=caliber
-			s.origin=port
+		_round(world,u,combat,axis,port,dir,speed_m,caliber,name)
 	store[name]-=cost
-	if secondary:coax=0.095
-	else:
-		cycle=u.spec.reload*u.armor.reload_factor()
-		reload=cycle
+	cycle=u.spec.reload*u.armor.reload_factor()
+	reload=cycle
 	shots+=1
 	u.flash=true
 	interrupt()
@@ -195,7 +225,10 @@ func fire(world,u,combat,ammo:int,ai:=false)->bool:
 	return true
 
 func _supply(world,u,d:float):
-	if fixing or absf(speed)>0.1 or absf(turn)>0.025 or reload>0 or coax>0 or u.armor.fire>0:
+	var busy:=false
+	for s in guns.stations:
+		if s.wait>0 or (s.ready and s.reload>0):busy=true
+	if fixing or absf(speed)>0.1 or absf(turn)>0.025 or reload>0 or busy or u.armor.fire>0:
 		interrupt()
 		_idle=0.0
 		return
@@ -209,13 +242,14 @@ func _supply(world,u,d:float):
 	supply=minf(7.0,supply+d)
 	if supply>=6.99999 and not ready:
 		store=Armor.loadout(u.vehicle)
+		guns.refill()
 		ready=true
 		supply=7.0
 
 func tick(world,u,d:float,combat):
 	var a:Dictionary=u.pilot
 	var input:Array=a.input
-	var live:bool=input.size()==12 and a.quiet<=0.38
+	var live:bool=input.size() in [12,13] and a.quiet<=0.38
 	var repair:bool=live and input[8]!=0
 	_move(world,u,d,input[3] if live else 0,input[4] if live else 0,not live or input[7]!=0 or repair)
 	fixing=absf(speed)<0.06 and absf(turn)<0.025 and repair and u.armor.needs_repair()
@@ -224,14 +258,23 @@ func tick(world,u,d:float,combat):
 		world._damage(u,2)
 		return
 	reload=maxf(0,reload-d)
-	coax=maxf(0,coax-d)
+	var dir:=-(hull*Basis(Vector3.UP,turret)*Basis(Vector3.RIGHT,barrel)).z
+	if live:
+		gun_mode=int(input[12]) if input.size()==13 else 0
+		if gun_mode<0 or gun_mode>guns.stations.size():
+			gun_mode=0
+			live=false
 	if live:
 		var choice:=int(input[11])
 		if choice!=shell and choice in [0,1] and store.has(AMMO[choice]):
 			shell=choice
 			reload=maxf(reload,minf(1.25,u.spec.reload*0.6))
-		var dir:=-(Basis(Vector3.UP,-input[5])*Basis(Vector3.RIGHT,input[6])).z
-		train(u,dir,d)
-		if input[9]!=0:fire(world,u,combat,shell)
-		if input[10]!=0 and store.has("ap"):fire(world,u,combat,2)
+		dir=-(Basis(Vector3.UP,-input[5])*Basis(Vector3.RIGHT,input[6])).z
+		if gun_mode==0 or guns.stations[gun_mode-1].key=="coax":train(u,dir,d)
+	guns.step(d,u.armor,u.pos,hull,turret,barrel,dir)
+	if live and not repair:
+		if input[9]!=0 and gun_mode==0:fire(world,u,combat,shell)
+		if input[10]!=0 or (gun_mode>0 and input[9]!=0):
+			for i in guns.stations.size():
+				if gun_mode==0 or gun_mode==i+1:fire_station(world,u,combat,i)
 	_supply(world,u,d)

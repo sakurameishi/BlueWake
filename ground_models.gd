@@ -99,6 +99,7 @@ func build(kind: String, us: bool, mg:=false, vehicle:="") -> Node3D:
 			part = body
 		part.name = entry[0]
 		part.position = entry[2]
+		if entry[0]=="RearMG":part.rotation.y=PI
 		if entry[0].begins_with("Broken"): part.visible=false
 		parent.add_child(part)
 	if vehicle!="":
@@ -340,6 +341,7 @@ func _track(side: float,offset: float) -> void:
 
 # All hull dimensions exclude the barrel. The origin lies in the centre of
 # the track contact plane. Distances for the two tread runs are independent.
+const TankGuns:=preload("res://tank_guns.gd")
 const VEHICLES:=preload("res://armor.gd").TYPES
 const CHASSIS:={
 	"sherman":{"kick":0.24,"road":6,"paint":Color("69744d")},
@@ -354,6 +356,8 @@ const CHASSIS:={
 func animate_vehicle(model:Node3D,left_distance:float,right_distance:float,recoil:float,left_broken:bool,right_broken:bool) -> void:
 	if not model.has_meta("rest") or model.has_meta("scorched"): return
 	var gun:=model.get_node("Turret/Gun") as Node3D
+	var coax:=model.get_node_or_null("Turret/Coax") as Node3D
+	if coax!=null:coax.rotation.x=gun.rotation.x
 	var rest:Vector3=model.get_meta("rest")
 	gun.position=rest+gun.basis.z*clampf(recoil,0.0,1.0)*float(model.get_meta("recoil_m"))
 	for index in 2:
@@ -397,9 +401,13 @@ func _vehicle(id:String,mg:bool) -> void:
 		_aa_vehicle(id,pivot)
 	else:
 		_tank_turret(id,pivot,size)
-	if mg:
+	var weapons:Array=TankGuns.ROSTER.get(id,[])
+	for key:String in weapons:
+		if key!="roof":_tank_mg(id,key)
+	# Legacy AI and player rigs share exactly one heavy machine gun.
+	if mg or "roof" in weapons:
 		var pintle:=Vector3(-0.29,(size.y-h)*0.77,0.312)
-		var pedestal:=maxf(0.344,2.75-pivot.y-pintle.y)
+		var pedestal:=TankGuns.mount(id,"roof").y-pintle.y if "roof" in weapons else maxf(0.344,2.75-pivot.y-pintle.y)
 		_drum(Vector3.ZERO,0.117,0.082,_shade)
 		_drum(Vector3.UP*0.071,0.044,pedestal-0.103,STEEL)
 		for side:float in SIDES:
@@ -407,6 +415,44 @@ func _vehicle(id:String,mg:bool) -> void:
 		_box(Vector3(0,pedestal-0.097,0),Vector3(0.217,0.048,0.091),DARK)
 		_part("AAMount",pintle,"Turret")
 		_machine_gun("Turret/AAMount",Vector3.UP*pedestal,true)
+
+func _ball_ring(ball:Vector3,normal:Vector3):
+	_rod(ball-normal*0.131,ball+normal*0.037,0.179,_shade,14,0.147)
+	_rod(ball+normal*0.036,ball+normal*0.062,0.144,DARK,14,0.124)
+	_detail=true
+	for i in 8:
+		var axis:=ball+normal*0.046+Vector3.RIGHT.rotated(normal,i*TAU/8.0)*0.132
+		_rod(axis,axis+normal*0.019,0.013,STEEL,6)
+	_detail=false
+
+func _tank_mg(id:String,key:String):
+	# The coaxial tube follows the main gun's elevation, but it has its
+	# own trunnion and does not ride the cannon's recoiling breech.
+	var pivot:=TankGuns.mount(id,key)
+	var tip:Vector3=Vector3.FORWARD*TankGuns.LENGTH[key]
+	var coax:=key=="coax"
+	var base:=Vector3.FORWARD*(0.317 if coax else 0.145)
+	if coax:
+		_rod(Vector3.FORWARD*0.146,base,0.096,_shade,13,0.068)
+	else:
+		_lathe(Vector3.BACK*0.079,base,[[0,0.083],[0.42,0.133,_paint],
+			[0.717,0.104,_shade],[0.96,0.063,STEEL],[1.0,0.061,DARK]],14,_shade)
+	var barrel_color:=DARK if _us else _shade
+	_lathe(base,tip,[[0,0.046],[0.07,0.046,STEEL],[0.087,0.035,barrel_color],
+		[0.735,0.032,barrel_color],[0.753,0.024,STEEL],[0.911,0.022,DARK],
+		[0.924,0.029,DARK],[1.0,0.029,STEEL],[1.0,0.016,EDGE],[0.908,0.015,TYRE]],10,TYRE)
+	_detail=true
+	if _us:
+		for i in 6:
+			var collar:=base.lerp(tip,0.133+0.108*i)
+			_rod(collar,collar+Vector3.FORWARD*0.011,0.036,TYRE,9)
+	else:
+		for f:float in [0.197,0.591]:
+			var collar:=base.lerp(tip,f)
+			_rod(collar,collar+Vector3.FORWARD*0.019,0.042,_paint,9)
+	var path:String=TankGuns.PATHS[key]
+	_part(path.get_file(),pivot,path.get_base_dir())
+	_parts.append(["Muzzle",path,tip,null])
 
 func _tank_body(id:String,w:float,h:float,f:float,height:float,belt:float) -> void:
 	var heavy:=id=="pershing"
@@ -504,9 +550,9 @@ func _tank_body(id:String,w:float,h:float,f:float,height:float,belt:float) -> vo
 	else:
 		_louvres(Vector3(0,h,f*0.508),upper*1.43,f*0.337)
 		if id in ["sherman","pershing","ha_go","chi_ha"]:
-			var ball:=Vector3((0.393 if _us else -0.393)*upper,h*0.825,nose-(0.101 if not _us else 0.287))
-			_rod(ball+Vector3.BACK*0.12,ball+Vector3.FORWARD*0.117,0.131,_shade,12,0.088)
-			_rod(ball,ball+Vector3.FORWARD*0.506,0.026,TYRE,9)
+			var ball:=TankGuns.mount(id,"bow")
+			var normal:=Vector3.FORWARD.rotated(Vector3.RIGHT,0.91 if _us else 0.42)
+			_ball_ring(ball,normal)
 	if _us:
 		var roll:=Vector3(0,h+0.137,f*0.767)
 		_rod(roll-Vector3.RIGHT*0.768,roll+Vector3.RIGHT*0.768,0.161,DUCK,12)
@@ -752,11 +798,9 @@ func _tank_turret(id:String,pivot:Vector3,size:Vector3) -> void:
 			_armour([[0.039,w*0.909,-f*0.949,stern*0.927,0.379],
 				[h*0.201,w,-f,stern,0.393,_shade],[h*0.891,w*0.913,-f*0.943,stern*0.893,0.315,_paint],
 				[h,w*0.863,-f*0.88,stern*0.835,0.286,Color("747441")]])
-			_case(Vector3(0,0.187,stern*1.015),Vector3(0.894,0.291,0.235),_shade)
+			_case(Vector3(0.271,0.187,stern*1.015),Vector3(0.47,0.291,0.235),_shade)
 		if not tiny:
-			var aft:=Vector3(-0.194,h*0.543,stern*0.827)
-			_rod(aft,aft+Vector3.BACK*0.224,0.128,_shade,11,0.097)
-			_rod(aft,aft+Vector3.BACK*0.543,0.032,TYRE,8)
+			_ball_ring(TankGuns.mount(id,"rear"),Vector3.BACK)
 		_detail=true
 		for side:float in SIDES:
 			for i in 6:
@@ -824,8 +868,7 @@ func _tank_turret(id:String,pivot:Vector3,size:Vector3) -> void:
 				_box(tip+Vector3(0,side*0.111,0.202),Vector3(0.131,0.062,0.389),_shade)
 				_box(tip+Vector3(side*0.088,0,0.197),Vector3(0.022,0.119,0.332),TYRE)
 			_rod(tip,tip+Vector3.FORWARD*0.005,bore*1.323,TYRE,14)
-		if _us:
-			_rod(Vector3(block*0.653,0.033,-0.144),Vector3(block*0.653,0.033,-0.576),0.035,DARK,8)
+
 	_part("Gun",axis,"Turret")
 	_parts.append(["Muzzle","Turret/Gun",tip,null])
 

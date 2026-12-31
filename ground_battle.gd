@@ -1,6 +1,7 @@
 extends Node3D
 # All rays and positions in this file are in simulation coordinates. A hit is
 # [point] on soil, [point, unit] on a vehicle or [point, site, piece] on cover.
+const Stations=preload("res://tank_guns.gd")
 const Unit=preload("res://ground_unit.gd")
 const POWER:={
 	"gun":Vector2(1.4,0.17), "rocket":Vector2(10,1.0), "bomb":Vector2(24,2.8),
@@ -161,7 +162,7 @@ func _armour_hit(u,p:Vector3,kind:String,team:int,damage:float,direct:bool,shot:
 	elif source=="tank":
 		source="chi_ha" if u.us else "sherman"
 	var yaw:float=u.mount.rotation.y
-	var result:Dictionary=u.impact(p,dir,distance,source,ammo)
+	var result:Dictionary=u.impact(p,dir,distance,source,ammo,shot.get("caliber",0.0))
 	if u==driver and g.armor!=null:
 		g.armor.hit_bearing=atan2(-dir.x,dir.z)
 		g.armor._touch=0.55
@@ -319,14 +320,14 @@ func _weapon(u,ammo_type:String)->Dictionary:
 	}
 
 func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
-	var a:Vector3=u.barrel()
+	var a:Vector3=weapon.get("muzzle",u.barrel())
 	var caliber:float=weapon.caliber
 	var speed:float=weapon.speed
 	var quad:bool=u.vehicle=="m16"
 	var frame:Basis=u.model.basis*u.mount.basis*u.gun.basis
 	var life:=clampf(3150.0/speed,2.5,5.5)
 	if weapon.has("ttl"):life=weapon.ttl
-	var trunnion:Vector3=u.model.transform*(u.mount.transform*u.gun.position)
+	var trunnion:Vector3=weapon.get("pivot",u.model.transform*(u.mount.transform*u.gun.position))
 	for i in (4 if quad else 1):
 		var offset:=Vector3.ZERO
 		if quad:offset=frame*Vector3(0.463 if i%2 else -0.463,0.186 if i<2 else -0.186,0)
@@ -340,13 +341,61 @@ func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
 		# Keep aircraft-hit intensity separate from kinetic penetration and
 		# infantry lethality. AI retains a limited burst and dispersion budget.
 		if air:shot.aa_scale=0.22 if caliber>15.0 else 0.055
-		g.fx.flash(port,clampf(caliber/23.0,0.42,3.5))
-	if weapon.secondary:u.mg_cooldown=0.095
+		if weapon.secondary and g.fx.has_method("station_flash"):
+			g.fx.station_flash(u.auxiliaries.stations[weapon.slot])
+		else:g.fx.flash(port,clampf(caliber/23.0,0.42,3.5))
+	if weapon.secondary:
+		if team==0:u.mg_cooldown=weapon.gap
 	else:
 		u.recoil=1.0 if caliber>=35.0 else 0.19
 		u.reload=u.spec.reload*u.armor.reload_factor()
 	if caliber>=35:g.fx.smoke(a,1.3,false,true)
-	g.sound.at("light" if caliber>=35 else "aa",a,0.94 if team==0 else 0.54)
+	var volume:=0.94 if team==0 else 0.54
+	if weapon.secondary:volume*=0.76 if caliber>10 else 0.55
+	g.sound.at("light" if caliber>=35 else "aa",a,volume)
+
+# Station clocks run independently of the main gun, including with a
+# broken breech. The physical barrel sets the ray even when using free look.
+func fire_station(u,i:int,team:int)->bool:
+	if u.dead or u.repairing or u.armor.dead or u.auxiliaries==null:return false
+	if not u.auxiliaries.fire(i):return false
+	var st:Dictionary=u.auxiliaries.stations[i]
+	var weapon:={"vehicle":u.vehicle,"source":u.vehicle,"ammo_type":"mg",
+		"serial":u.serial,"caliber":st.caliber,"speed":st.velocity,"gap":st.gap,
+		"secondary":true,"slot":i,"mount":st.key,"muzzle":st.muzzle,"pivot":st.origin}
+	var dir:Vector3=st.dir
+	if team!=0:
+		# Short controlled bursts. Keep auxiliary dispersion out of the
+		# campaign RNG so adding a mount does not reroll the ground battle.
+		var drift:=sin(clock*43+float(u.serial)*1.91+i)
+		dir=(dir+Vector3(drift,cos(clock*19+i),-drift)*0.004).normalized()
+		weapon.ttl=0.65
+	_vehicle_shot(u,weapon,dir,team)
+	ground_rounds[team]+=1
+	return true
+
+func _support_guns(u,d:float):
+	if not Stations.ROSTER.has(u.vehicle):return
+	var enemy=u.target
+	if enemy==null or enemy.dead or enemy.us==u.us or enemy.kind not in ["rifle","aa"]:return
+	if u.pos.distance_squared_to(enemy.pos)>280.0*280.0:return
+	if u.auxiliaries==null:u.auxiliaries=Stations.new(u.vehicle)
+	var guns=u.auxiliaries
+	var point:Vector3=enemy.aim_point()
+	guns.step(d,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,point-u.aim_point())
+	var active:bool=u.suppressed<=0 and fmod(clock+u.serial*0.61,2.9)<0.56
+	for i in guns.stations.size():
+		var s:Dictionary=guns.stations[i]
+		if s.key=="roof" and u.mg_mount!=null:continue
+		var flight:float=s.origin.distance_to(point)/s.velocity
+		var lead:Vector3=point+enemy.vel*flight+Vector3.UP*(4.905*flight*(flight+1.0/60.0))
+		guns.aim(i,lead-s.origin)
+		if not active or not s.on or not s.ready or s.wait>0 or s.reload>0:continue
+		if s.dir.dot((lead-s.origin).normalized())<0.9998:continue
+		var line:Array=trace(s.origin,s.muzzle+s.dir*(s.muzzle.distance_to(lead)+2.0),0.04,true,u.serial)
+		if not line.is_empty() and (line.size()!=2 or line[1].us==u.us):continue
+		fire_station(u,i,1 if u.friendly else 2)
+	guns.pose(u.model,u.mg_mount!=null)
 
 func fire_driver(ammo_type:String)->bool:
 	var u=driver
@@ -356,8 +405,10 @@ func fire_driver(ammo_type:String)->bool:
 	if u.vehicle=="ta_se" and ammo_type=="mg":return false
 	var weapon:=_weapon(u,ammo_type)
 	if weapon.secondary:
-		if u.mg_cooldown>0:return false
-	elif u.reload>0 or u.armor.parts.breech<=0:return false
+		if u.auxiliaries==null:u.auxiliaries=Stations.new(u.vehicle)
+		u.auxiliaries.step(0.0,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,u.gun_axis())
+		return fire_station(u,0,0)
+	if u.reload>0 or u.armor.parts.breech<=0:return false
 	_vehicle_shot(u,weapon,u.gun_axis().normalized(),0)
 	ground_rounds[0]+=1
 	return true

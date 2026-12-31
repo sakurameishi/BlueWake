@@ -10,6 +10,7 @@ const BLUE=Color("85daec")
 const GREEN=Color("b2e6bc")
 const CENTER=Vector2(720,405)
 const AMMO={"ap":"穿甲弹","he":"榴弹","mg":"机枪"}
+const GUNS={"coax":"同轴","bow":"车体","roof":"车顶","rear":"炮塔后"}
 const SECTORS=preload("res://island_ops.gd").SECTORS
 const Theatre=preload("res://theatre.gd")
 const MAP:=Rect2(1186,561,212,212)
@@ -45,14 +46,19 @@ func manual(panel):
 		["开火 / 瞄准","trigger","scope"],["切换倍率 / 制动","armor_zoom","brake_track"],
 		["抢修 / 作战图","fix","chart"]]
 	if v.store.has("ap"):list.append(["穿甲弹 / 榴弹","ap","he"])
-	if v.store.has("ap") and v.store.has("mg"):list.append(["辅助机枪","coax",""])
+	if _has_stations():list.append(["机枪射击 / 切换枪位","coax","mg_station"])
 	for i in list.size():
 		var row:Array=list[i]
 		ui.txt(152,241+i*37,row[0],17,SUB)
-		ui.fit(516,241+i*37,178,keys.hint(row[1])+("  /  "+keys.hint(row[2]) if row[2]!="" else ""),17,AMBER,ui.bold,2)
+		ui.fit(590,241+i*37,239,keys.hint(row[1])+("  /  "+keys.hint(row[2]) if row[2]!="" else ""),17,AMBER,ui.bold,2)
 	ui.txt(632,239,"炮手须知",23,TEXT,ui.bold)
 	var lines=["鼠标或右摇杆转动炮塔，小圆环跟随实际炮口。","炮镜中央为炮轴。水平短线表示弹道下坠，数字为百米。","转弯、坡地和炮塔损伤都会影响射界。","穿甲弹对付装甲，榴弹压制步兵和工事。","机枪可打低空飞机与暴露目标，掩体会阻挡射线。","停车按住维修键。灭火需 3 秒，抢修需 6 秒。","乘员无法复活。弹药架殉爆或乘员不足将失去车辆。","回到集结区或己方有补给的据点，停火停稳 7 秒补弹。"]
-	for i in lines.size():ui.fit(632,286+i*42,635,lines[i],18,SUB)
+	if _has_stations():
+		lines[0]="联射时，主武器键开炮，机枪键同时操纵射界内的机枪。"
+		lines[1]="切到单个枪位后，两键均发射所选机枪。再循环可返回联射。"
+		lines[2]="车体枪跟随车头，炮塔后枪向后射击。" if not v.u.us else "同轴枪跟随主炮，车体枪朝前，车顶重机枪能独立对空。"
+		lines.insert(3,"各枪位独立装弹。枪手阵亡后，对应机枪停用。")
+	for i in lines.size():ui.fit(632,286+i*40,635,lines[i],18,SUB)
 	ui.fit(632,669,620,g.land.rule_text(),17,AMBER,ui.bold)
 	ui.button(0,"继续战斗",keys.hint("back"))
 	ui.button(1,"重新开始本关",keys.hint("restart"))
@@ -88,7 +94,7 @@ func draw(panel):
 	if v.replay_age<3.35 and not v.replay.is_empty():_replay()
 
 func _gun_heading()->float:
-	var axis:Vector3=v.u.gun_axis()
+	var axis:Vector3=v.sight_axis()
 	return atan2(axis.x,-axis.z)
 
 func _view_heading()->float:
@@ -147,9 +153,12 @@ func _objective():
 		ui.txt(720,113,"%03d°"%az,17,TEXT,ui.digits,1,true)
 		if g.hints.visible:
 			var k=g.keys
-			ui.plaque(30,22,375,57,INK)
+			var guns:=_has_stations()
+			ui.plaque(30,22,375,79 if guns else 57,INK)
 			ui.fit(44,46,347,"%s / %s 行驶     %s / %s 转向     %s %s"%[k.hint("drive_forward"),k.hint("drive_reverse"),k.hint("drive_left"),k.hint("drive_right"),k.hint("chart"),"战况" if room else "作战图"],15,TEXT)
 			ui.fit(44,68,347,"%s 开火    %s 瞄准    %s 维修    %s %s"%[k.hint("trigger"),k.hint("scope"),k.hint("fix"),k.hint("pause"),"菜单" if room else "操作表"],15,SUB)
+			if guns:
+				ui.fit(44,90,347,"%s 机枪%s     %s 切换枪位"%[k.hint("coax"),"联射" if v.gun_mode==0 else "射击",k.hint("mg_station")],15,AMBER)
 
 func _condition(value:float)->Color:
 	return RED if value<=0 else (AMBER if value<0.999 else BLUE)
@@ -193,6 +202,10 @@ func _schematic(center:Vector2):
 	ui.draw_line(pivot,tip,Color("11232e"),6,true)
 	ui.draw_line(pivot,tip,TEXT if a.parts.breech>0 else RED,2.7,true)
 	ui.draw_circle(tip,2.3,TEXT)
+	if v.gun_mode>0:
+		var direction:=Vector2.UP.rotated(_gun_heading()-u.heading)
+		ui.draw_line(center+direction*53,center+direction*66,AMBER,2.5,true)
+		ui.gem(center+direction*66,4,AMBER,2)
 	for part in parts:
 		if not a.crew.has(part.key):continue
 		var loc:=center+Vector2(part.center.x,part.center.z)*factor
@@ -277,28 +290,93 @@ func _round_icon(at:Vector2,kind:String,c:Color):
 func _reload_ratio()->float:
 	return clampf(1.0-v.u.reload/maxf(0.001,v.cooldown),0,1)
 
+func _has_stations()->bool:
+	return v.store.has("ap") and v.store.has("mg") and not v.guns.stations.is_empty()
+
+func _station_color(station:Dictionary)->Color:
+	if not station.ready or station.ammo==0:return RED
+	if station.reload>0:return AMBER
+	if not station.on:return SUB
+	return GREEN
+
+func _within_arc(station:Dictionary)->bool:
+	if station.key=="coax":return true
+	var frame:Basis=v.u.model.basis
+	if station.key!="bow":frame=frame*v.u.mount.basis
+	var target:=-(Basis(Vector3.UP,-v.yaw)*Basis(Vector3.RIGHT,v.pitch)).z
+	var local:=frame.transposed()*target
+	var offset:=wrapf(atan2(-local.x,-local.z)-station.zero,-PI,PI)
+	var elevation:=asin(clampf(local.y,-1.0,1.0))
+	var arc:Vector3=station.arc
+	return absf(offset)<=arc.x+0.00001 and elevation>=arc.y-0.00001 and elevation<=arc.z+0.00001
+
+func _station_state(station:Dictionary)->String:
+	if not station.ready:return "枪手阵亡" if not v.u.armor.crew.get(station.operator,0) else "枪位停用"
+	if station.ammo==0:return "弹药耗尽"
+	if station.reload>0:
+		return ("换弹匣" if station.size==20 else "换弹带")+" %.1f s"%station.reload
+	if not station.on:
+		if not _within_arc(station):return "射界外"
+		var target:=-(Basis(Vector3.UP,-v.yaw)*Basis(Vector3.RIGHT,v.pitch)).z
+		if station.key=="coax" or station.dir.dot(target)>0.99955:return "射界受阻"
+		return "跟瞄中"
+	return "射击中" if station.wait>0 else "就绪"
+
+func _stations(x:int):
+	var stations:Array=v.guns.stations
+	var width:=stations.size()*121-4
+	var selected:Dictionary=v.selected_station()
+	var title:String="机枪联射" if selected.is_empty() else "单控   /   "+selected.label
+	ui.box(x,668,width,29,INK)
+	ui.txt(x+10,688,title,15,AMBER,ui.bold)
+	ui.txt(x+width-10,688,("弹带" if v.u.us else "弹匣")+" / 备弹",13,SUB,ui.regular,2)
+	for i in stations.size():
+		var s:Dictionary=stations[i]
+		var active:bool=v.gun_mode==i+1
+		var col:=_station_color(s)
+		var lit:bool=active or v.gun_mode==0
+		var tone:=AMBER if active else (TEXT if lit else SUB)
+		var at:=x+i*121
+		ui.box(at,699,117,84,INK)
+		ui.box(at,699,117,3,AMBER if active else LINE)
+		ui.txt(at+10,721,GUNS[s.key],15,tone,ui.bold)
+		ui.txt(at+107,721,str(s.caliber),14,SUB,ui.digits,2)
+		ui.txt(at+10,747,"%d"%s.belt,21,tone if s.belt>0 else col,ui.digits)
+		ui.txt(at+107,747,"/ %d"%(s.ammo-s.belt),16,SUB,ui.digits,2)
+		var amount:float=1.0-s.reload/s.cycle if s.reload>0 else float(s.belt)/s.size
+		ui.box(at+10,753,97,2,LINE)
+		ui.box(at+10,753,97*clampf(amount,0,1),2,col)
+		ui.fit(at+10,775,97,_station_state(s),14,col)
+
 func _ammo():
 	var u=v.u
-	var first:int=720-v.store.size()*70
+	var stations:=_has_stations()
+	var slots:Array=["ap","he"] if stations else v.store.keys()
+	var first:int=720-(slots.size()*124+v.guns.stations.size()*121+8)/2 if stations else 720-slots.size()*70
+	var stride:=124 if stations else 140
 	var full:=Armor.loadout(u.vehicle)
 	var k=g.keys
-	for i in v.store.size():
-		var slot:String=v.store.keys()[i]
-		var active:bool=v.shell==slot
-		var x:int=first+i*140
+	for i in slots.size():
+		var slot:String=slots[i]
+		var active:bool=v.shell==slot and v.gun_mode==0
+		var x:int=first+i*stride
 		var c:Color=RED if v.store[slot]<=0 else (AMBER if active else SUB)
-		ui.box(x,708,134,75,INK)
-		ui.box(x,708,134,3,c if active else LINE)
+		ui.box(x,708,stride-6,75,INK)
+		ui.box(x,708,stride-6,3,c if active else LINE)
 		_round_icon(Vector2(x+22,746),slot,c)
 		ui.txt(x+43,735,AMMO[slot],15,c,ui.bold)
-		if v.store.size()>1:ui.fit(x+124,735,36,k.hint("coax" if slot=="mg" else slot),13,c,ui.regular,2)
-		ui.fit(x+43,765,84,"%d/%d"%[v.store[slot],full[slot]],20,TEXT if v.store[slot]>0 else RED,ui.digits)
+		if slots.size()>1 and g.hints.visible:
+			var hint:String=k.hint(slot).trim_prefix("手柄 十字 ")
+			ui.fit(x+stride-14,735,stride-104,hint,13,c,ui.regular,2)
+		ui.fit(x+43,765,stride-56,"%d/%d"%[v.store[slot],full[slot]],20,TEXT if v.store[slot]>0 else RED,ui.digits)
+	if stations:_stations(first+256)
+	var center:int=first+121 if stations else 720
 	if u.reload>0 and v.cooldown>0.32:
-		ui.box(611,688,218,5,INK)
-		ui.box(611,688,218*_reload_ratio(),5,AMBER)
-		ui.txt(720,677,"装填   %.1f s"%u.reload,17,TEXT,ui.bold,1,true)
+		ui.box(center-109,688,218,5,INK)
+		ui.box(center-109,688,218*_reload_ratio(),5,AMBER)
+		ui.txt(center,677,"主炮装填   %.1f s"%u.reload,17,TEXT,ui.bold,1,true)
 	if u.armor.parts.breech<=0:
-		ui.txt(720,647,"炮闩损坏",17,RED,ui.bold,1,true)
+		ui.txt(center,647,"炮闩损坏",17,RED,ui.bold,1,true)
 
 func _xz(p:Vector3)->Vector2:
 	return Vector2(p.x,p.z)
@@ -446,6 +524,8 @@ func _map():
 
 func _reticle():
 	var color:=TEXT if v.u.reload<=0 else AMBER
+	var gun:Dictionary=v.selected_station()
+	if not gun.is_empty():color=_station_color(gun)
 	for side in [-1,1]:
 		ui.line(720+side*7,405,720+side*19,405,Color.BLACK,3)
 		ui.line(720+side*7,405,720+side*19,405,TEXT)
@@ -461,6 +541,8 @@ func _reticle():
 func _optic():
 	var dark:=Color("060e0fdf")
 	var ink:=Color("161812db")
+	var gun:Dictionary=v.selected_station()
+	var speed:float=v.u.spec.velocity if gun.is_empty() else gun.velocity
 	ui.draw_arc(CENTER,685,0,TAU,192,dark,678,true)
 	ui.ring(CENTER,346,Color("080804"),6)
 	ui.ring(CENTER,337,Color("9889679d"))
@@ -477,13 +559,19 @@ func _optic():
 	var focal:=405.0/tan(deg_to_rad(g.cam.fov)*0.5)
 	var last:=-80.0
 	for r in range(200,1801,200):
-		var drop:float=0.5*9.81*r/pow(v.u.spec.velocity,2)*focal
+		var drop:float=0.5*9.81*r/pow(speed,2)*focal
 		if drop<5 or drop>220:continue
 		ui.line(707,405+drop,733,405+drop,ink,1.7)
 		if drop>last+15:
 			ui.txt(747,410+drop,str(r/100),14,ink,ui.digits)
 			last=drop
-	ui.txt(720,195,"炮镜   /   %d°      %s"%[int(g.cam.fov),AMMO[v.shell]],18,TEXT,ui.bold,1,true)
+	if gun.is_empty():
+		ui.txt(720,195,"炮镜   /   %d°      %s"%[int(g.cam.fov),AMMO[v.shell]],18,TEXT,ui.bold,1,true)
+	else:
+		ui.txt(720,195,"%s    /    %s mm      %d°"%[gun.label,str(gun.caliber),int(g.cam.fov)],18,TEXT,ui.bold,1,true)
+		ui.txt(720,220,_station_state(gun),15,_station_color(gun),ui.bold,1,true)
+		ui.ring(CENTER,45,ink,1.5)
+		if gun.key=="roof":ui.ring(CENTER,95,ink,1.5)
 	ui.txt(849,586,"> 1800 m" if v.range_m>=1800 else "%d m"%roundi(v.range_m),20,TEXT,ui.digits,1,true)
 	if v.u.spec.aa:
 		for radius in [59,122]:ui.ring(CENTER,radius,Color("211d18ad"),1.5)

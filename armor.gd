@@ -283,7 +283,7 @@ func _face(point:Vector3,direction:Vector3,box:AABB)->int:
 			else:face=0 if direction.z>0.0 else 2
 	return face
 
-func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,ammo_type:String,turret_yaw:=0.0)->Dictionary:
+func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,ammo_type:String,turret_yaw:=0.0,round_mm:=0.0)->Dictionary:
 	var hit_parts:Array[String]=[]
 	var fragments:Array[Vector3]=[]
 	var res:={"note":"未击穿","penetrated":false,"killed":false,
@@ -305,7 +305,10 @@ func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,am
 	var plate_point:=local_point
 	var caliber:=7.7
 	var pen:=8.0
-	if source in ["aa","gun"]:
+	if ammo_type=="mg" and round_mm>0:
+		caliber=round_mm
+		pen=24.0 if round_mm>=12.0 else 8.0
+	elif source in ["aa","gun"]:
 		caliber=20.0
 		pen=33.0 if source=="gun" else 30.0
 	elif TYPES.has(source) and (ammo_type!="mg" or source in ["tk94","m16"]):

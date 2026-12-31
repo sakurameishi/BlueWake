@@ -27,7 +27,7 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 META = PROJECT / "server"
-VERSION = "0.19.0-test.1"
+VERSION = "0.20.0-test.1"
 REUSE_VERSION = "0.17.0-test.1"
 REUSE_SHA = "28c235ab4d306cd13f3e0e1ccc21c0b2be1ba360f3eeee4163941657c4f922a7"
 BASE_SHA = "ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
@@ -36,7 +36,7 @@ TAG = f"bluewake-server:{VERSION}"
 ARCHIVE = f"BlueWake-{VERSION}-linux-amd64.zip"
 APP = ("dedicated.gd", "net_match.gd", "net_protocol.gd", "net_combat.gd", "flight.gd",
        "sandbox_plan.gd", "sandbox_match.gd", "sandbox_ground.gd", "sandbox_terrain.gd",
-       "island_layout.gd", "theatre.gd", "iwo_survey.gd", "armor.gd", "sandbox_motor.gd", "battle_rules.gd")
+       "island_layout.gd", "theatre.gd", "iwo_survey.gd", "armor.gd", "tank_guns.gd", "sandbox_motor.gd", "battle_rules.gd")
 ENGINE = "Godot_v4.7.2-stable_linux.x86_64"
 FILES = {
     "godot.zip": (
