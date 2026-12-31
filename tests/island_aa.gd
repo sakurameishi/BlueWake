@@ -142,6 +142,7 @@ func run():
 	for code in ["iwo","okinawa"]:
 		g.japanese=code=="okinawa"
 		g.restart(false,false,code)
+		g.new_enemy("fighter",g.land.center+Vector3.UP*400,PI,-1)
 		battery(true)
 		battery(false)
 		damage()

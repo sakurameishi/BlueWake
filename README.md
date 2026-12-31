@@ -4,13 +4,24 @@
 
 ## 下载与试玩
 
-从 [v0.16.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.16.0-test.1) 下载 `BlueWake-0.16.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人模式可离线运行，无需安装 Godot。
+从 [v0.17.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.17.0-test.1) 下载 `BlueWake-0.17.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
 
-本版更新机库菜单，单人和联机规则不变。联机沿用 **0.14.0-test.1 服务端**与协议 3，建议使用同一版客户端组队。
+## v0.17.0-test.1 沙盒编辑器与分批起飞
+
+进入 **出击 → 沙盒编辑器**。想先试一局，可直接选底部的「我方阵营」，点「单人出击」。也可以按以下顺序定制战局。
+
+1. **规则**　选登岛攻防、机场争夺、舰队决战、空中歼击或自由混战，调整战区、目标和时限。
+2. **兵力**　分别增减美日两军的飞机、舰艇和地面单位，设置增援间隔与玩家总架次。每方最多 8 架 AI 飞机，另有 4 个真人席位。
+3. **部署**　选择要编辑的一方，点地图安排舰队集结区。岛上可指定美军登陆滩头、双方主攻方向和九处据点的驻军权重。部队沿地形道路自行推进。
+4. **方案**　可在本机存取六套配置。详见[沙盒玩法](docs/flight-manual.md#沙盒编辑器)。
+
+沙盒和原七项单人任务开局时双方空中均无战机。AI 依次从甲板或跑道滑跑、抬头、爬升。守方优先用己方机场，攻方可从母舰出动，夺下机场后也能使用跑道。
+
+**和朋友玩沙盒**　开服者须部署本版 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战仍兼容协议 3，旧服务器可继续提供常规对战。
 
 ## v0.16.0-test.1 机库菜单
 
-- **出击**　「海空作战」收录五项海空任务，「岛屿战役」包含硫磺岛和冲绳。和朋友组队请选择「联机对战」。
+- **出击**　「海空作战」收录五项海空任务，「岛屿战役」包含硫磺岛和冲绳。固定规则的对战在「联机对战」，自定义战局在「沙盒编辑器」。
 - **训练**　练习着舰或特技飞行。
 - **设置**　调整操纵、声音和画质。要退出游戏，请在首页左下角选择退出并确认。
 
@@ -100,7 +111,7 @@
 
 联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**　从 [v0.14.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.14.0-test.1) 下载 `BlueWake-0.14.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种模式各一场 4 对 4，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**　从 [v0.17.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.17.0-test.1) 下载 `BlueWake-0.17.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## 历史更新 · v0.7.0-test.1 空地协同与航母轮换
 
@@ -284,7 +295,7 @@ python tools/test_network.py --godot $godot --script net_play
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.16.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.17.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

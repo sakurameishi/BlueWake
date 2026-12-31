@@ -126,7 +126,7 @@ func manual(i:int):
 	check(opt.assist and mat.get_shader_parameter("aided")==true,"restore assistance "+str(i))
 
 func guns():
-	var plane=g.planes[0]
+	var plane=g.new_enemy("fighter",g.cam.position-g.f.body.z*520,PI,1)
 	g.selected=plane
 	plane.pos=g.cam.position-g.f.body.z*520
 	plane.vel=g.f.vel+Vector3.RIGHT*57

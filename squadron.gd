@@ -241,7 +241,7 @@ func launch_escort_mission():
 			if a.vip: return
 	vip_launched=true
 	for i in 2: _add("strike",g.flagship,i,true)
-	g.ops.radio("苍鹰 · 双机已编队，请掩护我们进入投弹航线")
+	g.ops.radio("苍鹰 · 双机等待放飞，请掩护我们进入投弹航线")
 
 func _stock(a):
 	if a.ready: return

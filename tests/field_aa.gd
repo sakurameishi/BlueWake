@@ -86,6 +86,7 @@ func run():
 	for low in [false,true]:
 		g.low_spec=low
 		g.restart(false,false,"iwo")
+		g.new_enemy("fighter",g.land.center+Vector3.UP*400,PI,-1)
 		var land=g.land
 		land._wave()
 		check(land.column.size()==(2 if low else 3) and land.transports[0].cargo.size()==(6 if low else 8),"scenario scaling")

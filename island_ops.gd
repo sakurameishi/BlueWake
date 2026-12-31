@@ -86,7 +86,14 @@ func deploy(game,scenario:String):
 	support.vel=Vector3.ZERO
 	front=Front.new(self)
 	front.deploy()
-	g.new_enemy("fighter",center+Vector3(530,395,-830),PI,-1)
+	if g.japanese:
+		# The US landing force needs a visible launch facility until it
+		# holds a runway. Keep its supply route offshore for all 32 min.
+		var route:=Vector3(5790,0,3450) if code=="iwo" else Vector3(-6980,0,-1090)
+		g.flagship=g.add_ship("carrier",false,center+route,0.0)
+		g.flagship.launch_clock=1.0
+		g.flagship.speed_order=0.26
+		g.flagship.vel*=g.flagship.speed_order
 	_index_units()
 	_count_forces()
 	locked=goal()

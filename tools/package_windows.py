@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.16.0-test.1")
+    cli.add_argument("--version", default="0.17.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -119,6 +119,8 @@ def main():
                               ("deck_cycle", "DECK CYCLE "), ("air_battle", "AIR BATTLE "),
                               ("island_sortie", "ISLAND SORTIES 4 / 4"),
                               ("runway", "RUNWAY "), ("net_combat", "NET COMBAT "),
+                              ("sandbox_editor", "SANDBOX EDITOR "), ("sandbox_ground", "SANDBOX GROUND "),
+                              ("sandbox_match", "SANDBOX MATCH "),
                               ("net_match", "NET MATCH "), ("net_fragments", "NET FRAGMENTS ")]
 
         def verify_suite(suite, marker, *case):

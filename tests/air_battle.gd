@@ -90,25 +90,57 @@ func orders():
 	g.low_spec=true
 	g.restart(false,false,"iwo")
 	g.raids.start(g)
-	check(g.raids.count(g)==4 and g.raids.count(g,true)==1,"lighter initial island group")
-	for a in g.planes: a.gone=true
-	g.raids.step(g,28.0)
-	# A pair must roll and clear their own runways before another can launch.
-	for half in 2:
-		for tick in 720:
-			for base in g.fields:
-				base.step(DT)
-				if base.traffic!=null:base.traffic.update(DT,g)
-		g.raids.step(g,12.0)
-		if half==0:check(g.raids.reinforcements==2,"island reserve launch spacing")
+	check(g.raids.count(g)==0,"airspace starts empty")
+	g.combat=true
+	g.raids.step(g,1.1)
+	check(g.raids.count(g)==1 and g.raids.count(g,true)==1,"single departure from island")
+	# The first pair must be staggered across the available runways.
+	for i in 60*34:
+		for base in g.fields:base.step(DT)
+		g.raids.step(g,DT)
+		for a in g.planes:
+			if a.airbase>=0 and g.fields[a.airbase].traffic==a:a.update(DT,g)
+		if i==60*5:check(g.raids.count(g)==1,"one departure at a time")
+		if i==60*15:check(g.raids.reinforcements==2,"island reserve launch spacing")
 	check(g.raids.reinforcements==4 and g.raids.count(g)<=5,"limited island reserve waves")
+	# Losing both fields cancels sorties, without drawing an off-map reserve.
+	for a in g.planes:a.gone=true
+	for base in g.fields:
+		g.land.owners[base.index]=true
+		g.land.control[base.index]=1
+		base.step(DT)
+		base.step(14)
+	for i in 5:g.raids.step(g,30)
+	check(g.raids.reinforcements==4 and g.raids.count(g)==0,"no airborne fallback after loss of both airfields")
+	# The new owners may launch from the same strip after consolidation.
+	var base=g.airbase_for(true)
+	check(base!=null and g.airbase_for(false)==null,"runway ownership follows capture")
+	g.f.state="air"
+	g.f.p=Vector3(400,290,700)
+	g.wing.dispatch("escort")
+	for tick in 50:g.wing.step(DT)
+	check(base.traffic!=null and base.traffic==g.allies[0] and base.stage=="depart","new owners launch on captured strip")
 	g.low_spec=false
 	g.restart(false,false,"strike")
 	g.raids.start(g)
 	g.flagship.parts.bridge=0
 	g.flagship.launch_clock=0
-	g.war.naval_fire(g.flagship,DT)
+	g.raids.step(g,DT)
 	check(g.raids.reinforcements==0,"disabled enemy bridge prevents new sorties")
+	g.restart(false,false,"defend")
+	g.combat=true
+	g.raids.start(g)
+	g.ops.tick(DT)
+	g.raids.step(g,1.1)
+	check(g.planes.size()==1 and g.raids.pending()==1,"only one attacker at the first alarm")
+	g.flagship.parts.deck=0.0
+	g.raids.step(g,30)
+	g.ops.tick(30)
+	check(g.planes.size()==1 and g.raids.raid_orders.is_empty() and not g.ops.done,"disabled flight deck cannot launch the rest of a raid")
+	g.planes[0].dead=true
+	g.ops.engaged=true
+	g.ops.tick(DT)
+	check(g.ops.done,"defense finishes when the disabled carrier has no live threats")
 	g.restart(true)
 	g.raids.start(g)
 	check(not g.raids.active and not g.wing.rotation,"no new aircraft in training")

@@ -1,5 +1,6 @@
 extends RefCounted
 const Wire=preload("res://net_protocol.gd")
+var proposal:=[]
 var peer:ENetMultiplayerPeer
 var slot:=0
 var kind:="fleet"
@@ -14,8 +15,9 @@ var events:=[]
 var last_input:=0
 var receiver:=Wire.new()
 
-func open(address:String,password:String,mode:String,team:int):
+func open(address:String,password:String,mode:String,team:int,config:=[]):
 	close()
+	proposal=config.duplicate()
 	kind=mode
 	preferred=clampi(team,0,1)
 	last_tick=-1
@@ -82,13 +84,17 @@ func poll():
 				reason="服务器版本不兼容，请使用同版本客户端"
 				break
 			status="正在验证房间口令…"
-			Wire.send(peer,1,Wire.small(["join",kind,preferred,Wire.proof(secret,msg[2],kind)]),true)
+			var scope:=kind
+			if kind=="sandbox":scope+="/"+str(preferred)+"/"+JSON.stringify(proposal)
+			var request:=["join",kind,preferred,Wire.proof(secret,msg[2],scope)]
+			if kind=="sandbox":request.append(proposal)
+			Wire.send(peer,1,Wire.small(request),true)
 			secret=""
 		elif msg.size()==3 and msg[0]=="ok" and msg[2] is String and msg[2]==kind and slot==0 and secret.is_empty() and Wire.integer(msg[1],1,2*Wire.SLOTS):
 			slot=int(msg[1])
 			status="正在同步战场…"
 		elif msg.size()==2 and msg[0]=="error" and msg[1] is String:
-			reason=msg[1].left(80)
+			reason="服务器未支持沙盒，请使用 0.17 新服务端" if kind=="sandbox" and msg[1]=="客户端版本不匹配" else msg[1].left(80)
 			break
 	if not reason.is_empty():
 		close()

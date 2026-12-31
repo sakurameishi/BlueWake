@@ -30,8 +30,6 @@ func _init(game):
 
 func deploy():
 	g.flagship=g.add_ship("carrier",false,Vector3(210,0,-5300),-0.035)
-	g.flagship.reserve=2
-	g.flagship.launch_clock=86
 	for ally in [false,true]:
 		for i in HULLS.size():
 			var port:Vector2=SCREEN[i]
@@ -47,11 +45,6 @@ func deploy():
 			s.tubes_cd=rng.randf_range(8,15)
 			s.gun_clock=rng.randf_range(3.8,9.3)
 			if ally and i==0: guard=s
-	g.new_enemy("fighter",Vector3(-1350,500,-3910),PI,1)
-	g.new_enemy("fighter",Vector3(1320,690,-4460),PI,-1)
-	g.new_enemy("bomber",Vector3(-850,285,-4740),PI,1)
-	var raid=g.new_enemy("bomber",Vector3(950,87,-4900),PI,-1)
-	raid.torpedo_run=true
 
 func relief(sign_:float):
 	# Reinforcements approach from the flank. The destroyers already have
@@ -100,7 +93,7 @@ func _choose(s)->int:
 	for i in g.ships.size():
 		var t=g.ships[i]
 		if t.friendly==s.friendly or t.gone or t.sinking: continue
-		if s.friendly and t==g.flagship and not g.ops.attack_open: continue
+		if s.friendly and t.kind=="carrier" and (t!=g.flagship or not g.ops.attack_open): continue
 		var weight:float=s.pos.distance_to(t.pos)
 		# Screen the carrier against the nearest surface threat. Ships with
 		# disabled artillery remain attackable but lose their priority.

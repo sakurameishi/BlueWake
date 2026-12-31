@@ -39,7 +39,7 @@ func run():
 	await check_page([5,12,27])
 	g.hangar.back()
 	g.hangar.activate(20)
-	await check_page([23,24,11,27])
+	await check_page([23,24,11,31,27])
 	g.hangar.activate(23)
 	await check_page([0,1,2,3,4,27])
 	g.hangar.activate(4)

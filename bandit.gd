@@ -29,6 +29,8 @@ var guard:=false
 var patrol_offset:=Vector3.ZERO
 var roll_ship
 var roll_time:=0.0
+var climb_axis:=Vector3.FORWARD
+var chassis
 var deck_launch:=false
 var airbase:=-1
 var _retarget := 0.0
@@ -114,17 +116,25 @@ func _roll(d:float,g):
 		dead=true
 		roll_ship=null
 		return
+	if chassis==null:chassis=preload("res://flight.gd").new()
 	roll_time+=d
 	var ship=roll_ship
-	var run:=10.0*roll_time+4.0*roll_time*roll_time
-	var v:=10.0+8.0*roll_time
+	var run:=4.5*roll_time*roll_time
+	var v:=9.0*roll_time
 	heading=atan2(-ship.course.z.x,ship.course.z.z)
 	pitch=0.044+0.048*smoothstep(129,182,run)
-	pos=ship.model.transform*Vector3(0,17.55,83-run)
+	chassis.state="deck"
+	chassis.body=Basis(Vector3.RIGHT,pitch)
+	chassis.p=Vector3(0,17.55,83-run)
+	chassis._seat_gear()
+	chassis._roll_wheels(d,v)
+	pos=ship.model.transform*chassis.p
 	vel=ship.vel-ship.course.z*v
-	model.transform=Transform3D(ship.model.basis*Basis(Vector3.RIGHT,pitch),pos)
-	model.pose(g.t,0.96,1,0,1,0,0,{},hp)
+	model.transform=Transform3D(ship.model.basis*chassis.body,pos)
+	model.set_undercarriage(chassis)
+	model.pose(g.t,0.96,1,0,1,0,0,stores(),hp)
 	if run>=188:
+		climb_axis=-ship.course.z
 		roll_ship=null
 		age=0.0
 		vel.y=4.7
@@ -167,22 +177,10 @@ func _fighter(g, d:float) -> Vector3:
 			attack_time = 2.45
 	return desired
 
-func _classic_run(g) -> Vector3:
-	var desired:Vector3=g.home.pos+Vector3(slot*6,230,0)
-	var impact_t := sqrt(maxf(0.0,(pos.y-16)*2/9.81))
-	desired += g.home.vel*impact_t
-	var drop:Vector3 = pos+vel*impact_t
-	if not returning and (drop-desired).length()<50:
-		g.war.spawn("raid",pos,vel,2,14.0)
-		returning = true
-		spent = true
-	if pos.z>g.home.pos.z+300: returning = true
-	if returning:
-		desired = g.flagship.pos+Vector3(slot*130,370,-1250)
-		if pos.distance_to(desired)<480 and g.flagship.usable():
-			returning = false
-			spent = false
-	return desired
+func stores()->Dictionary:
+	if not bomber or spent:return {}
+	if torpedo_run:return {"torpedo":1}
+	return {"bomb":2 if ground_attack else 1}
 
 func _outbound(d:float) -> Vector3:
 	if _withdraw<=0:
@@ -256,6 +254,7 @@ func update(d:float,g):
 		_roll(d,g)
 		return
 	age += d
+	if deck_launch and age>134 and (g.land!=null or not bomber):returning=true
 	smoke_time -= d
 	attack_time -= d
 	egress -= d
@@ -272,7 +271,12 @@ func update(d:float,g):
 		var desired:Vector3
 		var speed := 87.0 if bomber else 113.0
 		speed *= (0.68+0.32*hp.engine)
-		if returning and deck_launch and g.land!=null:
+		if launched and age<6:
+			# Do not lock or fire, begin an attack run, or react to a
+			# different carrier becoming flagship during the climb.
+			speed=64+age*(3.8 if bomber else 5.0)
+			desired=pos+climb_axis*420+Vector3.UP*112
+		elif returning and deck_launch and (g.land!=null or not bomber):
 			desired=_outbound(d)
 			if gone:return
 		elif ground_attack:
@@ -283,16 +287,10 @@ func update(d:float,g):
 				if cas.done: returning=true
 			if gone: return
 		elif bomber:
-			if not torpedo_run and g.ops.id=="strike" and self not in g.ops.attackers and (not returning or g.flagship.usable()):
-				desired = _classic_run(g)
-			else:
-				desired = _attack_run(g,d,speed)
-				if gone: return
+			desired=_attack_run(g,d,speed)
+			if gone:return
 		else:
-			desired = _fighter(g,d)
-		if launched and age<6:
-			speed = 62+age*5
-			desired = pos - g.flagship.course.z*420 + Vector3.UP*112
+			desired=_fighter(g,d)
 		var delta := desired-pos
 		var yaw := wrapf(atan2(delta.x,-delta.z)-heading,-PI,PI)
 		var omega := (0.147 if bomber else 0.33)*minf(hp.left,hp.right)
@@ -325,5 +323,13 @@ func update(d:float,g):
 		g.fx.smoke(pos,1.9,false)
 	model.transform = Transform3D(Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank),pos)
 	if g.frames%3==0 or (deck_launch and launched):
-		var gear:=1.0-smoothstep(0.85,3.05,age) if deck_launch else 0.0
-		model.pose(g.t,0 if dead else 0.95,gear,0,gear,bank,pitch,{},hp)
+		var gear:=1.0-smoothstep(0.85,3.05,age) if chassis!=null else 0.0
+		if chassis!=null:
+			chassis.state="air"
+			chassis.gear_cmd=0
+			chassis.gear=gear
+			chassis.strut=chassis.strut.move_toward(Vector3.ZERO,1.6*d)
+			chassis._roll_wheels(d,0.0)
+			model.set_undercarriage(chassis)
+			if gear<=0:chassis=null
+		model.pose(g.t,0 if dead else 0.95,gear,0,gear,bank,pitch,stores(),hp)

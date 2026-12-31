@@ -125,7 +125,7 @@ func _load(a:Dictionary):
 
 func _spawn(a:Dictionary):
 	var f=a.f
-	var home=combat.ships[a.team]
+	var home=combat.ships[a.get("base",a.team)]
 	f.respot(home)
 	f.reason=""
 	f.timer=0
@@ -183,7 +183,7 @@ func control(id:int,c:Array)->bool:
 		f.flap_cmd=float(c[12]>0)
 		if f.state=="air":
 			f.gear_cmd=float(c[11]>0)
-			f.hook_cmd=float(c[13]>0 and kind=="fleet")
+			f.hook_cmd=float(c[13]>0 and kind!="air")
 	a.weapon=Wire.WEAPONS[clampi(int(c[15]),0,2)]
 	a.shoot=c[16]>0
 	a.drop=c[17]>0
@@ -191,7 +191,7 @@ func control(id:int,c:Array)->bool:
 
 func _human(a:Dictionary,d:float):
 	var f=a.f
-	var home=combat.ships[a.team]
+	var home=combat.ships[a.get("base",a.team)]
 	a.quiet+=d
 	var c:Array=a.input
 	var before:String=f.state

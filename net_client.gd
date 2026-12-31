@@ -1,4 +1,8 @@
 extends RefCounted
+const Plan=preload("res://sandbox_plan.gd")
+const Match=preload("res://sandbox_match.gd")
+const GroundView=preload("res://sandbox_ground_view.gd")
+const Display=preload("res://sandbox_status.gd")
 const Link=preload("res://net_link.gd")
 const Wire=preload("res://net_protocol.gd")
 const Lobby=preload("res://net_lobby.gd")
@@ -27,6 +31,12 @@ class Contact:
 	var shown_body:=Basis.IDENTITY
 
 var g
+var solo_room
+var sandbox:=false
+var hosting:=false
+var plan:={}
+var ground
+var _display
 var link:=Link.new()
 var lobby
 var active:=false
@@ -51,23 +61,53 @@ var mode_seq:=-1
 
 func _init(game):
 	g=game
+	_display=Display.new(self)
 	lobby=Lobby.new()
 	g.ui.add_child(lobby)
 	lobby.setup(g)
 	lobby.connect_requested.connect(join)
 	lobby.back_requested.connect(leave)
 
+func open_sandbox(config:Dictionary,side:int,host:bool):
+	sandbox=true
+	hosting=host
+	plan=Plan.clean(config) if host else {}
+	if host and plan.is_empty():return
+	previous_side=g.japanese
+	g.mode="connect"
+	g.capture()
+	lobby.open(true,host,side,Plan.NAMES[plan.mode] if host else "")
+
+func solo(config:Dictionary,side:int):
+	plan=Plan.clean(config)
+	if plan.is_empty():return
+	link.close()
+	link.kind="sandbox"
+	link.last_input=0
+	previous_side=g.japanese
+	sandbox=true
+	solo_room=Match.new(plan)
+	solo_room.local_only=true
+	link.slot=solo_room.join(1,side)
+	start(Wire.frame_data(solo_room))
+
 func open():
+	sandbox=false
 	previous_side=g.japanese
 	g.mode="connect"
 	g.capture()
 	lobby.open()
 
 func join(address:String,password:String,kind:String,side:int):
-	link.open(address,password,kind,side)
+	link.open(address,password,"sandbox" if sandbox else kind,side,Plan.pack(plan) if sandbox and hosting else [])
 	lobby.status(link.reason if link.peer==null else link.status,link.peer!=null)
 
 func leave():
+	var go_back:=sandbox
+	solo_room=null
+	sandbox=false
+	ground=null
+	plan={}
 	link.close()
 	lobby.hide_panel()
 	if active:
@@ -83,7 +123,8 @@ func leave():
 	else:
 		g.mode="hangar"
 		g.capture()
-	g.hangar.show_page(g.hangar.DEPLOY,11)
+	g.hangar.show_page(g.hangar.DEPLOY,g.hangar.SANDBOX if go_back else 11)
+	if go_back:g.editor.open()
 
 func command(key:int)->bool:
 	if key==KEY_O or key==KEY_F1:
@@ -109,8 +150,10 @@ func poll():
 	if not link.reason.is_empty():
 		var why:=link.reason
 		if active:
+			var custom:=sandbox
 			leave()
-			open()
+			if custom:open_sandbox({},team,false)
+			else:open()
 		lobby.status(why,false)
 		return
 	if not active: lobby.status(link.status,true)
@@ -123,6 +166,9 @@ func poll():
 
 func start(data:Dictionary):
 	state=data
+	sandbox=link.kind=="sandbox"
+	if sandbox:plan=Plan.unpack(data.plan)
+	ground=null
 	lobby.hide_panel()
 	active=true
 	team=(link.slot-1)>>2
@@ -163,17 +209,19 @@ func build_scene():
 			base.build(i==1)
 			fields.append(base)
 	g.flagship=ships[1-team]
+	if sandbox and plan.map!="sea":ground=GroundView.new(g,plan)
 	for row in state.planes:
 		var id:=int(row.id)
 		if id==link.slot: continue
 		var c:=Contact.new()
 		c.model=Frame.new()
-		c.flight.japanese=id>4
+		var own:int=int(row.get("team",(id-1)>>2))
+		c.flight.japanese=own==1
 		c.flight.runway=g.f.runway
 		g.world.add_child(c.model)
-		c.model.build("player",id>4)
+		c.model.build("player",own==1)
 		remote[id]=c
-		if (id-1)>>2==team: g.allies.append(c)
+		if own==team: g.allies.append(c)
 		else: g.planes.append(c)
 	g.selected=g.flagship
 
@@ -239,6 +287,7 @@ func _receive(data:Dictionary):
 	state=data
 	lag=0
 	g.seconds=data.time*0.001
+	if ground!=null:ground.apply(data.ground)
 	for i in ships.size():
 		var s=ships[i]
 		var r=data.ships[i]
@@ -255,7 +304,8 @@ func _receive(data:Dictionary):
 			_player(r)
 			continue
 		var c=remote[id]
-		c.label=NAMES[(id-1)>>2]+" %02d"%((id-1)%4+1)+(" · AI" if r.bot else "")
+		c.label=NAMES[int(r.get("team",(id-1)>>2))]+" %02d"%((id-1)%4+1 if id<=8 else id-8)+(" · AI" if r.bot else "")
+		if id>8:c.label+=" 轰炸" if r.load==0 else " 战斗"
 		c.aim=Wire.vec(r.p)
 		var snap:bool=c.dead or c.generation!=int(r.gen) or c.state!=r.s or c.pos.distance_to(c.aim)>40
 		c.state=r.s
@@ -273,6 +323,13 @@ func _receive(data:Dictionary):
 
 func _player(r):
 	local=r
+	if sandbox:
+		g.home=ships[int(r.base)]
+		if g.flagship.sinking:
+			for s in ships:
+				if not s.friendly and not s.sinking and s.kind=="carrier":
+					g.flagship=s
+					break
 	var f=g.f
 	var fresh:=generation!=int(r.gen)
 	if not fresh: _watch_mode()
@@ -298,6 +355,7 @@ func _player(r):
 		drop=false
 		tx=0
 		if g.f.runway: g.pick()
+		elif ground!=null:g.selected=null
 		else: g.selected=g.flagship
 		if r.land>0 and r.s=="deck": f.notify("新机就位  /  满油满弹"+("  ·  "+g.hints.prefix("brake")+"松开轮刹" if g.hints.visible else ""),3)
 	var target:=Wire.vec(r.p)
@@ -418,12 +476,25 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 			drop=true
 	tx-=d
 	if tx<=0:
-		link.send([0,0,generation,f.target_h,f.target_p,f.power,x,yaw,dive,int(boost),int(brake),
+		var input:=[0,0,generation,f.target_h,f.target_p,f.power,x,yaw,dive,int(boost),int(brake),
 			f.gear_cmd,f.flap_cmd,f.hook_cmd,int(f.brakes),release_slot if drop else Wire.WEAPONS.find(g.war.weapon),
-			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual)])
+			int(shot),int(drop),g.loadout,throttle,int(g.guidance),int(wanted_manual)]
+		if solo_room!=null:
+			link.last_input+=1
+			input[1]=link.last_input
+			solo_room.control(link.slot,input)
+		else:link.send(input)
 		shot=false
 		drop=false
 		tx=1.0/30.0
+	if solo_room!=null:
+		if leaving:return
+		solo_room.step(d)
+		if solo_room.tick%3==0:
+			var data:=Wire.frame_data(solo_room)
+			_receive(data)
+			for ev in data.events:_event(ev)
+	if ground!=null:ground.step(d)
 	var dt:=d if lag<0.24 and state.winner<0 else 0.0
 	for s in ships:
 		s.pos+=s.vel*dt
@@ -473,6 +544,9 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	g.fx.step(d,g.ships,g.cam.position)
 
 func draw_status(ui):
+	if sandbox:
+		_display.hud(ui)
+		return
 	var air:bool=g.f.runway
 	var seconds:=maxi(0,600-int(state.time*0.001)) if air else int(state.time*0.001)
 	ui.plaque(32,28,338,111)
@@ -493,17 +567,20 @@ func draw_overlay(ui):
 	var prompt:=""
 	if ended:
 		title="平局" if state.winner==2 else ("我方胜利" if state.winner==team else "我方战败")
-		prompt="%d 秒后重新开局"%state.reset
+		prompt=("%s 退出并编辑方案"%g.keys.hint("leave_flight")) if solo_room!=null else "%d 秒后重新开局"%state.reset
 	elif local.s=="dead":
 		title="座机损失"
 		prompt="%d 秒后补机"%ceili(local.w/1000.0)
+		if sandbox and plan.teams[team].lives>0 and local.d>=plan.teams[team].lives:
+			prompt="架次用尽  /  查看战绩或退出本局"
 	elif local.s=="queued":
 		title="等待放飞"
 		prompt="起降区正在使用，腾空后自动出发"
 	elif lag>0.7:
 		title="等待服务器"
 		prompt="正在恢复战场同步"
-	if roster or ended:
+	if sandbox and (roster or ended):_display.board(ui,ended)
+	elif roster or ended:
 		ui.plaque(268,202,904,381,Color("071d2af5"))
 		ui.txt(307,248,"飞行队战绩   /   第 %d 局"%state.round,24,ui.GOLD,ui.bold)
 		if g.hints.visible:

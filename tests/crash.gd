@@ -126,7 +126,7 @@ func run():
 	verify(g.mode=="crash" and g.crash.struck==g.home and g.home.fire>0,"hard landing wrecks on friendly flight deck")
 	g.restart(false,false,"escort")
 	g.combat=true
-	var a=g.planes[0]
+	var a=g.new_enemy("fighter",g.home.pos+Vector3.UP*40,PI,1)
 	a.dead=true
 	a.pos=g.home.pos+Vector3(0,21,36)
 	a.vel=Vector3(0,-50,0)

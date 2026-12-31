@@ -29,6 +29,7 @@ const Wreckage=preload("res://wreckage.gd")
 var controls
 var pilot
 var hangar
+var editor
 var school
 var pointer
 var previous_mode:="hangar"
@@ -101,6 +102,7 @@ func _ready():
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
 	hangar=preload("res://hangar.gd").new(self)
+	editor=preload("res://sandbox_editor.gd").new(self)
 	school=preload("res://acro_school.gd").new(self)
 	pointer=preload("res://pointer_roll.gd").new(self)
 	if not headless:
@@ -397,12 +399,12 @@ func pick(delta:=1):
 	var choices := []
 	if land!=null and not ops.done: choices.append(land)
 	for enemy in planes:
-		if not enemy.dead and not enemy.gone: choices.append(enemy)
+		if ops.visible_target(enemy): choices.append(enemy)
 	for ship in ships:
 		if not f.runway and not ship.friendly and ops.visible_target(ship): choices.append(ship)
 	if choices.is_empty():
 		selected=home
-		navigate=true
+		navigate=ops.done or practice or ops.contact
 		return
 	selected=choices[posmod(choices.find(selected)+delta,choices.size())]
 	navigate=false
@@ -608,6 +610,9 @@ func _input(ev):
 	if headless and sim_only:return
 	if mode=="controls":
 		controls.handle(ev)
+		return
+	if mode=="sandbox":
+		editor.event(ev)
 		return
 	if mode=="connect":
 		online.lobby.route(ev)
@@ -957,6 +962,8 @@ func look(d:float):
 	if absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
 	if land!=null:
 		cam.position.y=maxf(cam.position.y,land.terrain.height_at(cam.position)+1.2)
+	elif online!=null and online.active and online.ground!=null:
+		cam.position.y=maxf(cam.position.y,online.ground.terrain.height_at(cam.position)+1.2)
 	if cockpit.visible:
 		# Terrain clearance can move the eye, never the gun axis.
 		cam.basis=f.body

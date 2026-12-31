@@ -1,5 +1,7 @@
 extends RefCounted
 const VERSION:=3
+const Plan=preload("res://sandbox_plan.gd")
+const Ground=preload("res://sandbox_ground.gd")
 const PORT:=27888
 const SLOTS:=4
 const WEAPONS:=["rocket","bomb","torpedo"]
@@ -109,7 +111,23 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 	if not integer(state.get("tick"),tick,tick) or not integer(state.get("round"),1,2147483647): return false
 	if not integer(state.get("time"),0,2147483647) or not integer(state.get("reset"),0,60): return false
 	if not integer(state.get("winner"),-1,2) or not _row(state.get("score"),2,0,2147483647): return false
-	if not state.get("planes") is Array or state.planes.size()!=SLOTS*2: return false
+	var custom:=kind=="sandbox"
+	var p:={}
+	var ai:=[]
+	var hulls:=[]
+	if custom:
+		p=Plan.unpack(state.get("plan"))
+		if p.is_empty():return false
+		if p.map!="sea":
+			if not state.get("ground") is Array or state.ground.is_empty() or not Ground.valid(state.ground):return false
+			var count:=0
+			for t in p.teams:count+=t.rifle+t.tank+t.aa
+			if state.ground[1].size()!=count:return false
+		elif state.get("ground")!=[]:return false
+		if not _row(state.get("progress"),3,0,2147483647):return false
+		ai=Plan.air_units(p)
+		hulls=Plan.hulls(p)
+	if not state.get("planes") is Array or state.planes.size()!=SLOTS*2+ai.size(): return false
 	for i in state.planes.size():
 		var a=state.planes[i]
 		if not a is Dictionary or not integer(a.get("id"),i+1,i+1) or not a.get("s") is String or a.s not in PLANE_STATES: return false
@@ -128,13 +146,19 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		if not integer(a.get("n"),-1,2147483647): return false
 		for field in ["h","t","b","yaw","r","g","l","o","z","fuel","heat","w","power"]:
 			if not integer(a.get(field),-1000000,1000000): return false
+		if custom:
+			var side_:int=(i>>2) if i<8 else ai[i-8][0]
+			if not integer(a.get("team"),side_,side_) or not integer(a.get("base"),-2,hulls.size()-1):return false
+			if a.base<0 and (i<8 or p.map=="sea"):return false
+			if a.base>=0 and (hulls[int(a.base)][0]!=side_ or hulls[int(a.base)][1]!="carrier"):return false
+			if i>=8 and not a.bot:return false
 	var fleet:=kind=="fleet"
-	if not state.get("ships") is Array or state.ships.size()!=(HULLS.size() if fleet else 2): return false
+	if not state.get("ships") is Array or state.ships.size()!=(hulls.size() if custom else (HULLS.size() if fleet else 2)): return false
 	for i in state.ships.size():
 		var s=state.ships[i]
-		var side:int=i if i<2 else int(i>=5)
+		var side:int=hulls[i][0] if custom else (i if i<2 else int(i>=5))
 		if not s is Dictionary or not integer(s.get("team"),side,side) or not s.get("k") is String: return false
-		if s.k!=(HULLS[i] if fleet else "airfield"): return false
+		if s.k!=(hulls[i][1] if custom else (HULLS[i] if fleet else "airfield")): return false
 		if not _point(s.get("p")) or not _point(s.get("v")) or not _point(s.get("target")): return false
 		if not s.get("sink") is bool or not _row(s.get("parts"),PARTS.size(),0,1000): return false
 		if not integer(s.get("hp"),0,1000) or not integer(s.get("fire"),0,1000) or not integer(s.get("flood"),0,5000): return false
@@ -144,7 +168,7 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		if not integer(s[0],1,2147483647) or not integer(s[1],0,1) or not _point(s[3]) or not _point(s[4]): return false
 	if not state.get("events") is Array or state.events.size()>128: return false
 	for e in state.events:
-		if not e is Array or e.size()!=3 or not e[0] is String or e[0] not in EFFECTS or not _point(e[1]) or not integer(e[2],0,SLOTS*2): return false
+		if not e is Array or e.size()!=3 or not e[0] is String or e[0] not in EFFECTS or not _point(e[1]) or not integer(e[2],0,state.planes.size()): return false
 	return true
 
 static func proof(password:String,nonce:String,kind:String)->String:
@@ -216,9 +240,12 @@ static func aircraft(a:Dictionary)->Dictionary:
 	if row.manual:
 		var q:Quaternion=f.track.get_rotation_quaternion().normalized()
 		row.q=[roundi(q.x*10000),roundi(q.y*10000),roundi(q.z*10000),roundi(q.w*10000)]
+	if a.has("base"):
+		row.base=a.base
+		row.team=a.team
 	return row
 
-static func snapshot(room)->PackedByteArray:
+static func frame_data(room)->Dictionary:
 	var planes:=[]
 	var ships:=[]
 	var shots:=[]
@@ -233,5 +260,13 @@ static func snapshot(room)->PackedByteArray:
 	for e in room.combat.events:
 		events.append([e[0],xyz(e[1]),e[2]])
 	room.combat.events.clear()
-	return world({"tick":room.tick,"time":roundi(room.elapsed*1000),"score":room.score,"winner":room.winner,
-		"round":room.round_id,"planes":planes,"ships":ships,"shots":shots,"events":events,"reset":ceili(room.restart_in)})
+	var data:={"tick":room.tick,"time":roundi(room.elapsed*1000),"score":room.score,"winner":room.winner,
+		"round":room.round_id,"planes":planes,"ships":ships,"shots":shots,"events":events,"reset":ceili(room.restart_in)}
+	if room.kind=="sandbox":
+		data.plan=Plan.pack(room.plan)
+		data.progress=room.progress
+		data.ground=room.ground.snapshot() if room.ground!=null else []
+	return data
+
+static func snapshot(room)->PackedByteArray:
+	return world(frame_data(room))

@@ -1,8 +1,15 @@
-# 碧海归航 · Linux 联机服 v0.14.0-test.1
+# 碧海归航 · Linux 联机服 v0.17.0-test.1
 
 发布的 Linux ZIP 适用 **x86_64 / amd64** 的 Linux 服务器，需要 Docker Engine 和 Compose V2。ARM 机器不能原生运行此包。无需显卡、桌面、外部数据库或单独安装 Godot。压缩包带有可离线导入的服务端镜像。Docker 启动脚本和游戏日志均不显示房间口令。
 
-一个服务端同时提供航母决战和机场空战，每种模式各一场 4 对 4。双方各有四个席位，缺人时由 AI 补位。两种模式共用同一个 UDP 端口和房间口令，Docker 默认端口为 **27888**。玩家在同版本 Windows 客户端的机库按 **8**，填写完整地址（如 `example.org:27888`）和服务器密码。与好友选择相同的对战模式，再选阵营偏好，按 **Enter** 加入。不要把宝塔管理地址、登录密码或 SSH 账号发给玩家。
+一个服务端可以同时运行航母决战、机场空战和自定义沙盒各一场，三者共用同一个 UDP 端口和房间口令，Docker 默认端口为 **27888**。只向玩家提供游戏地址（如 `example.org:27888`）和口令。不要分享宝塔管理地址、登录密码或 SSH 账号。
+
+## 选房与升级
+
+- **常规对战**　玩家在机库按 **8**，填地址和口令，选同一模式和阵营偏好，按 **Enter** 加入。每场 4 对 4，AI 补位。两种常规模式沿用协议 3。
+- **沙盒**　客户端与服务端均使用 v0.17.0-test.1。房主在「出击 → 沙盒编辑器」设好方案，点「创建房间」，填地址和口令，选阵营后点「开设沙盒」。朋友从编辑器点「加入房间」，用相同地址和口令选边加入。每方 4 名真人，另可配置最多 8 架 AI 飞机。
+- **更换方案**　同一服务器只允许一场沙盒。先创建成功的玩家提供配置，其他人不能覆盖。房主退出后战斗可继续。所有沙盒玩家离开后，房间关闭，任一持有口令的玩家可重新创建。
+- **从旧版升级**　旧服可继续运行两种常规对战。要开放沙盒，请通知在线玩家，备份原编排与私有 `.env`。脚本部署可将新版解压到独立目录，沿用原 `.env` 和外部端口映射，再执行 `sh start.sh` 更新同名项目。面板部署应导入新版镜像并更新原编排的镜像标签，保留原口令和外部端口。待新进程日志同时出现 `BLUE WAKE READY` 和 `sandbox=4v4`，再让房主开房测试。
 
 ## 方式一 · 宝塔终端一条命令
 
@@ -19,7 +26,7 @@ sh start.sh
 
 ## 方式二 · 全程用宝塔面板
 
-1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.14.0-test.1`。
+1. 打开 **Docker → 本地镜像 → 导入镜像**，选择解压出的 `bluewake-server.tar`。待列表显示 `bluewake-server:0.17.0-test.1`。
 2. 打开 **Docker → 容器编排 → 添加容器编排**，项目名填 `bluewake`。粘贴随包的 `docker-compose.yml`。
 3. 在面板的环境变量或 `.env` 区域填写 `BLUEWAKE_PASSWORD=` 后紧接房间口令。若面板没有该区域，将 YAML 中 `BLUEWAKE_PASSWORD` 这一行双引号里的内容整体替换为自己设置的随机字母与数字。口令长度为 6 至 80 个字符。保护面板和编排的读取权限。
 4. 提交并启动。容器日志中应显示 `BLUE WAKE READY udp=27888`。容器的健康检查仅表示内部端口在监听，不能证明公网访问已放行。
@@ -49,10 +56,10 @@ docker compose -p bluewake down
 
 此方式独立于 Docker。**仅限允许在私有终端显示房间口令的实例。** 每次正常启动时，`run.sh` 会在终端和专用启动日志 `join-info.log` 中显示 `play.simpfun.cn:主端口`、现有口令与加入步骤。脚本把 `room.key` 和 `join-info.log` 的权限设为 `0600`，每次启动只保留一份联机信息。普通启动日志 `startup.log` 和游戏日志 `server.log` 不记录口令。面板可能保留终端历史，请限制访问，勿公开截图或分享整个目录。
 
-1. 在源码根目录用 Python 3.10 或更高版本运行下方命令。将上版 Linux 发布包放在当前目录即可离线构建，脚本会校验其 SHA-256，复用 Debian 基础层、Godot 和许可声明，游戏代码取自当前源码。命令生成 Docker ZIP 和一个全新的独立部署目录，后者不包含口令。
+1. 在源码根目录用 Python 3.10 或更高版本运行下方命令。将指定的 v0.13.0-test.1 Linux 发布包放在当前目录即可离线构建，脚本会校验其 SHA-256，复用 Debian 基础层、Godot 和许可声明，游戏代码取自当前源码。命令生成 Docker ZIP 和一个全新的独立部署目录，后者不包含口令。
 
    ```sh
-   python tools/package_server.py --reuse BlueWake-0.9.0-test.1-linux-amd64.zip --output dist --simpfun-dir dist/simpfun
+   python tools/package_server.py --reuse BlueWake-0.13.0-test.1-linux-amd64.zip --output dist --simpfun-dir dist/simpfun
    ```
 
 2. 把 `dist/simpfun` 下的文件上传到实例的独立版本目录。源码中的 `server/simpfun.sh` 已随部署文件生成 `run.sh`。用旧版 `godot.gz` 时，须与新目录 `payload.sha256` 中的校验值一致。不要在面板编辑受校验的脚本。

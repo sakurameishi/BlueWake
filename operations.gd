@@ -36,7 +36,7 @@ var radio_left:=0.0
 var run_time:=0.0
 const STAGES:=3
 const RAID_TIMES:=[0,62,128,200,264,335,407,478]
-const RAID_BEARINGS:=[0.0,-1.19,1.27,2.16,-0.61,0.86,-1.82,0.2]
+var _relief_ship
 const GROUP_NAMES:=["前锋","侧翼","主力"]
 var stage:=1
 var counter:=false
@@ -121,23 +121,14 @@ func deploy():
 		g.add_ship("cruiser",false,Vector3(-945,0,-4520),-0.07)
 		g.add_ship("destroyer",false,Vector3(-500,0,-3450),-0.16)
 		g.add_ship("destroyer",false,Vector3(680,0,-3610),-0.08)
-		g.new_enemy("fighter",Vector3(-820,415,-3540),PI,1)
-		g.new_enemy("fighter",Vector3(680,610,-4240),PI,-1)
-		g.new_enemy("bomber",Vector3(-85,280,-5690),PI,1)
-		g.new_enemy("bomber",Vector3(232,300,-6460),PI,-1)
 		radio("指挥舰  /  主攻敌航母，留意来袭轰炸机。")
 	elif id=="defend":
 		g.add_ship("cruiser",false,origin+Vector3(900,0,770),-0.08)
 		g.add_ship("destroyer",false,origin+Vector3(-820,0,380),-0.13)
-		g.flagship.reserve=0
 		radio(g.carrier_name() + "  /  守住母舰，八波来袭。亲自截击或在作战图派遣防空队。")
 	elif id=="escort":
 		g.add_ship("cruiser",false,origin+Vector3(-1350,0,520),-0.15)
 		g.add_ship("destroyer",false,origin+Vector3(950,0,840),-0.09)
-		g.flagship.reserve=1
-		g.flagship.launch_clock=57
-		g.new_enemy("fighter",Vector3(-510,410,-3660),PI,1)
-		g.new_enemy("fighter",Vector3(890,510,-4780),PI,-1)
 		g.wing.launch_escort_mission()
 		survivors=2
 		radio("远征队  /  三批双机待命，跟队领航或指派护航。")
@@ -146,16 +137,18 @@ func deploy():
 		g.add_ship("cruiser",false,origin+Vector3(970,0,450),-0.12)
 		g.add_ship("destroyer",false,origin+Vector3(-510,0,1190),-0.08)
 		g.add_ship("destroyer",false,origin+Vector3(720,0,1310),-0.15)
-		g.new_enemy("fighter",Vector3(-660,440,-3950),PI,1)
-		g.new_enemy("fighter",Vector3(1500,280,-4720),PI,-1)
-		g.flagship.launch_clock=115
 		radio("情报组  /  搜索区已标出，侦察三片海域，击沉各队航母。")
 
 func visible_target(unit)->bool:
 	if unit==null: return false
 	if unit==g.land: return not done
-	if unit in g.ships: return not unit.sinking and (unit.friendly or contact)
-	return unit in g.planes and not unit.dead and not unit.gone
+	if unit in g.ships:
+		if id=="recon" and unit==_relief_ship:return false
+		return not unit.sinking and (unit.friendly or contact)
+	if unit not in g.planes or unit.dead or unit.gone:return false
+	# The reconnaissance chart must not mark the exact position of an
+	# unidentified carrier simply because a fighter is rolling on deck.
+	return (contact and not (counter and id=="recon")) or (unit.roll_ship==null and not unit.launched)
 
 func recommended():
 	if done and g.home!=null: return g.home
@@ -181,6 +174,7 @@ func objective()->String:
 	if done: return "已获胜  ·  返回" + g.carrier_name() + "着舰"
 	if id in LAND: return g.land.objective()
 	if counter:
+		if g.raids.pending()>0:return "敌军反击  ·  来援航母正在放飞攻击机"
 		return "敌军反击  ·  守住母舰  ·  来袭 %d 架"%threat_count if threat_count>0 else "守住母舰  ·  来袭弹药尚未解除"
 	var count:="%d/%d"%[stage,STAGES]
 	match id:
@@ -188,6 +182,7 @@ func objective()->String:
 			if _awaiting_patrol: return "低飞越舰或派机巡逻"+_order_hint(1)
 			if wave==0: return BRIEF[id]
 			if not engaged: return "第 %d/8 波  ·  截击或派机"%wave+_order_hint(1)
+			if g.raids.pending()>0:return "第 %d/8 波  ·  敌航母正在放飞攻击机"%wave
 			if threat_count>0: return "第 %d/8 波  ·  来袭 %d 架"%[wave,threat_count]
 			if wave<RAID_TIMES.size(): return "防空巡逻  ·  下波约 %d 秒"%ceili(RAID_TIMES[wave]-run_time)
 			return "守住母舰  ·  来袭弹药尚未解除"
@@ -233,28 +228,39 @@ func _bearing_position(lateral:float,forward:float)->Vector3:
 			origin.z-=2400
 	return origin
 
+func _arrive(next:int):
+	# The counterattack comes from the actual next carrier. Bring it
+	# into the theatre once and retain its movement and damage.
+	var sign_:float=-1 if next==2 else 1
+	var origin:Vector3
+	if id=="escort":
+		origin=_bearing_position(sign_*3050,6850 if next==2 else 7580)
+	elif id=="fleet":
+		origin=_bearing_position(sign_*7410,5160)
+	elif id=="recon":
+		origin=_bearing_position(sign_*7060,8180)
+	else:
+		origin=_bearing_position(sign_*4830,9580 if next==2 else 11450)
+	_relief_ship=g.add_ship("carrier",false,origin,sign_*0.21)
+	_relief_ship.label+=" · "+GROUP_NAMES[next-1]
+	_relief_ship.reserve=2 if id=="escort" else 9+next
+	_relief_ship.launch_clock=1.0
+
 func _relief():
 	stage+=1
 	counter=false
 	attack_open=false
 	var sign_:float=-1 if stage==2 else 1
-	var origin:Vector3
-	if id=="escort":
-		origin=_bearing_position(sign_*3050,6850 if stage==2 else 7580)
-	elif id=="fleet":
-		origin=_bearing_position(sign_*7410,5160)
-	elif id=="recon":
-		origin=_bearing_position(sign_*7060,8180)
+	if _relief_ship==null:_arrive(stage)
+	g.flagship=_relief_ship
+	_relief_ship=null
+	var origin:Vector3=g.flagship.pos
+	if id=="recon":
 		contact=false
 		scout_lead=false
 		_contacted_by_scout=false
 		search_offset=Vector3(_rng.randf_range(-820,820),0,_rng.randf_range(-750,750))
 		search_point=origin-search_offset
-	else:
-		origin=_bearing_position(sign_*4830,9580 if stage==2 else 11450)
-	g.flagship=g.add_ship("carrier",false,origin,sign_*0.21)
-	g.flagship.label+=" · "+GROUP_NAMES[stage-1]
-	g.flagship.reserve=2 if id=="escort" else 3+stage
 	g.flagship.launch_clock=18
 	if id=="fleet":
 		g.fleet.relief(sign_)
@@ -267,9 +273,11 @@ func _relief():
 	g.wing.fighters+=4
 	g.wing.bombers+=4
 	g.wing.bombs+=8
-	if id!="escort":
-		for i in mini(2,maxi(0,g.raids.limit(g)-g.raids.count(g))):
-			g.raids._patrol(g,origin,i)
+	if g.flagship.sinking and id not in ["escort","recon"]:
+		# The pilot might have destroyed the relief carrier while its
+		# attack flight was en route. Never replace or revive that ship.
+		complete_stage()
+		return
 	if not g.navigate:g.selected=recommended()
 	if id=="recon":
 		radio("情报组  /  新搜索区已标出，等待目视确认。")
@@ -295,51 +303,34 @@ func on_sink(ship):
 
 func _wave():
 	wave+=1
-	var bearing_index:=wave-1 if not counter else stage+1
-	var heading:float=RAID_BEARINGS[bearing_index]+_rng.randf_range(-0.13,0.13)
-	var distance:=5200.0 if counter else 4250.0+wave%3*405.0
-	if (g.home.pos+Vector3(sin(heading),0,-cos(heading))*distance).distance_to(g.f.p)<2350:
-		heading+=PI
+	if counter:_arrive(stage+1)
+	var ship=_relief_ship if counter else g.flagship
+	var offset:Vector3=ship.pos-g.home.pos
+	var bearing:=posmod(roundi(rad_to_deg(atan2(offset.x,-offset.z))),360)
 	if wave in [3,5,7] and not counter:
 		g.wing.fighters+=3
 		radio("甲板调度  /  三架预备战斗机加入轮换。")
-	var direction:=Vector3(sin(heading),0,-cos(heading))
-	var side:=Vector3(cos(heading),0,sin(heading))
 	var number:=3 if (wave in [3,6,8] or counter and stage==2) else 2
-	var bearing:=posmod(roundi(rad_to_deg(heading)),360)
-	for i in number:
-		var low:bool=(i==0 or wave==8 and i==2)
-		var offset:float= (i-(number-1)*0.5)*330.0
-		var p:Vector3=g.home.pos+direction*(distance+i*305)+side*offset
-		p.y=71 if low else 295
-		var a=g.new_enemy("bomber",p,heading+PI,1 if i%2==0 else -1)
-		a.torpedo_run=low
-		if low: a.label="低空雷击机"
-		attackers.append(a)
-	var cover:=clampi((5 if g.low_spec else 7)-g.raids.count(g),0,2 if g.low_spec else 4)
-	for i in cover:
-		var flank:=1 if i%2==0 else -1
-		var point:Vector3=g.home.pos+direction*(distance-280+floorf(i*0.5)*685)+side*flank*(540+130*i)
-		g.new_enemy("fighter",point+Vector3.UP*(335+i*69),heading+PI,flank)
-	if not g.navigate: g.selected=recommended()
+	g.raids.queue_raid(ship,number,wave==8)
 	radio("空袭警报  /  第 %d 波，方位 %03d°，攻击机 %d 架！" % [wave,bearing,number])
-	g.f.notify(g.carrier_name() + "遭遇空袭   /   方位 %03d°" % bearing,4)
+	g.f.notify("敌航母准备放飞攻击机   /   方位 %03d°" % bearing,4)
 	g.sound.alert()
 
 func _raid_clear()->bool:
 	intercepts=0
-	threat_count=0
+	threat_count=g.raids.pending()
 	for a in attackers:
 		if a.dead: intercepts+=1
 		elif not a.gone and not a.returning and not a.spent: threat_count+=1
-	if threat_count>0: return false
+	if threat_count>0 or not g.raids.raid_orders.is_empty(): return false
 	for shot in g.war.shots:
 		if shot.team==2 and shot.k in ["raid","torpedo"] and (id=="defend" or not shot.get("marine",false)): return false
 	return true
 
 func _defense():
-	if wave<RAID_TIMES.size() and run_time>=RAID_TIMES[wave]: _wave()
-	if not _raid_clear() or wave<RAID_TIMES.size():return
+	var available:bool=g.raids.can_launch(g.flagship)
+	if available and wave<RAID_TIMES.size() and run_time>=RAID_TIMES[wave] and g.raids.raid_orders.is_empty():_wave()
+	if not _raid_clear() or (available and wave<RAID_TIMES.size()):return
 	if engaged and g.home.usable():
 		complete()
 	elif not _awaiting_patrol:
@@ -361,7 +352,7 @@ func _escort():
 		if a.dropped: dropped+=1
 		if a.dead or (a.gone and not a.landed): continue
 		survivors+=1
-		if a.landed or ((a.dropped or g.flagship.sinking) and a.pos.distance_to(g.home.pos)<=1800):
+		if a.landed or (not a.staged and (a.dropped or (g.flagship.sinking and a.returning)) and a.pos.distance_to(g.home.pos)<=1800):
 			if a not in vips_escaped:
 				vips_escaped.append(a)
 				radio("远征队  /  一架轰炸机已进入母舰保护区。")

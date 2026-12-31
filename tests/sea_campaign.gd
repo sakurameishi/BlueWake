@@ -25,6 +25,26 @@ func begin(id:String):
 	g.f.state="air"
 	g.f.p=g.home.pos+Vector3(0,330,750)
 	g.f.launches=1
+	g.raids.start(g)
+	check(g.planes.is_empty() and g.allies.all(func(a):return a.staged and not a.model.visible),"no airborne spawns "+id)
+
+func launch_raid(source):
+	var launched:=0
+	var history:={}
+	for tick in 60*58:
+		g.raids.step(g,D)
+		for a in g.planes:
+			if a.dead or a.gone:continue
+			if a not in history:
+				check(a.roll_ship==source and source.usable() and source.local(a.pos).y<18,"raid starts on an intact deck")
+				history[a]=true
+			if a.roll_ship!=null:
+				a.update(D,g)
+				if a.roll_ship==null:
+					launched+=1
+					# Clear the fighter screen after watching each takeoff.
+					if not a.bomber:a.gone=true
+	check(g.raids.raid_orders.is_empty() and launched==history.size() and launched>=3,"raid launched in sequence")
 
 func attacks(id:String):
 	begin(id)
@@ -60,7 +80,10 @@ func attacks(id:String):
 		ship.update(D,g)
 		check(ship.sinking,id+" real damage sinks target")
 		if n==2:break
-		check(o.counter and not o.done and not o.attackers.is_empty(),id+" counterattack replaces instant victory")
+		check(o.counter and not o.done and o.attackers.is_empty() and g.raids.pending()>=2,id+" counterattack booked without air spawn")
+		var next=o._relief_ship
+		check(next!=ship and next in g.ships,"live relief carrier")
+		launch_raid(next)
 		o.tick(D)
 		check(g.flagship==ship and o.threat_count>0,id+" live attackers keep pressure on")
 		for a in o.attackers: a.dead=true
@@ -68,8 +91,8 @@ func attacks(id:String):
 		o.tick(D)
 		check(o.counter,id+" last live weapon counts")
 		g.war.shots.erase(shot)
-		g.f.p=g.home.pos+Vector3((-1 if n==0 else 1)*7300,300,-7400)
 		o.tick(D)
+		check(g.flagship==next,"relief carrier is same hull")
 		check(not o.counter and not o.attack_open and g.wing.bombers>=2 and g.wing.bombs>=4,id+" reserve attack pair")
 	check(o.done and o.stage==3 and g.home==g.selected and g.navigate and g.reserves==2,id+" optional return with spares")
 
@@ -83,6 +106,14 @@ func escort():
 			if a.vip:flight.append(a)
 		check(flight.size()==2,"fresh pair")
 		if flight.size()!=2:return
+		check(flight[0].staged and flight[1].staged,"both bombers wait in line")
+		var seen:={}
+		for tick in 60*110:
+			g.wing.step(D)
+			for pilot in flight:
+				if pilot.state=="launch":seen[pilot]=true
+			if flight[0].state=="mission" and flight[1].state=="mission":break
+		check(seen.size()==2 and flight[0].pos.y>60 and flight[1].pos.y>60,"VIPs roll and climb")
 		var a=flight[0]
 		a._strike(D,g)
 		check(a.status=="等候领航" and not a.dropped,"no unattended bombing")
@@ -108,8 +139,10 @@ func patrol():
 	for index in o.RAID_TIMES.size():
 		o.tick(o.RAID_TIMES[index]-o.run_time+D)
 		check(o.wave==index+1 and o.threat_count>=2 and not o.done,"scheduled raids")
+		launch_raid(g.flagship)
 		for a in o.attackers:a.dead=true
 		o.tick(D)
+	check(o.attackers.size()==19 and g.flagship.reserve==0,"eight waves launched every bomber and screen")
 	check(o.run_time>470 and not o.done,"passive kills alone do not end the last patrol")
 	check(g.wing.dispatch("cap"),"patrol command")
 	o.tick(D)

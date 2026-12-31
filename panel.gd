@@ -110,6 +110,7 @@ func _draw():
 		return
 	hovered=g.pilot.cursor if g.pilot.menu_active else button_at(get_local_mouse_position())
 	match g.mode:
+		"sandbox": g.editor.draw(self)
 		"hangar": g.hangar.display.draw(self)
 		"chart": g.chart.draw(self)
 		"pause": manual()

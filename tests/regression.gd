@@ -29,7 +29,7 @@ func run():
 	seed(27)
 	await draw_state()
 	check(game.mode=="hangar" and game.sound.muted and game.ui.draws>0,"Startup / silent / draw")
-	check(game.ships.size()==6 and game.planes.size()==4,"Friendly carrier and battle group loaded")
+	check(game.ships.size()==6 and game.planes.is_empty(),"Friendly carrier and battle group loaded")
 	check(game.hangar.slots()==[20,21,22,6] and game.ui.button_at(Vector2(1,1))==-1,"Home menu and empty margin")
 	check(game.ui.button_rect(0)==Rect2() and game.ui.button_rect(11)==Rect2(),"No hidden mission or lobby buttons on home")
 	for slot in [20,23,0,28]:
@@ -214,7 +214,7 @@ func test_weapons():
 	w.drop()
 	for i in 300: w.step(STEP)
 	check(dd.parts.deck<1 and dd.fire>0 and f.ammo.bomb==1,"Bomb trajectory and deck penetration")
-	var a=game.planes[0]
+	var a=game.new_enemy("fighter",Vector3(-820,415,-3540),PI,1)
 	for i in 4:
 		w.spawn("gun",a.pos+Vector3(0,0,8),Vector3(0,0,-810),0,2)
 		w.step(STEP)
@@ -263,12 +263,13 @@ func test_attack():
 	game.restart(false)
 	var w=game.war
 	var carrier=game.flagship
-	carrier.launch_clock=0
-	w.naval_fire(carrier,STEP)
-	check(game.planes.size()==5 and game.planes[4].launched,"Carrier launches replacement fighter")
-	var bomber=game.planes[2]
-	var fighter=game.planes[0]
 	game.combat=true
+	game.raids.start(game)
+	carrier.launch_clock=0
+	game.raids.step(game,STEP)
+	check(game.planes.size()==1 and game.planes[0].roll_ship==carrier,"Carrier launches first fighter")
+	var bomber=game.new_enemy("bomber",Vector3(-85,280,-5690),PI,1)
+	var fighter=game.new_enemy("fighter",Vector3(-820,415,-3540),PI,1)
 	game.f.state="air"
 	game.f.p=Vector3(0,320,-300)
 	game.f.vel=Vector3.ZERO
@@ -345,7 +346,7 @@ func test_navigation():
 	game.ship_down(game.flagship)
 	press(KEY_N)
 	check(game.selected!=game.flagship,"Navigation cannot reselect a sunken carrier")
-	var target=game.planes[0]
+	var target=game.new_enemy("fighter",game.home.pos+Vector3.UP*250,PI,1)
 	target.gone=true
 	target.pos=game.home.pos+Vector3.UP*250
 	game.home.aa_clock=0

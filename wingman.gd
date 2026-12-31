@@ -68,14 +68,6 @@ func setup(g, task:String, objective, index:int, mission:bool, heavy:=false):
 	pos=g.home.pos + Vector3(0,17.55,51)
 	status="待飞"
 	timer=0.2+index*4.8
-	if vip:
-		pos=g.home.pos+Vector3(95*slot,171+index*18,280+index*72)
-		speed=82
-		vel=Vector3.FORWARD*speed
-		state="mission"
-		status="编队"
-		timer=0.0
-		staged=false
 	model.visible=not staged
 	model.position=pos
 	model.pose(g.t,0.88,0,0,0,0,0,stores,hp)
@@ -525,20 +517,26 @@ func step(d:float,g,wing):
 	if staged:
 		pos=g.home.pos+Vector3(slot*0.9,Flight.HEIGHT,54 if bomber else 44)
 		if timer>0 or wing.launch_gap>0: return
-		var base=g.airbase_for(true) if land!=null and order in ["escort","ground"] and slot<0 else null
+		var field_only:bool=land!=null and g.japanese
+		var base=g.airbase_for(true) if field_only or (land!=null and order in ["escort","ground"] and slot<0) else null
 		if base!=null and base.depart(self,true):
 			wing.launches+=1
-			wing.launch_gap=2.0
+			wing.launch_gap=7.0
 			staged=false
 			state="launch"
 			status="机场起飞"
 			return
+		if field_only:
+			timer=1.0
+			status="等待机场"
+			return
 		wing.launches+=1
-		wing.launch_gap=4.65 if bomber else 4.3
+		wing.launch_gap=6.5 if bomber else 6.0
+		if vip and slot>0:wing.launch_gap=11.0
 		staged=false
 		model.visible=true
 		state="launch"
-		speed=25 if bomber else 27
+		speed=0.0
 		vel=g.home.vel+Vector3.FORWARD*speed
 		status="起飞"
 	age+=d
@@ -552,10 +550,10 @@ func step(d:float,g,wing):
 	else:
 		match state:
 			"launch":
-				speed+=d*(6.3 if bomber else 7.5)
+				speed+=d*(8.9 if bomber else 9.7)
 				vel=g.home.vel+Vector3.FORWARD*speed
 				pos+=vel*d
-				pitch=0.044
+				pitch=0.044+0.044*smoothstep(50,90,g.home.pos.z-pos.z)
 				if pos.z-g.home.pos.z<=(-102.0 if bomber else -86.0):
 					state="climb"
 					timer=4.6

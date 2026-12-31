@@ -178,11 +178,8 @@ func naval_fire(s,d:float):
 				var shot:Dictionary=spawn("escort",origin,intercept(origin,best.pos,best.vel,595,12),1,3.8)
 				if shore_support: shot.aa_scale=0.24
 		return
-	# Suppress blind launches, ship position leaks and remote artillery until contact.
+	# Suppress ship position leaks and remote artillery until contact.
 	if not g.ops.contact: return
-	if s.kind=="carrier" and s.usable() and s.parts.bridge>0 and s.reserve>0:
-		s.launch_clock -= d
-		if s.launch_clock<=0: g.raids.carrier_launch(g,s)
 	var f=g.f
 	var range_air:float = s.pos.distance_to(f.p) if f.state=="air" else INF
 	var range_ship:float = s.pos.distance_to(g.home.pos)

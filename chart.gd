@@ -64,7 +64,7 @@ func _fit() -> void:
 	_friendly_count=0
 	_enemy_count=0
 	for plane in g.planes:
-		if not plane.dead and not plane.gone: _hostiles.append(plane)
+		if g.ops.visible_target(plane): _hostiles.append(plane)
 	for plane in g.allies:
 		if not plane.dead and not plane.gone and not plane.staged: _allied.append(plane)
 	for ship in g.ships:

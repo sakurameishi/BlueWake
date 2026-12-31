@@ -109,7 +109,7 @@ class Base extends RefCounted:
 			pos.y=maxf(-70.0,pos.y-d*2.7)
 			vel=vel.move_toward(Vector3.ZERO,d*1.8)
 		else:
-			if kind!="carrier": vel.z=-11.0*(0.26+0.74*parts.engine)*(0.76+0.24*parts.stern)
+			if kind!="carrier" and vel.z!=0: vel.z=-11.0*(0.26+0.74*parts.engine)*(0.76+0.24*parts.stern)
 			for i in 5:
 				compartments[i]=minf(1,compartments[i]+breaches[i]*d)
 				breaches[i]=maxf(0,breaches[i]-0.00029*d*maxf(0.15,parts.engine))
@@ -117,6 +117,8 @@ class Base extends RefCounted:
 			_integrity()
 		pos+=vel*d
 
+var ground
+var custom:=false
 var ships:=[]
 var shots:=[]
 var events:=[]
@@ -293,12 +295,14 @@ func _advance(s:Dictionary,d:float,players:Dictionary)->bool:
 	if s.wet: s.travel+=start.distance_to(finish)
 	if s.k in ["gun","rocket","aa"] and _intercept_air(s,start,finish,players,d): return true
 	if s.k=="aa" and s.life<=0:
+		if s.get("contact_only",false):return true
 		_event("flak",finish)
 		for id in players:
 			var a=players[id]
 			if a.team!=s.team and a.f.state=="air" and a.f.p.distance_squared_to(finish)<22*22:
 				_wound(a,finish,0,0.12)
 		return true
+	if ground!=null and minf(start.y,finish.y)<365 and ground.impact(s,start,finish,self):return true
 	if _fleet and minf(start.y,finish.y)<45 and s.k!="aa":
 		for ship in ships:
 			if s.team==ship.team or ship.sinking: continue
@@ -402,7 +406,29 @@ func _dispatch(side:int,players:Dictionary):
 
 func _strike(a:Dictionary)->Vector3:
 	var f=a.f
+	if ground!=null:
+		var aim:Vector3=ground.target(a.team)
+		if f.ammo.bomb<=0:
+			a.bot_role="return"
+			return ships[a.team].pos+Vector3.UP*210
+		if a.bot_turn>0:return f.p+a.bot_egress
+		var fall_t:float=(f.vel.y+sqrt(f.vel.y*f.vel.y+2*GRAVITY*maxf(0,f.p.y-aim.y)))/GRAVITY
+		var miss:Vector3=f.p+f.vel*fall_t-aim
+		if Vector2(miss.x,miss.z).length()<38 and a.rack_cd<=0:
+			a.drop=true
+			a.weapon="bomb"
+			a.bot_turn=9
+			a.bot_egress=f.vel.normalized()*710+Vector3.UP*73
+		elif Vector2(f.p.x-aim.x,f.p.z-aim.z).length()<210:
+			a.bot_turn=11
+			a.bot_egress=f.vel.normalized()*785+Vector3.UP*78
+		return aim+Vector3.UP*215
 	var cv:Base=ships[1-a.team]
+	if custom and cv.sinking:
+		for s in ships:
+			if s.kind=="carrier" and s.team!=a.team and not s.sinking:
+				cv=s
+				break
 	if f.ammo.bomb<=0 or cv.sinking:
 		a.bot_role="return"
 		a.bot_turn=0.0
@@ -470,6 +496,15 @@ func _bot(a:Dictionary,d:float,players:Dictionary):
 	a.drop=false
 	a.bot_cd-=d
 	a.bot_turn-=d
+	if custom and a.climb>0:
+		a.climb=maxf(0,a.climb-d)
+		f.gear_cmd=0
+		if f.speed>61:f.flap_cmd=0
+		f.target_p=0.19
+		# After liftoff use flight dynamics until gear has retracted.
+		f.step(d,ships[a.team],0,0,0,0,false,false)
+		if a.climb==0:f.use_strip()
+		return
 	var goal:Vector3
 	var speed:=111.0
 	if f.ammo.gun<=0 and a.bot_role=="patrol": a.bot_role="return"
@@ -491,6 +526,9 @@ func _bot(a:Dictionary,d:float,players:Dictionary):
 	f.bank=move_toward(f.bank,clampf(atan(rate*f.speed/9.81),-1.11,1.11),d*1.6)
 	var pitch:=clampf(atan2(delta.y,maxf(90,Vector2(delta.x,delta.z).length())),-0.40,0.42)
 	if f.p.y<85: pitch=maxf(pitch,0.3)
+	if ground!=null:
+		var ahead:Vector3=f.p+f.forward()*285
+		if f.p.y<maxf(ground.height(ahead),ground.height(f.p))+84:pitch=maxf(pitch,0.32)
 	f.pitch=move_toward(f.pitch,pitch,d*0.42*f.hp.tail)
 	f.speed=move_toward(f.speed,speed*(0.62+0.38*f.hp.engine),d*5.9)
 	if f.hp.engine<=0: f.pitch=-0.16
@@ -523,15 +561,21 @@ func step(d:float,players:Dictionary):
 		ship.move(d)
 		_sink(ship)
 		if not ship.sinking: _battery(ship,d,players)
-	for side in 2: _dispatch(side,players)
+	if not custom:
+		for side in 2: _dispatch(side,players)
 	for id in players:
 		var a=players[id]
 		if a.f.state!="air": continue
 		if a.bot: _bot(a,d,players)
+		if ground!=null and a.f.p.y<365:
+			var floor_y:float=ground.height(a.f.p)
+			if floor_y>0.2 and a.f.p.y<=floor_y+1.2:
+				a.f.die("撞击地面")
+				continue
 		_fire(a,d)
 		if _fleet and a.f.p.y<44:
 			for ship in ships:
-				if ship==ships[a.team] or ship.sinking: continue
+				if ship==ships[a.get("base",a.team)] or ship.sinking: continue
 				if ship.intersect(a.f.p-a.f.vel*d,a.f.p,1.3)!=null:
 					a.f.die("撞击舰体")
 					_event("boom",a.f.p,a.id)

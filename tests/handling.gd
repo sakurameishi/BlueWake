@@ -109,7 +109,9 @@ func check_sortie(jp:bool,op:String):
 		g.simulate(DT,0,0,0,pull,true)
 		if g.combat or g.f.state=="dead": break
 	check(g.combat and g.f.state=="air" and g.f.launches==1,label+" deck launch enables combat")
-	check(not g.planes.is_empty(),label+" enemy air contacts")
+	check(g.planes.is_empty(),label+" no airborne enemies at takeoff")
+	for tick in 80:g.simulate(DT)
+	check(g.planes.size()==1 and g.planes[0].roll_ship==g.flagship,label+" first hostile on deck")
 	for a in g.planes:
 		check(a.model.japanese!=jp,label+" hostile "+a.kind)
 	if op=="escort": check(g.allies.size()>=2,label+" escort formation")
@@ -417,7 +419,8 @@ func check_guns():
 		g.f.body=g.aircraft.basis
 	check(ports.size()==6,"six wing gun stations")
 	g.combat=true
-	var enemy=g.planes[0]
+	for previous in g.planes:previous.gone=true
+	var enemy=g.new_enemy("fighter",Vector3(-820,415,-3540),PI,1)
 	g.f.p=enemy.pos+Vector3.BACK*410
 	g.f.vel=Vector3.ZERO
 	enemy.attack_time=0
@@ -433,7 +436,6 @@ func check_guns():
 	wing.model.visible=true
 	enemy.pos=wing.pos+Vector3.FORWARD*510
 	enemy.vel=Vector3.BACK*85
-	for i in range(1,g.planes.size()): g.planes[i].gone=true
 	particles=g.fx._particles.size()
 	wing._fighter(DT,g)
 	follow(wing.model,"escort",particles)

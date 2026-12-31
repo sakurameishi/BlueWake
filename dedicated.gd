@@ -1,6 +1,8 @@
 extends SceneTree
 # Standalone authority. No game scenes, cameras, audio streams or user records.
 const Room=preload("res://net_match.gd")
+const Custom=preload("res://sandbox_match.gd")
+const Plan=preload("res://sandbox_plan.gd")
 const Wire=preload("res://net_protocol.gd")
 var net:=ENetMultiplayerPeer.new()
 var password:=OS.get_environment("BLUEWAKE_PASSWORD")
@@ -29,7 +31,7 @@ func _initialize():
 		printerr("UDP bind failed: ",error_string(err))
 		quit(3)
 		return
-	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.14.0-test.1")
+	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.17.0-test.1 sandbox=4v4")
 
 func accept_peer(id:int):
 	var nonce:=rng.generate_random_bytes(24).hex_encode()
@@ -67,18 +69,42 @@ func packet(id:int,bytes:PackedByteArray):
 			forget(id)
 			net.disconnect_peer(id,true)
 		return
-	if msg.size()!=4 or not msg[0] is String or msg[0]!="join" or not msg[1] is String or msg[1] not in ["fleet","air"] or not Wire.integer(msg[2],0,1) or not msg[3] is String:
+	if msg.size() not in [4,5] or not msg[0] is String or msg[0]!="join" or not msg[1] is String or msg[1] not in ["fleet","air","sandbox"] or not Wire.integer(msg[2],0,1) or not msg[3] is String:
 		reject(id,"客户端版本不匹配")
 		return
 	var kind:String=msg[1]
-	var expected:=Wire.proof(password,u.nonce,kind)
+	var scope:=kind
+	var config:={}
+	if kind=="sandbox":
+		if msg.size()!=5 or not msg[4] is Array:
+			reject(id,"沙盒请求无效")
+			return
+		if not msg[4].is_empty():
+			config=Plan.unpack(msg[4])
+			if config.is_empty():
+				reject(id,"请检查房主的沙盒方案")
+				return
+		scope+="/"+str(int(msg[2]))+"/"+JSON.stringify(Plan.pack(config) if not config.is_empty() else [])
+	elif msg.size()!=4:
+		reject(id,"请求格式不符")
+		return
+	var expected:=Wire.proof(password,u.nonce,scope)
 	if not rng.constant_time_compare(expected.to_utf8_buffer(),msg[3].to_utf8_buffer()):
 		reject(id,"房间口令不正确")
 		return
-	if not rooms.has(kind): rooms[kind]=Room.new(kind)
+	if kind=="sandbox":
+		if config.is_empty() and not rooms.has(kind):
+			reject(id,"尚未开设沙盒，请先让房主创建")
+			return
+		if not config.is_empty():
+			if rooms.has(kind):
+				reject(id,"沙盒已开设，请从编辑器选择加入")
+				return
+			rooms[kind]=Custom.new(config)
+	elif not rooms.has(kind): rooms[kind]=Room.new(kind)
 	var slot:int=rooms[kind].join(id,int(msg[2]))
 	if slot==0:
-		reject(id,"该模式已满员，最多 8 名玩家")
+		reject(id,"所选阵营已满，请切换阵营" if kind=="sandbox" else "该模式已满员，最多 8 名玩家")
 		return
 	u.slot=slot
 	u.kind=kind

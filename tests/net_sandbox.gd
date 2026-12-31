@@ -1,0 +1,128 @@
+extends SceneTree
+# Two independent ENet clients, separate server process bound to loopback.
+const Link=preload("res://net_link.gd")
+const Plan=preload("res://sandbox_plan.gd")
+const Game=preload("res://game.gd")
+var failures:=0
+var checks:=0
+var addr:="127.0.0.1:"+OS.get_environment("BLUEWAKE_PORT")
+var secret:=OS.get_environment("BLUEWAKE_PASSWORD")
+var g
+
+func _initialize():
+	if DisplayServer.get_name()!="headless" or AudioServer.get_driver_name()!="Dummy" or secret.is_empty():
+		quit(2)
+		return
+	Engine.max_fps=60
+	call_deferred("run")
+
+func check(ok:bool,msg:String):
+	checks+=1
+	if not ok:
+		failures+=1
+		print("FAIL ",msg)
+
+func run():
+	var plan:=Plan.defaults()
+	plan.teams[0].fighter=1
+	plan.teams[1].station=0
+	plan.teams[0].carrier=2
+	plan.teams[1].tank=4
+	plan.goal=3
+	plan.teams[0].route=6
+	plan.teams[1].garrison[3]=0
+	var proposal:=Plan.pack(plan)
+	var host=Link.new()
+	var duplicate=Link.new()
+	var missing=Link.new()
+	missing.open(addr,secret,"sandbox",1)
+	var until:=Time.get_ticks_msec()+3800
+	while missing.reason.is_empty() and Time.get_ticks_msec()<until:
+		missing.poll()
+		await process_frame
+	check(missing.reason.contains("尚未"),"guest cannot create a room")
+	missing.close()
+	g=Game.new()
+	g.sim_only=true
+	root.add_child(g)
+	g.hangar.activate(20)
+	g.hangar.activate(31)
+	g.editor.plan=plan.duplicate(true)
+	g.editor.team=0
+	g.editor._activate("host")
+	var client=g.online
+	var lobby=client.lobby
+	check(lobby.custom and lobby.host and not lobby.get_node("Mode0").visible,"host lobby")
+	lobby.get_node("Address").text=addr
+	lobby.get_node("Password").text=secret
+	lobby._request()
+	var invited:=false
+	var saw_deck:=false
+	var saw_runway:=false
+	var climbed:=false
+	var synchronized:=false
+	var flew:=false
+	var fired:=false
+	var points:=[]
+	var last:={}
+	until=Time.get_ticks_msec()+24500
+	while Time.get_ticks_msec()<until:
+		await process_frame
+		client.poll()
+		if not client.active:
+			if client.link.peer==null:
+				print("Host connection ",client.link.reason)
+				break
+			continue
+		if not invited:
+			invited=true
+			host.open(addr,secret,"sandbox",1)
+			duplicate.open(addr,secret,"sandbox",0,proposal)
+		duplicate.poll()
+		host.poll()
+		if not host.frames.is_empty():
+			last=host.frames.pop_back()
+			host.events.clear()
+			var pilot=last.planes[host.slot-1]
+			host.send([0,0,pilot.gen,0.0,0.15,1.0,0,0,0.9,1,0,1,1,0,0,0,0,0,0,1,0])
+			if client.link.slot>0:
+				var other=last.planes[client.link.slot-1]
+				if other.s=="air" and other.a[0]<480:fired=true
+			for i in range(8,last.planes.size()):
+				var row=last.planes[i]
+				if row.base>=0 or row.team!=1:continue
+				if row.s=="deck":
+					saw_runway=true
+					if row.z>1400 and i not in points:points.append(i)
+				if row.s=="air" and i in points and row.g<20:climbed=true
+			if last.plan==client.state.plan and last.ground[1].size()==client.state.ground[1].size():synchronized=true
+		if g.f.state=="deck":
+			saw_deck=true
+			g.f.brakes=false
+		if g.f.state=="air":flew=true
+		g.f.target_p=0.15 if g.f.state=="air" else 0.0
+		client.tick(1.0/60,1,0,0,0.85 if g.f.state=="deck" and g.f.speed>=g.f.rotation_speed() else 0.0,true,false,flew,false)
+		g.look(1.0/60)
+		g.ui.queue_redraw()
+		client.roster=climbed
+		if climbed and fired and synchronized and last.time>13500:break
+	check(client.active and client.link.slot==1 and host.slot==5,"requested sides respected")
+	check(duplicate.reason.contains("已开设"),"room locked while occupied")
+	check(saw_deck and flew and fired,"host takes off and guest sees firing")
+	check(saw_runway and climbed,"guest sees wheels on runway then climb")
+	check(synchronized and client.plan==plan,"guest shares host plan and ground battle")
+	if not last.is_empty():
+		check(last.ships.size()==11 and last.planes.size()==16,"custom force counts")
+		check(last.ground[1].size()==158,"configured ground units synchronized")
+		check(Plan.unpack(last.plan)==plan,"map and assignments preserved")
+		print("SANDBOX ROOM tick=",last.tick," frame=",JSON.stringify(last).length()," deployment=",points)
+	else:check(false,"no room frame")
+	host.close()
+	duplicate.close()
+	client.leave()
+	check(g.mode=="sandbox" and g.editor.plan==plan,"back to intact editor")
+	g.queue_free()
+	await process_frame
+	await process_frame
+	print("NET SANDBOX ",checks-failures," / ",checks)
+	quit(int(failures>0))

@@ -55,6 +55,7 @@ func run_sortie():
 	g.chart.key(KEY_R)
 	check(not l.pending,"restore dynamic request")
 	g.close_chart()
+	check(g.planes.is_empty() and g.airborne_allies()==0,"no patrols airborne before takeoff")
 	g.flight_key(KEY_B)
 	for i in 650:
 		g.simulate(DT,0,0,0,0.65 if f.speed>=50 else 0.0,true)
@@ -64,6 +65,15 @@ func run_sortie():
 	g.flight_key(KEY_F)
 	for i in 70:g.simulate(0.05)
 	check(g.combat and l.ground_rounds[1]>0 and l.ground_rounds[2]>0 and l.orders.all(func(order):return order.is_empty()),"both armies fire before orders")
+	check(g.planes.size()==1 and g.wing.launches==1,"one friendly and one hostile rolling")
+	if g.planes.size()==1 and not g.allies.is_empty():
+		var enemy=g.planes[0]
+		var island_pilot=g.allies[0] if g.japanese else enemy
+		check(island_pilot.airbase>=0 and g.fields[island_pilot.airbase].traffic==island_pilot and island_pilot.vel.length()>2,"defender accelerates on actual runway")
+		if g.japanese:
+			check(enemy.roll_ship==g.flagship and enemy.chassis.wheel_angle.length()>0.1,"US deck launch with rotating wheels")
+		else:
+			check(g.allies[0].state=="launch" and g.allies[0].airbase<0,"carrier launch from US flight deck")
 	# Start the attack pass on a straight approach to a ground target.
 	# Both the bombsight and the bomb itself must intersect the new airfield.
 	var target=g.fields[0]

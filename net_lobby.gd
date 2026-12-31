@@ -14,6 +14,9 @@ const FIELD:=Color("061927eb")
 const KINDS:=["fleet","air"]
 var _ui
 var _game
+var custom:=false
+var host:=false
+var summary:=""
 var _team:=0
 var _kind:=0
 var _waiting:=false
@@ -119,10 +122,15 @@ func _select(i:int,mode:bool):
 		_team_buttons[j].set_pressed_no_signal(_team==j)
 	queue_redraw()
 
-func open():
+func open(sandbox:=false,hosting:=false,side:=0,details:=""):
+	custom=sandbox
+	host=hosting
+	summary=details
+	for i in 2:
+		_mode_buttons[i].visible=not custom
 	show()
 	status("",false)
-	_select(1 if _game.japanese else 0,false)
+	_select(side if custom else int(_game.japanese),false)
 	_clear_password()
 	_address.grab_focus()
 	_address.select_all()
@@ -145,7 +153,7 @@ func status(message:String,waiting:bool):
 	for b in _mode_buttons+_team_buttons:
 		b.disabled=waiting
 	_connect.disabled=waiting
-	_connect.text="正在连接…" if waiting else "加入战斗"
+	_connect.text="正在连接…" if waiting else ("开设沙盒" if custom and host else "加入战斗")
 	_back.text=("取消连接" if waiting else "返回")+"    "+_game.keys.hint("back")
 	if waiting: _clear_password()
 	elif not message.is_empty() and is_visible_in_tree(): _secret.grab_focus()
@@ -198,14 +206,26 @@ func _draw():
 	draw_line(Vector2(677,0),Vector2(677,810),GRID)
 	draw_rect(Rect2(82,60,37,3),GOLD)
 	_label(134,67,"BLUE WAKE    /    ONLINE",17,GOLD,_ui.digits)
-	_label(79,142,"联机对战",49,IVORY,_ui.bold)
-	_label(598,136,"4 对 4    ·    AI 补位",19,BLUE,_ui.bold,true)
+	_label(79,142,"沙盒房间" if custom else "联机对战",49,IVORY,_ui.bold)
+	_label(598,136,("每方 4 席    ·    自由选边" if custom else "4 对 4    ·    AI 补位"),19,BLUE,_ui.bold,true)
 	_row(190,"服务器地址","默认端口   UDP 27888")
 	_row(291,"服务器密码","6–80 个字符    /    不保存密码")
-	_row(397,"对战模式","与好友选择相同模式")
-	_row(503,"阵营偏好","服务器将自动平衡人数")
+	if custom:
+		_row(397,"房间身份","当前服务器共用一个沙盒房间")
+		_label(82,445,"房主   /   "+summary if host else "队员   /   使用房主设置的方案",21,GOLD,_ui.bold)
+		_row(503,"出击阵营","双方可自由选择，不自动调队")
+	else:
+		_row(397,"对战模式","与好友选择相同模式")
+		_row(503,"阵营偏好","服务器将自动平衡人数")
 	_label(82,764,"%s 切换输入框   /   %s 连接   /   %s 返回"%[_game.keys.hint("tab"),_game.keys.hint("accept"),_game.keys.hint("back")],16,DIM,_ui.regular)
-	_brief()
+	if custom:
+		draw_rect(Rect2(754,525,614,202),Color("091720f4"))
+		draw_rect(Rect2(754,525,4,202),GOLD)
+		_label(790,571,"沙盒出击    /    需要 0.17 服务端",21,GOLD,_ui.bold)
+		_label(790,615,"开设后，好友用相同地址和口令选择「加入」。" if host else "请等房主开设沙盒后再加入。",19,IVORY,_ui.bold)
+		_label(790,653,"开局后锁定编制。所有人离开后可重新开设。",18,DIM,_ui.regular)
+		_label(790,688,"原有航母决战与机场空战房间互不影响。",18,DIM,_ui.regular)
+	else:_brief()
 
 func _brief():
 	var air:=_kind==1

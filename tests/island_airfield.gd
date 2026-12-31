@@ -160,6 +160,7 @@ func reserve_waves():
 	var field=active
 	g.land.phase=g.land.zones.size()-1
 	g.raids.active=true
+	if g.flagship!=null:g.flagship.parts.deck=0.0
 	for a in g.planes:a.gone=true
 	var n:int=g.raids.reinforcements
 	for base in g.fields:base.impact(base.center,"bomb")
@@ -167,6 +168,8 @@ func reserve_waves():
 	check(g.raids.reinforcements==n,"airfield strike stops enemy launch")
 	for base in g.fields:base.step(base.repairs+DT)
 	g.raids.step(g,5)
+	check(g.raids.reinforcements==n+1,"first aircraft only when both runways reopen")
+	g.raids.step(g,7.1)
 	check(g.raids.reinforcements==n+2 and g.fields.all(func(b):return b.traffic!=null and b.stage=="depart"),"reserve flight uses repaired runway in ninth sector")
 	var sortie=field.traffic
 	if sortie!=null:
@@ -182,7 +185,8 @@ func reserve_waves():
 	for i in 12:
 		for a in g.planes:a.gone=true
 		for base in g.fields:base.step(26)
-		g.raids.step(g,26)
+		g.raids.step(g,19)
+		g.raids.step(g,7.1)
 	check(g.planes.size()<=size+1 and g.raids.reinforcements>=n+24,"airframes reused across sustained waves")
 
 func denial():

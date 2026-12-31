@@ -13,10 +13,11 @@ const BACK := 27
 const START := 28
 const QUIT := 29
 const BRIEF := 30
+const SANDBOX := 31
 const MISSIONS := [0,1,2,3,4,9,10]
 const PAGES := {
 	HOME:[DEPLOY,TRAIN,SETTINGS,6],
-	DEPLOY:[SEA,ISLANDS,11,BACK],
+	DEPLOY:[SEA,ISLANDS,11,SANDBOX,BACK],
 	TRAIN:[5,12,BACK],
 	SETTINGS:[8,SOUND,QUALITY,BACK],
 	SEA:[0,1,2,3,4,BACK],
@@ -81,6 +82,7 @@ func activate(id:int):
 	match id:
 		DEPLOY,TRAIN,SETTINGS,SEA,ISLANDS,6:show_page(id)
 		BACK:back()
+		SANDBOX:g.editor.open()
 		START:g.choose(selected)
 		QUIT:g.get_tree().quit()
 		7,8,11:g.choose(id)

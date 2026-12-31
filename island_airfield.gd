@@ -159,7 +159,7 @@ func _sync(a):
 	a.bank=_plane.bank
 	a.model.transform=Transform3D(_plane.body,a.pos)
 	a.model.set_undercarriage(_plane)
-	a.model.pose(g.t,_plane.rpm,_plane.gear,0,_plane.flaps,0,_plane.pitch_cmd,a.stores if _lane_friend else {"bomb":2 if a.bomber and not a.spent else 0},a.hp)
+	a.model.pose(g.t,_plane.rpm,_plane.gear,0,_plane.flaps,0,_plane.pitch_cmd,a.stores if _lane_friend else a.stores(),a.hp)
 	if _lane_friend:a.speed=_plane.speed
 
 func _leave(a,climb:bool):
