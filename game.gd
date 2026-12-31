@@ -340,6 +340,7 @@ func ship_down(ship):
 
 func open_chart():
 	if mode!="flying" or practice: return
+	approach.clear_confirmation()
 	pilot.close_aim()
 	pilot.cursor=0
 	mode="chart"
@@ -416,12 +417,14 @@ func pick(delta:=1):
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="flying" and not headless:
+		approach.clear_confirmation()
 		if online!=null and online.active:
 			guns_safe=true
 			return
 		pause_game()
 
 func pause_game():
+	approach.clear_confirmation()
 	pilot.close_aim()
 	pilot.cursor=0
 	mode="pause"
@@ -435,6 +438,7 @@ func resume_game():
 
 func open_controls():
 	if mode not in ["flying","hangar","pause"]: return
+	approach.clear_confirmation()
 	pilot.close_aim()
 	previous_mode=mode
 	mode="controls"
@@ -642,7 +646,7 @@ func _input(ev):
 		return
 	pilot.event(ev)
 
-func flight_key(key:int):
+func flight_key(key:int,token:int=KEY_L):
 	if school.active:
 		match key:
 			KEY_ESCAPE:
@@ -660,7 +664,12 @@ func flight_key(key:int):
 			KEY_L: f.notify("手飞时无法接通进场辅助",2.0)
 		return
 	if key in [KEY_V,KEY_C]:pilot.close_aim()
-	if key==KEY_N and (approach.armed or guidance):
+	if approach.carrier_active():
+		# Standby still permits hand flying to the gate. Once captured,
+		# inputs must not change the landing configuration or flight mode.
+		if key==KEY_N or (guidance and key in [KEY_R,KEY_X,KEY_G,KEY_H,KEY_F,KEY_TAB]):
+			return
+	elif key==KEY_N and (approach.armed or guidance):
 		approach.cancel()
 	elif guidance and key in [KEY_R,KEY_X,KEY_G,KEY_H,KEY_F,KEY_TAB]:
 		approach.cancel()
@@ -694,7 +703,7 @@ func flight_key(key:int):
 			selected=home if navigate or practice else ops.recommended()
 		KEY_V: view=(view+1)%3
 		KEY_C: zoom=not zoom
-		KEY_L: toggle_ils()
+		KEY_L: toggle_ils(token)
 		KEY_1: war.weapon="rocket"
 		KEY_2: war.weapon="bomb"
 		KEY_3:
@@ -706,9 +715,9 @@ func flight_key(key:int):
 			f.operate(key,home)
 		_: f.operate(key,home)
 
-func toggle_ils():
+func toggle_ils(token:int=KEY_L):
 	if field!=null:select_base()
-	approach.toggle()
+	approach.toggle(Time.get_ticks_msec(),token)
 
 func assist(d:float):
 	approach.update(d)

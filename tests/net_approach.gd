@@ -111,6 +111,9 @@ func arrival(kind:String):
 	advance(12)
 	check(f.manual_flight and f.gear_cmd==0 and f.flap_cmd==0 and seat.input[20]==0,"no early capture")
 	key(KEY_L)
+	if not runway:
+		check(g.approach.armed and not g.guidance,"single tap retains standby")
+		key(KEY_L)
 	check(not g.approach.armed and not g.guidance,"cancel pending approach")
 	key(KEY_L)
 	for i in 480:
@@ -120,6 +123,10 @@ func arrival(kind:String):
 	check(g.guidance and not g.approach.armed and not f.manual_flight and not g.online.local.manual,"capture acknowledged")
 	check(seat.input[20]==1 and seat.input[21]==0 and f.gear_cmd==1 and f.flap_cmd==1 and f.hook_cmd==int(not runway),"server receives configuration and trim")
 	key(KEY_L)
+	if not runway:
+		advance(3)
+		check(g.guidance and not f.manual_flight and seat.input[20]==1,"single tap retains carrier capture at both ends")
+		key(KEY_L)
 	advance(12)
 	check(not g.guidance and g.drive.active and g.f.manual_flight and f.manual_flight and g.online.local.manual and seat.input[20]==0,"cancel restores manual control at both ends")
 	key(KEY_L)

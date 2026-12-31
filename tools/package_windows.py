@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.18.0-test.1")
+    cli.add_argument("--version", default="0.18.1-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()

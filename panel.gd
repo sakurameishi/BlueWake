@@ -166,7 +166,7 @@ func manual():
 		"02   从南侧对正 000°，向 136 米高的门飞",
 		"03   减速至 210–250 km/h，保持平翼",
 		"04   接管后自动放轮、襟翼和钩",
-		"05   再按 "+key("ils")+" 或动杆接手，加油复飞"]
+		"05   航母连按两次 "+key("ils")+" 取消，机场单按"]
 	if g.f.state=="deck":
 		notes=[
 			"01   保持襟翼放下，"+throttle_key()+" 加至全油门",
@@ -205,7 +205,7 @@ func manual():
 			[cycle,"上一个 / 下一个武器",key("target"),"切换目标"],
 			[pair("rocket","bomb")+" / "+key("torpedo"),"火箭 / 航弹 / 鱼雷",key("loadout"),"甲板上更换挂载"],
 			[key("assist"),"光学辅助",pair("sight_minus","sight_plus"),"座舱调表"],
-			[key("ils"),"自动着陆开关",key("nav"),"返航导航"],
+			[key("ils"),"着陆 / 双按取消着舰",key("nav"),"返航导航"],
 			[key("info"),"精简仪表",key("sound"),"声音开关"],
 			[key("chart"),"作战图 / 派遣",throttle_key(),"全油门" if g.keys.classic else "按住加至全油门"]])
 	for i in keys.size():
@@ -796,6 +796,9 @@ func approach_hint()->String:
 	var ap=g.approach
 	var button:String=g.hints.key("ils")
 	if ap.going_around:return "爬升后交还操纵"
+	if ap.carrier_active():
+		var action:="" if button.is_empty() else "连按两次 "+button+" 取消"
+		return ("进入引导门后自动接管    " if ap.armed else "")+action
 	if g.guidance:
 		var off:="" if button.is_empty() else button+" 退出    "
 		return off+"动杆接手    "+g.hints.prefix("throttle_up")+"加油复飞"
@@ -893,7 +896,7 @@ func instruments():
 		# optical path or overlay the downward view with forward targets.
 		if g.view!=1:markers()
 		sight()
-		if g.navigate and not scope: landing()
+		if (g.navigate or g.approach.carrier_active()) and not scope: landing()
 	if f.message_time>0:
 		fit(720,35 if scope else 105,635,f.message,18,IVORY,bold,1,true)
 	if g.war.hit_time>0:
@@ -925,7 +928,7 @@ func instruments():
 			if f.stall>0.15: tip="失速警告   /   减小杆量，推满油门" if f.manual_flight else "失速警告   /   压低机头，推满油门"
 			elif f.p.y<18 and f.vel.y< -1.8 and not landing_zone: tip="高度过低  /  立即改出" if f.manual_flight else "高度过低  /  拉起"
 			elif g.rear:tip="后视"
-			elif g.navigate and not scope:tip=approach_hint()
+			elif (g.navigate or g.approach.carrier_active()) and not scope:tip=approach_hint()
 			elif g.hints.visible and g.pointer.active:tip="指向横滚   /   松杆收平   ·   "+g.hints.prefix("mode")+"切换驾驶"
 			elif g.hints.visible and f.since_launch<10 and not g.navigate:
 				tip=g.hints.prefix("gear")+"收轮    "+g.hints.prefix("flaps")+"收襟翼"

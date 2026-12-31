@@ -85,6 +85,7 @@ func event(ev):
 	var route:String=("online_deck" if ctx=="online" else "deck") if ctx in ["flying","online"] and g.f.state=="deck" else ctx
 	var act:String=g.keys.action(ev,route)
 	if act.is_empty():return
+	if act!="ils" and ctx in ["flying","online"]:g.approach.clear_confirmation()
 	if ctx=="hangar" and g.hangar.page==6:
 		g.hangar.action(act)
 		return
@@ -127,11 +128,13 @@ func event(ev):
 		return
 	match act:
 		"aim": toggle_aim()
-		"wheel_up","wheel_down": g.f.power=clampf(g.f.power+(0.05 if act=="wheel_up" else -0.05),0,1)
+		"wheel_up","wheel_down":
+			if g.guidance and g.approach.carrier_active():return
+			g.f.power=clampf(g.f.power+(0.05 if act=="wheel_up" else -0.05),0,1)
 		"next_weapon","prev_weapon":cycle_weapon(1 if act=="next_weapon" else -1)
 		"next_lesson","prev_lesson":g.school.switch_lesson(posmod(g.school.number+(-2 if act=="prev_lesson" else 0),3)+1)
 		_:
-			if act in COMMAND:g.flight_key(COMMAND[act])
+			if act in COMMAND:g.flight_key(COMMAND[act],g.keys.capture(ev))
 
 func toggle_sound():
 	g.sound.toggle()
@@ -230,7 +233,7 @@ func tick(d:float):
 	var axes:Vector2=g.steering(Vector2(float(k.held("roll_right"))-float(k.held("roll_left")),float(k.held("pitch_down"))-float(k.held("pitch_up"))),stick)
 	var rudder:=pedal_axis(k.held("yaw_left"),k.held("yaw_right"),right.x)
 	g.rear=k.down("rear",id)
-	if g.guidance:
+	if g.guidance and not g.approach.carrier_active():
 		if axes.length()>0.035 or absf(rudder)>0.035 or throttle< -0.15:
 			g.approach.cancel()
 		elif boost or throttle>0.5:

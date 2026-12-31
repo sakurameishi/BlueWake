@@ -277,7 +277,8 @@ func preset(old:bool)->bool:
 	classic=old
 	_layout()
 	if g.drive!=null and g.f!=null and not (g.school!=null and g.school.active):
-		if g.f.state!="air":g.drive.reset(not classic and not g.practice)
+		if g.guidance and g.approach.carrier_active():g.approach.was_direct=not classic
+		elif g.f.state!="air":g.drive.reset(not classic and not g.practice)
 		elif g.drive.active==classic:g.drive.toggle()
 	return _save()
 

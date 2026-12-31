@@ -4,7 +4,11 @@
 
 ## 下载与试玩
 
-从 [v0.18.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.18.0-test.1) 下载 `BlueWake-0.18.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+从 [v0.18.1-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.18.1-test.1) 下载 `BlueWake-0.18.1-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。请将同名的 `BlueWake.pck` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+
+## v0.18.1-test.1 自动着舰
+
+单按 **L** 开启自动着舰。待命或接管后，需要在 **0.5 秒内连按两次 L** 才能主动取消。开启的那一按不计入双按。改键和手柄也要连按同一个键。陆地机场仍可单按取消。
 
 ## v0.18.0-test.1 两岛装甲战
 
@@ -76,7 +80,7 @@
 
 - **手动拉杆起飞。** 放下襟翼，观察上方空速条与剩余距离。满挂舰载机约 173 km/h、机场战机约 180 km/h 可拉杆。按 **W** 或向后拉手柄左摇杆。只加油门会滑出甲板或冲出跑道。
 - **N 仅导航，L 开启自动着陆。** 默认关闭。直操和鼠标指向均可提前按 **L** 待命。飞到绿色进场门附近，保持机翼水平，高度约 136 米，向北对正 000°，建议 210–250 km/h 进门。
-- **等待接管。** 看到「自动进场」后，系统调整油门和航向，放轮、放襟翼，航母放钩挂索，机场接地刹停。再按 **L** 退出，接管后动杆可以接手，增加油门可复飞。详见[自动着陆与复飞](docs/flight-manual.md#自动着陆与复飞)。
+- **等待接管。** 看到「自动进场」后，系统调整油门和航向，放轮、放襟翼，航母放钩挂索，机场接地刹停。航母接管后，动杆、移动鼠标或加减油门不会退出。需要接手时连按两次 **L**。机场仍可单按 **L** 或动杆接手、加油门复飞。详见[自动着陆与复飞](docs/flight-manual.md#自动着陆与复飞)。
 
 ## 操纵与瞄准
 
@@ -310,7 +314,7 @@ python tools/test_network.py --godot $godot --script net_play
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.18.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.18.1-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

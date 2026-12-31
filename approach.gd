@@ -4,6 +4,7 @@ extends RefCounted
 const GATE_HEIGHT:=40.0
 const SLOPE:=0.079
 const LEAD:=1502.0
+const CANCEL_INTERVAL_MS:=500
 const FLOOR:=preload("res://flight.gd").HEIGHT
 var g
 var armed:=false
@@ -11,11 +12,21 @@ var going_around:=false
 var was_direct:=false
 var _climb_time:=0.0
 var _mouse_travel:=0.0
+var _confirm_until:=-1
+var _confirm_key:=0
 
 func _init(game):
 	g=game
 
+func carrier_active()->bool:
+	return (armed or g.guidance) and not g.f.runway
+
+func clear_confirmation():
+	_confirm_until=-1
+	_confirm_key=0
+
 func reset():
+	clear_confirmation()
 	armed=false
 	going_around=false
 	was_direct=false
@@ -72,10 +83,18 @@ func status()->String:
 	var reason:=_reason()
 	return "待命 · "+reason if not reason.is_empty() else "准备接管"
 
-func toggle():
+func toggle(now_ms:=Time.get_ticks_msec(),token:int=KEY_L):
 	if g.guidance or armed:
+		# The press that arms the aid never counts as a cancellation.
+		# Wall time also expires the first tap while simulation is paused.
+		if carrier_active() and (token!=_confirm_key or now_ms>_confirm_until):
+			_confirm_key=token
+			_confirm_until=now_ms+CANCEL_INTERVAL_MS
+			g.f.notify("再按一次 "+g.keys.text(token)+" 取消自动着舰",CANCEL_INTERVAL_MS*0.001)
+			return
 		cancel()
 		return
+	clear_confirmation()
 	if g.f.state!="air":
 		g.f.notify("离地后可开启自动着陆",2)
 		return
@@ -106,7 +125,9 @@ func capture()->bool:
 	g.ops.assisted=true
 	g.navigate=true
 	g.selected=g.home
-	f.notify("自动着陆接管"+("  /  "+g.hints.prefix("ils")+"取消 · 加油复飞" if g.hints.visible else ""),3)
+	var key:String=g.hints.key("ils")
+	var hint:="" if key.is_empty() else ("  /  "+key+" 取消 · 加油复飞" if f.runway else "  /  连按两次 "+key+" 取消")
+	f.notify("自动着陆接管"+hint,3)
 	return true
 
 func cancel(message:="已交还手动操纵"):
@@ -123,12 +144,13 @@ func cancel(message:="已交还手动操纵"):
 	if not message.is_empty():f.notify(message,2.0)
 
 func mouse_takeover(motion:Vector2):
-	if not g.guidance or was_direct:return
+	if not g.guidance or was_direct or carrier_active():return
 	_mouse_travel+=motion.length()
 	if _mouse_travel>9.0:cancel()
 
 func wave_off():
 	if going_around or not g.guidance:return
+	clear_confirmation()
 	going_around=true
 	g.f.power=1.0
 	g.f.target_h=g.f.strip_heading

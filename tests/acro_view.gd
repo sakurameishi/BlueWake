@@ -130,6 +130,10 @@ func normal_sortie():
 	f.vel=f.forward()*f.speed
 	f.attitude()
 	g.guidance=true
+	key(KEY_R)
+	check(g.guidance and not f.manual_flight,"mode cannot interrupt carrier approach")
+	key(KEY_L)
+	key(KEY_L)
 	g.look(0)
 	var previous:Vector3=g.cam.position
 	key(KEY_R)
@@ -141,6 +145,8 @@ func normal_sortie():
 	check(f.stick==Vector2.ZERO and f.bank>0.6 and g.drive.leveling,"start gradual leveling without snapping")
 	key(KEY_L)
 	check(not g.guidance and g.approach.armed and f.manual_flight,"manual flight keeps control outside gate")
+	key(KEY_L)
+	check(g.approach.armed,"single tap in direct flight")
 	key(KEY_L)
 	check(not g.approach.armed,"disarm in direct flight")
 	f.track=Basis(Vector3.BACK,PI)
