@@ -3,6 +3,15 @@ extends RefCounted
 # camera's floating origin. Heading zero faces north, positive turns east.
 const SIZE:={"tank":Vector3(3.05,2.77,6.12),"rifle":Vector3(0.82,1.88,0.82),
 	"aa":Vector3(3.88,2.63,3.8),"landing":Vector3(3.6,2.22,11.3)}
+const Armor=preload("res://armor.gd")
+var vehicle:=""
+var armor
+var spec:Dictionary={}
+var repairing:=false
+var recoil:=0.0
+var _models
+var _track_travel:=Vector2.ZERO
+var _last_angle:=0.0
 var model:Node3D
 var kind:String
 var label:String
@@ -44,7 +53,7 @@ var mg_follow:=false
 var mg_firing:=false
 const MG_BOX:=AABB(Vector3(-0.283,-0.165,-0.32),Vector3(0.411,0.372,0.603))
 
-func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,angle:float,index:int,mg:=false):
+func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,angle:float,index:int,mg:=false,vehicle_id:=""):
 	serial=index
 	kind=type
 	us=american
@@ -54,13 +63,24 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 	route_side=1.0 if serial%2 else -1.0
 	label={"tank":"中型坦克","aa":"双联高炮","rifle":"步兵","landing":"登陆艇"}[kind]
 	var size:Vector3=SIZE[kind]
+	# The network sandbox passes no vehicle identifier. It still owns its
+	# visual replicas and never starts a second local damage simulation.
+	if kind=="tank" and not vehicle_id.is_empty():
+		vehicle=vehicle_id
+		armor=Armor.new(vehicle)
+		spec=Armor.TYPES[vehicle]
+		label=spec.label
+		size=spec.size
+		_models=models
+		_last_angle=angle
+		if spec.aa or vehicle=="tk94": mg=false
 	_volume=AABB(Vector3(-0.5*size.x,-0.1,-0.5*size.z),size)
-	model=models.build(kind,us,mg)
+	model=models.build(kind,us,mg,vehicle) if armor!=null else models.build(kind,us,mg)
 	if mg:
 		mg_mount=model.get_node("Turret/AAMount" if kind=="tank" else "AAMount")
 		mg_gun=mg_mount.get_node("MachineGun")
 		mg_tip=mg_gun.get_node("Muzzle")
-		label="高射机枪坦克" if kind=="tank" else "轻机枪手"
+		if armor==null:label="高射机枪坦克" if kind=="tank" else "轻机枪手"
 	parent.add_child(model)
 	model.transform=Transform3D(Basis(Vector3.UP,-heading),p)
 	if kind in ["tank","aa"]:
@@ -73,11 +93,16 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		_right=model.get_node("LegR")
 
 func aim_point()->Vector3:
+	if armor!=null:return pos+model.basis.y*spec.size.y*0.49
 	return pos+Vector3.UP*SIZE[kind].y*0.55
 
 func contact(a:Vector3,b:Vector3,pad:float)->Variant:
 	var inv:=model.basis.transposed()
-	var hit=_volume.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
+	var hit
+	if armor!=null:
+		hit=armor.contact(inv*(a-pos),inv*(b-pos),pad,mount.rotation.y)
+	else:
+		hit=_volume.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
 	if kind=="tank" and mg_ready():
 		var frame:=mg_frame()*mg_gun.transform
 		var to_gun:=frame.affine_inverse()
@@ -120,8 +145,11 @@ func barrel()->Vector3:
 	if mount!=null: return model.transform*(mount.transform*(gun.transform*muzzle.position))
 	return model.transform*muzzle.position if muzzle!=null else aim_point()
 
+func gun_axis()->Vector3:
+	return -(model.basis*mount.basis*gun.basis).z
+
 func train(point:Vector3,d:float)->bool:
-	if dead or turret<=0: return false
+	if dead or (armor==null and turret<=0): return false
 	var dir:=point-aim_point()
 	if mount==null:
 		if kind!="rifle": return false
@@ -130,10 +158,12 @@ func train(point:Vector3,d:float)->bool:
 		return absf(wrapf(heading-atan2(dir.x,-dir.z),-PI,PI))<0.24
 	var local:=model.basis.transposed()*dir
 	var yaw:=atan2(-local.x,-local.z)
-	var pitch:=clampf(atan2(local.y,Vector2(local.x,local.z).length()),-0.18,1.47 if kind=="aa" else 0.44)
-	mount.rotation.y=rotate_toward(mount.rotation.y,yaw,d*(2.62 if kind=="aa" else 0.85))
+	var flak:bool=kind=="aa" or (armor!=null and spec.aa)
+	var pitch:=clampf(atan2(local.y,Vector2(local.x,local.z).length()),-0.18,1.47 if flak else 0.44)
+	if armor==null or armor.parts.turret>0:
+		mount.rotation.y=rotate_toward(mount.rotation.y,yaw,d*(2.62 if flak else 0.85))
 	gun.rotation.x=move_toward(gun.rotation.x,pitch,d*1.6)
-	return absf(wrapf(mount.rotation.y-yaw,-PI,PI))<0.11 and absf(gun.rotation.x-pitch)<0.14
+	return (armor==null or armor.parts.breech>0) and absf(wrapf(mount.rotation.y-yaw,-PI,PI))<0.11 and absf(gun.rotation.x-pitch)<0.14
 
 func pose(terrain,d:float):
 	if kind=="landing":
@@ -142,11 +172,20 @@ func pose(terrain,d:float):
 	pos.y=maxf(0.0,terrain.height_at(pos))
 	var basis:=Basis(Vector3.UP,-heading)
 	if kind in ["tank","aa"]:
-		var fore:Vector3=-basis.z*1.84
-		var side:Vector3=basis.x*1.04
-		var tilt:=atan2(terrain.height_at(pos+fore)-terrain.height_at(pos-fore),3.68)
-		var roll:=atan2(terrain.height_at(pos+side)-terrain.height_at(pos-side),2.08)
+		var half_z:float=spec.size.z*0.32 if armor!=null else 1.84
+		var half_x:float=spec.size.x*0.38 if armor!=null else 1.04
+		var fore:Vector3=-basis.z*half_z
+		var side:Vector3=basis.x*half_x
+		var tilt:=atan2(terrain.height_at(pos+fore)-terrain.height_at(pos-fore),half_z*2.0)
+		var roll:=atan2(terrain.height_at(pos+side)-terrain.height_at(pos-side),half_x*2.0)
 		basis=basis*Basis(Vector3.RIGHT,clampf(tilt,-0.5,0.5))*Basis(Vector3.BACK,clampf(roll,-0.4,0.4))
+		if armor!=null and d>0.0:
+			var travel:=vel.dot(-basis.z)*d
+			var turning:=wrapf(heading-_last_angle,-PI,PI)*half_x
+			_last_angle=heading
+			_track_travel+=Vector2(travel+turning,travel-turning)
+			_models.animate_vehicle(model,_track_travel.x,_track_travel.y,recoil,armor.parts.left<=0,armor.parts.right<=0)
+			recoil=move_toward(recoil,0,4.8*d)
 	elif kind=="rifle":
 		gait+=d*vel.length()*3.77
 		var step_size:=sin(gait)*minf(vel.length()*0.22,0.62)
@@ -154,21 +193,37 @@ func pose(terrain,d:float):
 		_right.rotation.x=-step_size
 	model.transform=Transform3D(basis,pos)
 
-func hurt(amount:float,impact:Vector3,models)->bool:
-	if dead or amount<=0.0: return false
+# The existing map and AI read these two flags for mobility and firepower.
+# Total health never determines the fate of an armoured vehicle.
+func sync_armor():
+	tracks=minf(armor.parts.left,armor.parts.right)
+	turret=armor.parts.turret
+	if mg_mount!=null and turret<=0:mg_gun.rotation.x=-0.26
+
+func impact(impact_point:Vector3,direction:Vector3,distance:float,source:String,ammo_type:String)->Dictionary:
+	if source!="blast" and mg_ready() and MG_BOX.grow(0.12).has_point((mg_frame()*mg_gun.transform).affine_inverse()*impact_point):
+		mg_health=0.0
+		mg_gun.rotation.x=-0.26
+		return {"note":"车顶机枪已摧毁","penetrated":false,"killed":false}
+	var local:Vector3=model.basis.transposed()*(impact_point-pos)
+	var result:Dictionary=armor.strike(local,model.basis.transposed()*direction,distance,source,ammo_type,mount.rotation.y)
+	sync_armor()
+	if armor.dead:destroy(_models)
+	return result
+
+func hurt(amount:float,where:Vector3,models)->bool:
+	if dead or amount<=0.0:return false
 	suppressed=maxf(suppressed,minf(2.6,amount*5.0))
-	if kind=="tank":
-		var local:=model.basis.transposed()*(impact-pos)
-		if mg_ready() and MG_BOX.grow(0.16).has_point((mg_frame()*mg_gun.transform).affine_inverse()*impact):
-			mg_health=0.0
-			mg_gun.rotation.x=-0.26
-		elif local.y>1.49:
-			turret=maxf(0,turret-amount*1.9)
-		elif absf(local.x)>1.03 or local.y<0.72:
-			tracks=maxf(0,tracks-amount*2.15)
-	if mg_mount!=null and turret<=0: mg_gun.rotation.x=-0.26
+	if armor!=null:
+		impact(where,(aim_point()-where).normalized(),amount,"blast" if amount>0.3 else "gun","he" if amount>0.3 else "ap")
+		return dead
 	hp=maxf(0.0,hp-amount)
-	if hp>0: return false
+	if hp>0:return false
+	return destroy(models)
+
+func destroy(models)->bool:
+	if dead:return false
+	hp=0
 	dead=true
 	vel=Vector3.ZERO
 	target=null

@@ -9,6 +9,8 @@ const Surface=preload("res://surface.gd")
 var fleet
 var raids
 var land
+var bay
+var armor
 var field
 var fields:=[]
 var carrier_only:=false
@@ -101,6 +103,7 @@ func _ready():
 	keys=preload("res://bindings.gd").new(self)
 	controls=Controls.new(self)
 	pilot=Pilot.new(self)
+	bay=preload("res://vehicle_bay.gd").new(self)
 	hangar=preload("res://hangar.gd").new(self)
 	editor=preload("res://sandbox_editor.gd").new(self)
 	school=preload("res://acro_school.gd").new(self)
@@ -187,6 +190,8 @@ func flip_side():
 	if mode=="hangar":hangar.toggle_side()
 
 func restart(drill:bool,menu:=false,sortie:="strike"):
+	bay.close()
+	armor=null
 	approach.reset()
 	pilot.close_aim()
 	pointer.reset()
@@ -463,6 +468,7 @@ func _debrief(next:String):
 	pilot.close_aim()
 	pilot.cursor=0
 	mode=next
+	if next=="reserve" and land!=null and (online==null or not online.active):bay.open(ops.id,true)
 	sound.motor(0,false)
 	capture()
 
@@ -488,6 +494,10 @@ func replace_aircraft():
 	pointer.reset()
 	if mode!="reserve" or reserves<=0 or not home.usable() or f.mission_failed: return
 	reserves-=1
+	if armor!=null:
+		land.driver=null
+		armor=null
+		aircraft.visible=true
 	drive.reset(not keys.classic)
 	# Keep the pilot object (AI targets refer to it), battle clocks, ordnance,
 	# unit damage, existing wrecks, capture progress and all combat credits.
@@ -566,6 +576,10 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 		_debrief("victory")
 
 func choose(i:int):
+	if mode=="bay":
+		if i==0:bay.launch()
+		elif i==1:bay.back()
+		return
 	if mode=="hangar" and i==12:
 		school.start()
 		return
@@ -579,7 +593,7 @@ func choose(i:int):
 		flip_side()
 		return
 	if mode=="hangar":
-		if i in [9,10]: restart(false,false,Ops.LAND[i-9])
+		if i in [9,10]: bay.open(Ops.LAND[i-9])
 		elif i==0: restart(false)
 		elif i>=1 and i<Ops.IDS.size(): restart(false,false,Ops.IDS[i])
 		elif i==5: restart(true)
@@ -591,6 +605,7 @@ func choose(i:int):
 				resume_game()
 				school.retry()
 			elif ops.stars>0: _debrief("clear")
+			elif ops.id in Ops.LAND:bay.open(ops.id)
 			else: restart(practice,false,ops.id)
 		elif i==2: restart(false,true)
 	elif mode=="victory":
@@ -603,11 +618,19 @@ func choose(i:int):
 		if i==0: replace_aircraft()
 		elif i==1: restart(false,true)
 	elif mode in ["lost","clear"]:
-		if i==0: restart(practice,false,ops.id)
+		if i==0:
+			if ops.id in Ops.LAND:bay.open(ops.id)
+			else:restart(practice,false,ops.id)
 		elif i==1: restart(false,true)
 
 func _input(ev):
 	if headless and sim_only:return
+	if mode=="bay":
+		bay.event(ev)
+		return
+	if armor!=null and mode=="flying":
+		armor.event(ev)
+		return
 	if mode=="controls":
 		controls.handle(ev)
 		return
@@ -704,7 +727,9 @@ func _physics_process(d:float):
 			if mode!="crash": break
 			simulate(d)
 			if crash.impact_time>=0: break
-	elif mode=="flying": pilot.tick(d)
+	elif mode=="flying":
+		if armor!=null:simulate(d)
+		else:pilot.tick(d)
 
 func airborne_allies()->int:
 	var count:=0
@@ -723,6 +748,9 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 	frames+=1
 	t+=d
 	seconds+=d
+	if armor!=null:
+		armor.step(d)
+		return
 	if field!=null:
 		for base in fields:base.step(d)
 		select_base()
@@ -862,13 +890,16 @@ func _sync_wires():
 
 func _process(d:float):
 	if sim_only: return
+	if mode=="bay":bay.update(d)
 	if mode=="hangar": menu_time+=d
 	if mode in ["flying","hangar","crash"]:
 		look(d)
 		sky.tick(t if mode!="hangar" else menu_time,cam.position)
 	sound.field(self,d)
 	ambience.step(self,d)
-	sound.motor(f.rpm,mode=="flying" and f.state not in ["service","queued","dead"] and f.hp.engine>0 and f.fuel>0)
+	if armor!=null:
+		sound.motor(armor.engine_rate(),mode=="flying" and armor.powered())
+	else:sound.motor(f.rpm,mode=="flying" and f.state not in ["service","queued","dead"] and f.hp.engine>0 and f.fuel>0)
 	ui.queue_redraw()
 
 # Transport the external camera's horizon with the flight path. At the
@@ -896,6 +927,9 @@ func look(d:float):
 	# still describe the simulation, including the ship's motion over the sea.
 	var origin:=Vector3(-f.p.x,0,-f.p.z)
 	if position!=origin: position=origin
+	if armor!=null:
+		armor.look(d)
+		return
 	if mode=="crash":
 		cockpit.sight.sleep()
 		crash.look(d)

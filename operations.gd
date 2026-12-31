@@ -61,6 +61,7 @@ var stars:=0
 var best_updated:=false
 var bonus_earned:=false
 var landing_star:=false
+var survival_star:=false
 var deck_alert:=false
 var vips_escaped:=[]
 var _rng:=RandomNumberGenerator.new()
@@ -455,7 +456,8 @@ func grade(landed:=false):
 	# can add a star, but subsequent damage cannot take away a recorded win.
 	bonus_earned=bonus_earned or bonus()
 	landing_star=landing_star or (landed and g.f.recoveries>0 and g.f.touchdown<=3.8)
-	stars=1+int(bonus_earned)+int(landing_star)
+	survival_star=survival_star or (id in LAND and g.armor!=null and g.reserves==2 and not g.armor.u.dead)
+	stars=1+int(bonus_earned)+int(landing_star or survival_star)
 	if stars>g.records.get(g.record_id(id),0):
 		best_updated=true
 		g.records[g.record_id(id)]=stars

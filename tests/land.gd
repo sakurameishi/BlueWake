@@ -210,6 +210,9 @@ func run():
 		g.hangar.back()
 		check(g.hangar.slots().has(20) and g.ui.button_rect(slot)==Rect2(),"return home before campaign shortcut")
 		key(KEY_6 if code=="iwo" else KEY_7)
+		check(g.mode=="bay" and g.land==null,"pick a vehicle before deployment")
+		key(KEY_UP)
+		key(KEY_ENTER)
 		var l=g.land
 		check(l!=null and code==g.ops.id and g.f.ammo.torpedo==0,"campaign launch and stores")
 		check(l.transports.size()==3 and l.transports[0].cargo.size()==(6 if g.low_spec else 8),"embarked infantry")

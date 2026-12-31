@@ -223,5 +223,12 @@ void fragment(){
 	float blast=smoothstep(0.01,0.54,UV2.x*(0.65+0.9*chips));
 	vec3 spoil=ash*(0.42+0.77*chips+0.42*sand+0.80*UV2.y);
 	ALBEDO=mix(terrain,spoil,blast);
+	// The same world-space grain resolves finer aggregate from a tank camera.
+	float near_ground=1.0-smoothstep(13.0,67.0,length(VERTEX));
+	if(near_ground>0.0){
+		float grit=texture(grain,q/1.43).r;
+		float scuff=texture(grain,q.yx/3.91+vec2(0.4,0.2)).r;
+		ALBEDO*=1.0+near_ground*(0.64*(grit-0.5)+0.45*(scuff-0.5));
+	}
 	ROUGHNESS=1.0;
 }

@@ -1,0 +1,379 @@
+extends RefCounted
+# Solo island battles only. The pilot remains the shared listener and credit
+# holder, never an extra target or a second simulated vehicle.
+const Display=preload("res://vehicle_hud.gd")
+var g
+var l
+var u
+var hud
+var yaw:=0.0
+var pitch:=0.0
+var scope:=false
+var magnify:=false
+var speed:=0.0
+var turn:=0.0
+var shell:="ap"
+var store:={}
+var cooldown:=0.0
+var supply:=0.0
+var wreck_time:=0.0
+var kick:=0.0
+var range_m:=0.0
+var impact:=Vector3.ZERO
+var replay:Dictionary={}
+var replay_age:=4.0
+var replay_number:=0
+var alert:=""
+var alert_time:=0.0
+var _alert_cd:=0.0
+var _ray_time:=0.0
+var _base:Vector3
+var _throttle:=0.0
+var _touch:=0.0
+var _previous_parts:Dictionary={}
+var _shots:=0
+var _turret_aim:Vector3
+
+func _init(game):
+	g=game
+	l=g.land
+	hud=Display.new(self)
+
+func deploy(id:String):
+	var us:bool=not g.japanese
+	var beach:Dictionary=l.front.beaches[1]
+	var advance:Vector3=beach.inland
+	var where:Vector3=beach.edge+advance*(56 if us else 244)
+	var toward:Vector3=advance if us else -advance
+	var post:int=beach.i
+	# Follow the supplied front on later lives instead of appearing on a
+	# captured beach. Keep away from the runway, water, buildings and traffic.
+	if l.clock>15:
+		var best:=-INF
+		for i in l.zones.size():
+			if l.owners[i]!=us or not l.front.supplied[int(us)].has(i):continue
+			var gap:float=l.zones[i].distance_to(l.zones[mini(l.phase,8)])
+			var score:float=-absf(gap-350)
+			if score<=best:continue
+			best=score
+			post=i
+			var direction:Vector3=l.zones[mini(l.phase,8)]-l.zones[i]
+			direction.y=0
+			if direction.length()>1:toward=direction.normalized()
+			where=l.zones[i]-toward*72
+	var safest:=-INF
+	var spot:=where
+	for n in 94:
+		var at:=where+Vector3(cos(n*2.4),0,sin(n*2.4))*sqrt(n)*7
+		at.y=l.terrain.height_at(at)
+		if not l.front._open(at,"tank"):continue
+		if absf(l.terrain.height_at(at+toward*4)-at.y)>1.8:continue
+		var gap:=1000.0
+		for other in l._near(at,130):
+			if other.dead:continue
+			var dist:float=other.pos.distance_to(at)
+			if dist<(7.0 if other.kind!="rifle" else 3.1):
+				gap=-1
+				break
+			if not other.friendly:gap=minf(gap,dist)
+		if gap<0:continue
+		if gap>safest:
+			safest=gap
+			spot=at
+		if gap>115:break
+	yaw=atan2(toward.x,-toward.z)
+	u=l.spawn("tank",us,spot,yaw,false,id)
+	l.driver=u
+	u.post=post
+	u.reload=0.0
+	u.mg_cooldown=0.0
+	_previous_parts=u.armor.parts.duplicate()
+	_base=u.pos
+	var main:int=u.spec.ammo
+	if id in ["m16","tk94"]:
+		shell="mg"
+		store={"mg":main}
+	else:
+		store={"ap":ceili(main*0.6),"he":floori(main*0.4)}
+		if id!="ta_se":store.mg=900
+	g.f.state="ground"
+	g.f.vel=Vector3.ZERO
+	g.f.rpm=0
+	g.f.speed=0
+	g.f.reason=""
+	g.f.message_time=0
+	g.guidance=false
+	g.navigate=false
+	g.view=0
+	g.cockpit.hide()
+	g.cockpit.sight.sleep()
+	g.aircraft.hide()
+	g.guns_safe=true
+	g.selected=l
+	g.war.last_hit=""
+	g.war.hit_time=0
+	l.last_armor.clear()
+	_sync()
+	if not g.combat:
+		g.combat=true
+		g.raids.start(g)
+		g.launch_support()
+		g.wing.enable_rotation()
+	g.ops.radio("前线  /  "+u.label+" 已抵达集结区")
+	observe()
+
+func _sync():
+	g.f.p=u.pos+Vector3.UP*u.spec.size.y*0.7
+	g.f.heading=u.heading
+	g.f.vel=u.vel
+	g.f.speed=absf(speed)
+
+func engine_rate()->float:return clampf(absf(speed)/u.spec.speed*0.74+absf(turn)*0.14+absf(_throttle)*0.18,0,1)
+func powered()->bool:return not u.dead and u.armor.parts.engine>0
+
+func event(ev):
+	if ev is InputEventMouseMotion:
+		if not u.dead:
+			var gain:float=0.0021*g.controls.mouse_gain*(0.32 if scope else 1.0)*(0.5 if magnify else 1.0)
+			steer_sight(ev.relative*gain)
+		return
+	var a:String=g.keys.action(ev,"armor")
+	match a:
+		"pause","leave_flight":g.pause_game()
+		"sound":g.pilot.toggle_sound()
+		"quality":g.pilot.toggle_quality()
+		"flight_settings":g.open_controls()
+		"chart":
+			if not u.dead:g.open_chart()
+		"scope":
+			if not u.dead:
+				scope=not scope
+				magnify=false
+		"armor_zoom":magnify=not magnify
+		"cycle_shell","ap","he":
+			if not store.has("ap"):return
+			var choice:String=("he" if shell=="ap" else "ap") if a=="cycle_shell" else a
+			if choice==shell:return
+			shell=choice
+			# Switching cannot bypass a reload in progress.
+			u.reload=maxf(u.reload,minf(1.25,u.spec.reload*0.6))
+			cooldown=u.reload
+			g.sound.play("select",0.55)
+
+func steer_sight(delta:Vector2):
+	yaw=wrapf(yaw+delta.x,-PI,PI)
+	pitch=clampf(pitch-delta.y*(-1 if g.controls.invert_y else 1),-0.39,1.495 if u.spec.aa else 0.66)
+
+func axis(a:String,b:String,pad:int)->float:
+	return clampf(float(g.keys.held(a))-float(g.keys.held(b))+g.keys.pad(a,pad)-g.keys.pad(b,pad),-1,1)
+
+func message(s:String):
+	alert=s
+	alert_time=2.4
+
+func _clear(at:Vector3,forward:Vector3)->bool:
+	var p:Vector3=u.pos
+	var half:float=u.spec.size.z*0.45
+	var wide:float=u.spec.size.x*0.42
+	var nose:Vector3=at+forward*half
+	if l.terrain.height_at(nose)<-0.4:return false
+	var lift:=Vector3.UP*0.63
+	var lateral:=forward.cross(Vector3.UP)*wide
+	for k in [-1,0,1]:
+		var check_at:Vector3=nose+lateral*k
+		var y:float=l.terrain.height_at(check_at)
+		if absf(y-p.y)>half*0.68+0.4:return false
+		check_at.y=y
+		if not l.forts.trace(at+lift+lateral*k,check_at+lift,0.29).is_empty():return false
+	for other in l._near(at,9):
+		if other==u or other.kind in ["rifle","landing"] or other.dead:continue
+		var gap:Vector3=other.pos-at
+		if absf(gap.y)<3 and gap.length_squared()<(half+2.0)**2 and forward.dot(gap)>0:return false
+	return true
+
+func move(d:float,throttle:float,steer:float,braking:bool,repair:bool):
+	var parts:Dictionary=u.armor.parts
+	var heavy:bool=u.vehicle=="pershing"
+	var top:float=u.spec.speed
+	var scale:float=u.armor.speed_factor()
+	var grade:float=-u.model.basis.z.y*signf(throttle)
+	_throttle=throttle
+	var braking_now:bool=braking or repair or scale==0
+	var want:=0.0 if braking_now else throttle*top*scale*(1.0 if throttle>0 else 0.42)*clampf(1.0-grade*1.7,0.21,1.09)
+	var accel:=7.4 if braking_now or throttle*speed<0 else (2.4 if throttle==0 else (1.58 if heavy else 2.61))
+	speed=move_toward(speed,want,d*accel)
+	var rotate:float=steer*(0.65 if heavy else 1.01)*(1.0-0.58*absf(speed)/top)
+	if parts.left<=0 or parts.right<=0:
+		rotate=0.0 if maxf(parts.left,parts.right)<=0 else signf(parts.left-parts.right)*throttle*0.44
+	if u.vehicle=="m16":rotate*=clampf(speed/2.6,-1,1)
+	if parts.engine<=0 or repair or braking:rotate=0.0
+	turn=move_toward(turn,rotate,d*3.55)
+	u.heading=wrapf(u.heading+turn*d,-PI,PI)
+	var forward:=Vector3(sin(u.heading),0,-cos(u.heading))
+	var at:Vector3=u.pos+forward*(speed*d)
+	at.y=l.terrain.height_at(at)
+	if speed!=0 and not _clear(at,forward*signf(speed)):
+		if absf(speed)>1:g.sound.at("touch",at,0.54)
+		speed=0
+		at=u.pos
+	u.vel=(at-u.pos)/maxf(d,0.001)
+	u.pos=at
+	u.pose(l.terrain,d)
+	u.repairing=absf(speed)<0.06 and absf(turn)<0.025 and repair and u.armor.needs_repair()
+	if u.repairing and _alert_cd<=0:
+		g.sound.play("release",0.37)
+		_alert_cd=1.3
+	_supply(d)
+	_sync()
+
+func _supply_zone()->bool:
+	if _base.distance_squared_to(u.pos)<30*30:return true
+	for i in l.zones.size():
+		if l.owners[i]==u.us and l.front.supplied[int(u.us)].has(i) and u.pos.distance_squared_to(l.zones[i])<72*72:return true
+	return false
+
+func _supply(d:float):
+	if absf(speed)>0.1 or u.repairing or u.reload>0 or u.mg_cooldown>0 or _shots==0:
+		supply=0
+		return
+	if supply==0:
+		if g.frames%20!=0 or not _supply_zone():return
+		supply=0.001
+	supply+=d
+	if supply>=7.0:
+		if not _supply_zone():
+			supply=0
+			return
+		if store.has("ap"):
+			store.ap=ceili(u.spec.ammo*0.6)
+			store.he=floori(u.spec.ammo*0.4)
+			if store.has("mg"):store.mg=900
+		else:store.mg=u.spec.ammo
+		_shots=0
+		supply=0
+		message("弹药补充完毕")
+
+func aim(d:float):
+	var basis:=Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,pitch)
+	_turret_aim=u.aim_point()-basis.z*2000
+	u.train(_turret_aim,d)
+
+func shoot(ammo:String)->bool:
+	if not store.has(ammo) or u.dead or u.repairing:return false
+	var cost:=4 if u.vehicle=="m16" else 1
+	if store[ammo]<cost:
+		message("弹药用尽  /  在己方补给区停车补弹")
+		return false
+	if not l.fire_driver(ammo):return false
+	store[ammo]-=cost
+	_shots+=1
+	if ammo==shell:
+		cooldown=u.reload
+		kick=0.22 if u.spec.caliber<30 else 1.0
+	return true
+
+func observe():
+	var origin:Vector3=u.barrel()
+	var axis_v:Vector3=u.gun_axis()
+	var distance:=1800.0
+	var end:=origin+axis_v*distance
+	var contact:Array=l.trace(origin,end,0.025,true,u.serial)
+	range_m=origin.distance_to(contact[0]) if contact.size() else distance
+	impact=origin+axis_v*minf(range_m,420.0)
+
+func _inputs(d:float):
+	var j:int=g.controls.joy_id()
+	var keys=g.keys
+	var trim:=Vector2(axis("turret_right","turret_left",j),axis("depress","elevate",j))
+	if trim.length()>0.155:steer_sight(trim*(0.6 if scope else 1.7)*d*g.controls.pad_gain)
+	var throttle:=axis("drive_forward","drive_reverse",j)
+	var steer:=axis("drive_right","drive_left",j)
+	move(d,throttle if absf(throttle)>0.13 else 0.0,steer if absf(steer)>0.15 else 0.0,keys.down("brake_track",j),keys.down("fix",j))
+	aim(d)
+	var firing:bool=keys.down("trigger",j)
+	var secondary:bool=keys.down("coax",j) and store.has("ap")
+	if g.guns_safe:
+		if not firing and not secondary:g.guns_safe=false
+		return
+	if firing:shoot(shell)
+	if secondary:shoot("mg")
+
+func step(d:float):
+	_alert_cd-=d
+	alert_time-=d
+	g.f.message_time-=d
+	kick=move_toward(kick,0.0,d*4.1)
+	replay_age+=d
+	if not u.dead:_inputs(d)
+	for base in g.fields:base.step(d)
+	for ship in g.ships:ship.update(d,g)
+	g.airborne_units(d)
+	g.war.step(d)
+	l.step(d)
+	g.ops.tick(d)
+	g.wreckage.step(d,g.fx)
+	g.fx.step(d,g.ships,g.cam.position)
+	if g.ops.done:
+		g.ops.grade()
+		g._debrief("clear")
+		return
+	if g.f.mission_failed:
+		g._debrief("lost")
+		return
+	if u.dead:
+		wreck_time+=d
+		scope=false
+		speed=0
+		if wreck_time>2.65:
+			g.f.reason=u.label+" 已损失"
+			g._debrief("reserve" if g.reserves>0 else "lost")
+		return
+	if _previous_parts!=u.armor.parts:
+		for key in _previous_parts:
+			if _previous_parts[key]>u.armor.parts[key]:
+				_touch=0.55
+				g.sound.play("hit",0.65)
+				break
+		_previous_parts=u.armor.parts.duplicate()
+	_touch-=d
+	var last:Dictionary=l.last_armor
+	if last.get("serial",0)>replay_number:
+		replay_number=last.serial
+		if last.has("entry") and (last.penetrated or replay_age>1.1 or replay.is_empty() or not replay.penetrated):
+			replay=last
+			replay_age=0.0
+	_ray_time-=d
+	if _ray_time<=0:
+		_ray_time=0.095
+		observe()
+
+func look(d:float):
+	g.cockpit.hide()
+	g.aircraft.hide()
+	var cam:Camera3D=g.cam
+	cam.near=0.38
+	var axis_v:Vector3=u.gun_axis()
+	if scope:
+		cam.fov=10.0 if magnify else (32.0 if u.spec.aa else 19.0)
+		var pivot:Vector3=u.model.transform*(u.mount.transform*u.gun.position)
+		var stop:Array=l.trace(pivot,u.barrel()+axis_v*0.45,0.04,false)
+		cam.position=u.barrel()+axis_v*0.04 if stop.is_empty() else stop[0]-axis_v*0.52
+		cam.look_at(g.to_global(cam.position+axis_v*20.0+Vector3.UP*kick*0.09))
+	else:
+		var focus:Vector3=u.pos+Vector3.UP*(u.spec.size.y*0.84)
+		var dist:float=(u.spec.size.z*0.85+8.5)*(0.91 if magnify else 1.0)
+		var look_pitch:=clampf(pitch,-0.36,1.15)
+		var b:=Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,look_pitch)
+		var ray:Vector3=-b.z
+		var sight:Vector3=focus+ray*22
+		var offset:Vector3=b.y*(2.48+kick*0.18)-ray*dist
+		if u.dead:
+			offset=offset.rotated(Vector3.UP,wreck_time*0.33)*(1.0+wreck_time*0.18)
+			sight=focus
+		var at:=focus+offset
+		var wall:Array=l.trace(focus,at,0.2,false)
+		if not wall.is_empty():at=wall[0]-offset.normalized()*0.36
+		at.y=maxf(at.y,l.terrain.height_at(at)+0.7)
+		cam.position=at
+		cam.fov=41 if magnify else 59
+		cam.look_at(g.to_global(sight))

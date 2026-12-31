@@ -41,6 +41,8 @@ func press(code:int):
 	ev.button_index=code
 	ev.pressed=true
 	if g.mode=="controls":g.controls.handle(ev)
+	elif g.mode=="bay":g.bay.event(ev)
+	elif g.mode=="flying" and g.armor!=null:g.armor.event(ev)
 	else:event(ev)
 
 func context()->String:

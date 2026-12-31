@@ -1,0 +1,362 @@
+extends RefCounted
+## One vehicle in hull coordinates. +Y up, -Z forward, original meters.
+## Representative silhouettes and gameplay values. Each armor face is a
+## single coarse plate. These are not physical firing tables.
+const TYPES:={
+	"sherman":{
+		"label":"M4A3 谢尔曼","class_label":"中型坦克","us":true,"aa":false,
+		"size":Vector3(2.62,2.74,5.84),"turret_y":1.68,"crew":5,"speed":11.3,
+		"caliber":75.0,"velocity":619.0,"reload":6.0,"ammo":90,"pen":102.0,
+		"plates":Vector4(63,38,38,19),"slope":46.0,"mantlet":89.0
+	},
+	"pershing":{
+		"label":"M26 潘兴","class_label":"重型坦克","us":true,"aa":false,
+		"size":Vector3(3.51,2.78,6.34),"turret_y":1.58,"crew":5,"speed":8.8,
+		"caliber":90.0,"velocity":853.0,"reload":8.8,"ammo":70,"pen":165.0,
+		"plates":Vector4(102,76,51,22),"slope":45.0,"mantlet":114.0
+	},
+	"m16":{
+		"label":"M16 四联装","class_label":"半履带防空车","us":true,"aa":true,
+		"size":Vector3(2.23,2.62,6.50),"turret_y":1.53,"crew":5,"speed":15.2,
+		"caliber":12.7,"velocity":890.0,"reload":0.075,"ammo":3200,"pen":24.0,
+		"plates":Vector4(13,6,6,0),"slope":12.0,"mantlet":8.0
+	},
+	"ha_go":{
+		"label":"九五式 轻战车","class_label":"轻型坦克","us":false,"aa":false,
+		"size":Vector3(2.07,2.18,4.38),"turret_y":1.36,"crew":3,"speed":11.9,
+		"caliber":37.0,"velocity":675.0,"reload":4.1,"ammo":119,"pen":46.0,
+		"plates":Vector4(12,12,10,6),"slope":18.0,"mantlet":12.0
+	},
+	"chi_ha":{
+		"label":"九七式改 新炮塔","class_label":"中型坦克","us":false,"aa":false,
+		"size":Vector3(2.34,2.38,5.52),"turret_y":1.48,"crew":5,"speed":10.5,
+		"caliber":47.0,"velocity":810.0,"reload":4.6,"ammo":104,"pen":81.0,
+		"plates":Vector4(25,20,20,8),"slope":21.0,"mantlet":33.0
+	},
+	"tk94":{
+		"label":"九四式 豆战车","class_label":"超轻型战车","us":false,"aa":false,
+		"size":Vector3(1.62,1.62,3.08),"turret_y":1.08,"crew":2,"speed":11.1,
+		"caliber":6.5,"velocity":730.0,"reload":0.13,"ammo":1980,"pen":8.0,
+		"plates":Vector4(12,8,8,4),"slope":20.0,"mantlet":12.0
+	},
+	"ta_se":{
+		"label":"Ta-Se 试验防空车","class_label":"自行防空炮","us":false,"aa":true,
+		"size":Vector3(2.13,2.40,4.78),"turret_y":1.40,"crew":3,"speed":12.5,
+		"caliber":20.0,"velocity":830.0,"reload":0.21,"ammo":480,"pen":40.0,
+		"plates":Vector4(16,12,10,0),"slope":18.0,"mantlet":10.0
+	}
+}
+
+const NAMES:={
+	"left":"左履带","right":"右履带","engine":"发动机","breech":"炮闩",
+	"turret":"炮塔座圈","ammo":"弹药架","commander":"车长","gunner":"炮手",
+	"driver":"驾驶员","loader":"装填手","assistant":"副装填手","radio":"车体机枪手"
+}
+const CREW_ROLES:=["driver","gunner","loader","commander","radio"]
+const TRACK_HEIGHT:=0.52
+const FACES:=["正面","侧面","后部","顶部"]
+var id:String
+var parts:={"left":1.0,"right":1.0,"engine":1.0,"turret":1.0,"breech":1.0,"ammo":1.0}
+var crew:={}
+var dead:=false
+var fire:=0.0
+var repair:=0.0
+var _spec:Dictionary
+var _size:Vector3
+var _pivot:Vector3
+var _hull:AABB
+var _turret:AABB
+var _tracks:Array[AABB]=[]
+var _hull_modules:=[]
+var _turret_modules:=[]
+
+func _init(type:String):
+	id=type
+	_spec=TYPES[type]
+	_size=_spec.size
+	var w:=_size.x
+	var l:=_size.z
+	var y:float=_spec.turret_y
+	var h:=_size.y-y
+	var z:=0.20 if id=="m16" else (0.23 if id=="tk94" else -0.08)
+	_pivot=Vector3(0,y,l*z)
+	_hull=AABB(Vector3(-w*0.383,0.15*y,-l*0.49),Vector3(w*0.766,y*0.85,l*0.98))
+	_turret=AABB(Vector3(-w*0.345,0,-0.18*l),Vector3(0.69*w,h,0.36*l))
+	for x in [-0.5,0.34]:
+		_tracks.append(AABB(Vector3(w*x,0,-l*0.465),Vector3(0.16*w,TRACK_HEIGHT*y,0.93*l)))
+	for i in _spec.crew: crew[CREW_ROLES[i]]=1
+	# The Ha-Go's commander loads and aims the gun. The third man sits
+	# alongside the driver, not in the one-man turret.
+	if id=="ha_go":
+		crew.erase("loader")
+		crew.radio=1
+	elif id=="m16":
+		crew.erase("radio")
+		crew.assistant=1
+	# Hull stations are fixed. The small TK and the half-track carry their
+	# engine forward of the fighting compartment.
+	var forward:=id in ["tk94","m16"]
+	var engine_x:=-0.17 if id=="tk94" else 0.0
+	var engine_z:=-0.30 if forward else 0.335
+	var driver_z:=-0.085 if id=="m16" else -0.30
+	var driver_x:=0.18 if (id=="tk94" or not _spec.us) else -0.18
+	var engine_w:=0.33 if id=="tk94" else 0.62
+	_station(_hull_modules,"engine",Vector3(engine_x*w,y*0.58,engine_z*l),Vector3(engine_w*w,y*0.61,l*0.26))
+	_station(_hull_modules,"driver",Vector3(driver_x*w,y*0.67,driver_z*l),Vector3(0.21*w,0.55*y,0.16*l))
+	if crew.has("radio") or id=="m16":
+		_station(_hull_modules,"commander" if id=="m16" else "radio",Vector3(-driver_x*w,y*0.67,driver_z*l),Vector3(0.21*w,0.51*y,0.16*l))
+	for sign_x in [-1.0,1.0]:
+		_station(_hull_modules,"ammo",Vector3(sign_x*w*0.25,y*0.44,(0.19 if forward else 0.035)*l),Vector3(0.16*w,0.31*y,0.22*l))
+	_station(_hull_modules,"turret",Vector3(0,y*0.97,z*l),Vector3(0.60*w,0.12*y,l*0.31))
+	if id=="m16":
+		# The gunner rotates between the four guns. Both ammunition
+		# handlers are on the rear platform, outside the rotating mount.
+		_station(_turret_modules,"gunner",Vector3(0,0.53,0.16),Vector3(0.45,0.95,0.49))
+		for side in [-1.0,1.0]:
+			_station(_turret_modules,"breech",Vector3(side*0.49,0.65,-0.10),Vector3(0.30,0.68,0.56))
+			_station(_hull_modules,"loader" if side<0 else "assistant",Vector3(side*0.57,1.44,0.40),Vector3(0.44,0.92,0.49))
+		return
+	_station(_turret_modules,"breech",Vector3(0,0.46*h,-0.085*l),Vector3(0.18*w,0.36*h,l*0.18))
+	_station(_turret_modules,"gunner",Vector3(-0.171*w,0.42*h,-0.045*l),Vector3(0.17*w,0.89*h,0.135*l))
+	if crew.has("loader"):
+		_station(_turret_modules,"loader",Vector3(0.18*w,0.36*h,0.005*l),Vector3(0.17*w,h,0.134*l))
+	if crew.has("commander"):
+		_station(_turret_modules,"commander",Vector3(-0.114*w,0.54*h,0.098*l),Vector3(0.18*w,0.85*h,l*0.112))
+
+func _station(stations:Array,key:String,center:Vector3,extent:Vector3):
+	stations.append([key,AABB(center-extent*0.5,extent)])
+
+func layout(turret_yaw:=0.0)->Array:
+	# Reproject the very same stations used by the shot rays. No mesh or
+	# world-state references are retained during playback.
+	var items:=[]
+	var r:=Basis(Vector3.UP,turret_yaw)
+	for i in 2:
+		var key:="left" if i==0 else "right"
+		items.append({"key":key,"label":NAMES[key],"center":_tracks[i].get_center(),
+			"size":_tracks[i].size,"yaw":0.0})
+	for rotating in [false,true]:
+		for station in (_turret_modules if rotating else _hull_modules):
+			var box:AABB=station[1]
+			var key:String=station[0]
+			items.append({"key":key,"label":NAMES[key],
+				"center":_pivot+r*box.get_center() if rotating else box.get_center(),
+				"size":box.size,"yaw":turret_yaw if rotating else 0.0})
+	return items
+
+func alive_crew()->int:
+	var count:=0
+	for member in crew:count+=int(crew[member])
+	return count
+
+func speed_factor()->float:
+	if dead or minf(parts.left,parts.right)<=0.0:return 0.0
+	return parts.engine*(0.54 if crew.driver==0 else 1.0)*minf(parts.left,parts.right)
+
+func reload_factor()->float:
+	var handling:=1.65 if crew.get("loader",1)==0 else 1.0
+	if crew.get("assistant",1)==0:handling*=1.35
+	return handling*(1.45 if crew.gunner==0 else 1.0)
+
+func step(d:float,repairing:=false)->bool:
+	if dead:return false
+	if fire>0.0:
+		fire=maxf(0.0,fire-d)
+		if fire<=0.0:
+			dead=true
+			repair=0.0
+			return true
+	if not repairing:
+		repair=0.0
+		return false
+	var burning:=fire>0.0
+	if not burning and not needs_repair():
+		repair=0.0
+		return false
+	repair+=d/(3.0 if burning else 6.0)
+	if repair>=0.99999:
+		repair=0.0
+		if burning:fire=0.0
+		else:
+			for key in parts:
+				if key!="ammo":parts[key]=1.0
+	return false
+
+func needs_repair()->bool:
+	if fire>0.0:return true
+	for key in parts:
+		if key!="ammo" and parts[key]<1.0:return true
+	return false
+
+func contact(a:Vector3,b:Vector3,pad:float,turret_yaw:=0.0)->Variant:
+	var closest=_hull.grow(pad).intersects_segment(a,b)
+	for track in _tracks:
+		var hit=track.grow(pad).intersects_segment(a,b)
+		if hit!=null and (closest==null or a.distance_squared_to(hit)<a.distance_squared_to(closest)):closest=hit
+	if maxf(a.y,b.y)+pad<_pivot.y:return closest
+	var r:=Basis(Vector3.UP,turret_yaw)
+	var inv:=r.transposed()
+	var top=_turret.grow(pad).intersects_segment(inv*(a-_pivot),inv*(b-_pivot))
+	if top!=null:
+		var p:Vector3=_pivot+r*top
+		if closest==null or a.distance_squared_to(p)<a.distance_squared_to(closest):return p
+	return closest
+
+func _damage(part:String,amount:float,result:Dictionary):
+	if amount<=0:return
+	if crew.has(part):
+		if crew[part]==0 or amount<0.20:return
+		crew[part]=0
+	else:
+		if parts[part]<=0:return
+		parts[part]=maxf(0.0,parts[part]-amount)
+		if part=="engine" and parts.engine<=0 and fire<=0:
+			fire=12.0
+			repair=0.0
+	if NAMES[part] not in result.hit_parts:result.hit_parts.append(NAMES[part])
+	if parts.ammo<=0.0 or alive_crew()<2:dead=true
+
+func _report(result:Dictionary)->Dictionary:
+	var note:String=result.note
+	if not result.hit_parts.is_empty():note+=" · "+"、".join(result.hit_parts)
+	if parts.ammo<=0.0:note+=" · 弹药殉爆"
+	elif dead:note+=" · 乘员不足，击毁"
+	elif fire>0.0:note+=" · 起火"
+	result.note=note
+	result.killed=dead
+	return result
+
+func _blast(point:Vector3,power:float,result:Dictionary)->Dictionary:
+	# Area damage has already been attenuated for cover and distance.
+	# Weak blasts can only damage exposed running gear.
+	var strength:=power/(0.72+float(_spec.plates.y)/132.0)
+	result.face="冲击"
+	result.note="爆震"
+	var side:="left" if point.x<0 else "right"
+	if strength>0.13:_damage(side,strength*1.6,result)
+	if strength>0.45:_damage("turret" if point.y>_pivot.y else "engine",strength,result)
+	if strength>0.8:
+		_damage("breech",strength,result)
+		_damage("gunner",strength,result)
+	if strength>1.18:_damage("ammo",strength,result)
+	return _report(result)
+
+func _trace_modules(a:Vector3,b:Vector3,inv:Basis,power:float,hits:Dictionary):
+	var ta:=inv*(a-_pivot)
+	var tb:=inv*(b-_pivot)
+	for station in _hull_modules:
+		if station[1].intersects_segment(a,b)!=null:
+			hits[station[0]]=maxf(hits.get(station[0],0.0),power)
+	for station in _turret_modules:
+		if station[1].intersects_segment(ta,tb)!=null:
+			hits[station[0]]=maxf(hits.get(station[0],0.0),power)
+
+func _face(point:Vector3,direction:Vector3,box:AABB)->int:
+	# Closest entering face, including shots whose swept radius touched
+	# a padded bound. The turret uses its own local frame.
+	var best:=INF
+	var face:=0
+	for axis in 3:
+		if absf(direction[axis])<0.0001:continue
+		var gap:=absf(point[axis]-(box.position[axis] if direction[axis]>0 else box.end[axis]))
+		if gap<best:
+			best=gap
+			if axis==0:face=1
+			elif axis==1:face=3
+			else:face=0 if direction.z>0.0 else 2
+	return face
+
+func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,ammo_type:String,turret_yaw:=0.0)->Dictionary:
+	var hit_parts:Array[String]=[]
+	var fragments:Array[Vector3]=[]
+	var res:={"note":"未击穿","penetrated":false,"killed":false,
+		"direction":local_dir.normalized(),"entry":local_point,"exit":local_point,"fragments":fragments,"hit_parts":hit_parts,
+		"face":"","thickness":0.0,"penetration":0.0}
+	if dead:
+		res.note="残骸"
+		return res
+	if source=="blast":return _blast(local_point,range_m,res)
+	var dir:=local_dir.normalized()
+	if dir.is_zero_approx():return res
+	# The broad collision sweep is padded by projectile radius. Preserve a
+	# real plate contact when the centerline enters a few cm farther along.
+	var exact=contact(local_point-dir*0.22,local_point+dir*0.32,0.0,turret_yaw)
+	if exact!=null:
+		local_point=exact
+		res.entry=exact
+		res.exit=exact
+	var plate_point:=local_point
+	var caliber:=7.7
+	var pen:=8.0
+	if source in ["aa","gun"]:
+		caliber=20.0
+		pen=33.0 if source=="gun" else 30.0
+	elif TYPES.has(source) and (ammo_type!="mg" or source in ["tk94","m16"]):
+		caliber=TYPES[source].caliber
+		pen=TYPES[source].pen
+	if ammo_type=="he" and caliber>=20.0:pen=caliber*0.32
+	else:pen*=1.0/(1.0+maxf(0.0,range_m)/(3600.0 if caliber>30.0 else 1040.0))
+	res.penetration=pen
+	var power:=clampf(caliber/31.0,0.21,1.8)
+	if absf(local_point.x)>=_size.x*0.31 and local_point.y<=_pivot.y*TRACK_HEIGHT+0.045:
+		res.face="履带"
+		res.thickness=10.0
+		if pen<10.0:return res
+		_damage("left" if local_point.x<0 else "right",power,res)
+		var second=_hull.intersects_segment(local_point+dir*0.018,local_point+dir*9.0)
+		if second==null or absf(dir.x)<0.18 or dir.x*local_point.x>=0:
+			res.note="履带命中"
+			return _report(res)
+		plate_point=second
+		pen-=10.0
+		res.penetration=pen
+		res.spall_origin=plate_point
+	var high:=plate_point.y>_pivot.y+0.012
+	var inv:=Basis(Vector3.UP,-turret_yaw)
+	var ray:Vector3=inv*dir if high else dir
+	var face:=_face(inv*(plate_point-_pivot),ray,_turret) if high else _face(plate_point,ray,_hull)
+	var thickness:float=_spec.plates[face]
+	if high and face==0:thickness=_spec.mantlet
+	if high and _spec.aa and face==2:thickness=0.0
+	var cosine:=absf(ray.z)
+	if face==1:cosine=absf(ray.x)
+	elif face==3:cosine=absf(ray.y)
+	elif face==0 and not high:
+		var slope:=deg_to_rad(_spec.slope)
+		cosine=maxf(0.0,ray.z*cos(slope)-ray.y*sin(slope))
+	res.thickness=thickness/maxf(cosine,0.08)
+	res.face=("炮塔" if high else "车体")+FACES[face]
+	if cosine<0.34 and caliber<thickness*3.0 and ammo_type!="he":
+		res.note="跳弹"
+		return _report(res)
+	if pen<res.thickness:
+		if ammo_type=="he" and caliber>=37.0 and high:_damage("turret",0.25,res)
+		return _report(res)
+	res.penetrated=true
+	res.note="击穿"
+	var remaining:=clampf((pen-res.thickness)/maxf(pen,1.0),0.0,1.0)
+	var length:=minf(_size.z,0.55+caliber*0.024+remaining*2.5)
+	var end:=plate_point+dir*length
+	# Reverse trace from outside the hull truncates the replay at exit.
+	var back=contact(plate_point+dir*12.0,plate_point,0.0,turret_yaw)
+	if back!=null and plate_point.distance_to(back)<length:end=back
+	res.exit=end
+	var hits:={}
+	_trace_modules(plate_point,end,inv,power,hits)
+	# Deterministic fragment fan. Effects and other vehicles' random streams
+	# cannot change which stations were in the cone.
+	if caliber>=20.0 and thickness>0.0:
+		var axis:=dir.cross(Vector3.UP if absf(dir.y)<0.95 else Vector3.RIGHT).normalized()
+		var across:=axis.cross(dir)
+		var count:=7 if caliber>40.0 else 4
+		var reach:=minf(length,0.50+caliber*0.017)
+		for i in count:
+			var angle:=TAU*float(i)/float(count)
+			var off:=axis*cos(angle)+across*sin(angle)
+			var fragment:=plate_point+(dir+off*(0.65 if ammo_type=="he" else 0.42)).normalized()*reach
+			fragments.append(fragment)
+			_trace_modules(plate_point,fragment,inv,power*0.28,hits)
+	# Adjacent fan rays sample the same cloud. A station touched by three
+	# such rays should not take the full fragment damage three times.
+	for key in hits:_damage(key,hits[key],res)
+	return _report(res)

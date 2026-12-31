@@ -110,13 +110,17 @@ func _draw():
 		return
 	hovered=g.pilot.cursor if g.pilot.menu_active else button_at(get_local_mouse_position())
 	match g.mode:
+		"bay": g.bay.draw(self)
 		"sandbox": g.editor.draw(self)
 		"hangar": g.hangar.display.draw(self)
 		"chart": g.chart.draw(self)
-		"pause": manual()
+		"pause":
+			if g.armor!=null:g.armor.hud.manual(self)
+			else:manual()
 		"clear","lost","reserve","victory": result()
 		"flying":
-			if g.online!=null and g.online.active:
+			if g.armor!=null:g.armor.hud.draw(self)
+			elif g.online!=null and g.online.active:
 				if g.f.state not in ["dead","queued"] and g.online.state.winner<0: instruments()
 				g.online.draw_overlay(self)
 			else:
@@ -241,19 +245,21 @@ func result():
 		txt(720,332,"挂索停稳且接地下沉率不超过 3.8 m/s，可再获一星。",16,GOLD,regular,1)
 	elif win:
 		var record:="刷新纪录    /    " if g.ops.best_updated else ""
-		txt(720,300,record+("着舰训练通过" if g.practice else "作战目标达成")+"    /    "+("轻着舰达成" if g.ops.landing_star else "未获轻着舰星"),17,IVORY,regular,1)
+		if g.armor!=null:
+			txt(720,300,record+"作战目标达成    /    "+("首车生还" if g.ops.survival_star else "已投入增援"),17,IVORY,regular,1)
+		else:txt(720,300,record+("着舰训练通过" if g.practice else "作战目标达成")+"    /    "+("轻着舰达成" if g.ops.landing_star else "未获轻着舰星"),17,IVORY,regular,1)
 		txt(720,331,"额外目标    "+g.ops.BONUS[g.ops.id]+("    ✓" if g.ops.bonus_earned else "    未达成"),16,GOOD if g.ops.bonus_earned else DIM,regular,1)
 	else:
 		var report:String=g.f.reason
 		if not g.crash.report.is_empty() and not g.f.mission_failed: report+="    /    "+g.crash.report
 		fit(720,302,646,report,17,accent,regular,1)
 		if spare: txt(720,332,"从移动母舰重新起飞，保留战果、友军和战场进度。",16,IVORY,regular,1)
-		elif not g.practice and not g.f.mission_failed: txt(720,332,"备用机已耗尽",16,ALERT,regular,1)
+		elif not g.practice and not g.f.mission_failed: txt(720,332,"出击次数已耗尽",16,ALERT,regular,1)
 	line(423,357,1017,357,GRID)
 	for i in 5:
-		var val=[g.f.aces,g.wing.kills,g.war.sinks,g.f.recoveries,int(g.seconds)][i]
+		var val=([g.f.aces,g.land.hits,g.land.knocked_out,g.land.broken,int(g.seconds)] if g.land!=null else [g.f.aces,g.wing.kills,g.war.sinks,g.f.recoveries,int(g.seconds)])[i]
 		txt(476+i*122,411,str(val),30,IVORY,digits,1)
-		txt(476+i*122,441,["个人击落","友机击落","合计击沉","着舰","用时 / 秒"][i],15,DIM,regular,1)
+		txt(476+i*122,441,(["个人击落","对地命中","合计歼敌","摧毁构件","用时 / 秒"] if g.land!=null else ["个人击落","友机击落","合计击沉","着舰","用时 / 秒"])[i],15,DIM,regular,1)
 	if offer:
 		button(0,"直接结算",key("accept"))
 		button(1,"继续返舰",key("restart"))

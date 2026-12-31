@@ -456,7 +456,7 @@ func field(g,d:float):
 	_cockpit=g.view==1 and not g.rear
 	_far=g.view==2 and not g.rear
 	_falling=g.mode=="crash" and g.f is Object and g.crash.impact_time<0
-	_flight=g.f if g.f is Object and (g.mode=="flying" or _falling) else null
+	_flight=g.f if g.f is Object and g.f.state!="ground" and (g.mode=="flying" or _falling) else null
 	_delta=minf(0.1,d)
 	_duck=move_toward(_duck,0,d*1.8)
 	# Propagate wavefronts, so a moving listener can outrun or approach a report.

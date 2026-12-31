@@ -321,13 +321,13 @@ func _brief():
 		var stars:int=g.records.get(g.record_id(code),0)
 		if stars>0:u.insignia(185,522,stars,10.0,PALE)
 		else:u.txt(177,528,"暂无",17,PALE,u.regular)
-		if not training:u.txt(508,528,("32 分钟    /    " if land else "")+"3 架飞机",17,PALE,u.regular,2)
+		if not training:u.txt(508,528,"32 分钟    /    3 次出击" if land else "3 架飞机",17,PALE,u.regular,2)
 	var r:=rect(28)
 	if _hot(28):_band(r)
 	else:u.draw_rect(r,LINE,false,1.5)
 	var c:=DARK if _hot(28) else CREAM
 	_icon(28,Vector2(124,r.get_center().y),c)
-	u.txt(164,r.get_center().y+9,"开始训练" if training else "出  击",24,c,u.bold)
+	u.txt(164,r.get_center().y+9,"开始训练" if training else ("选择载具" if land else "出  击"),24,c,u.bold)
 	_shortcut(r.end.x-48,r.get_center().y,28,c)
 
 func draw(panel):

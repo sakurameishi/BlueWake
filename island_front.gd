@@ -13,6 +13,12 @@ var axes:=[{},{}]
 var distances:=[{},{}]
 var next:=7.6
 var wave:=0
+# Armoured elements rotate independently of infantry numbers and render
+# quality. Both initial beach groups and follow-up waves get mixed roles.
+const ARMOUR:=[
+	["chi_ha","ha_go","ta_se","chi_ha","tk94","ha_go","chi_ha","ta_se"],
+	["sherman","sherman","sherman","pershing","m16","sherman","sherman","m16"]]
+var _issued:=[0,0]
 
 func _init(land):
 	l=land
@@ -57,7 +63,18 @@ func place(kind:String,us:bool,p:Vector3,direction:Vector3,i:int,mg:=false):
 		var candidate:=p+Vector3(cos(j*2.4),0,sin(j*2.4))*j*2.8
 		candidate.y=l.terrain.height_at(candidate)
 		if not _open(candidate,kind):continue
-		var u=l.spawn(kind,us,candidate,atan2(direction.x,-direction.z),mg)
+		var id:=""
+		if kind=="tank":
+			var occupied:=false
+			for other in l._near(candidate,9):
+				if not other.dead and other.kind in ["tank","aa"] and candidate.distance_squared_to(other.pos)<64.0:
+					occupied=true
+					break
+			if occupied:continue
+			var side:=int(us)
+			id=ARMOUR[side][_issued[side]%ARMOUR[side].size()]
+			_issued[side]+=1
+		var u=l.spawn(kind,us,candidate,atan2(direction.x,-direction.z),mg,id)
 		u.post=i
 		return u
 	return null
@@ -201,6 +218,11 @@ func drive(u,d:float):
 		return
 	var speed:=5.5 if tank else 2.6
 	if distance>180*180:speed=12.0 if tank else 6.8
+	if tank and u.armor!=null:
+		speed=minf(speed,u.spec.speed)*u.armor.speed_factor()
+		if speed<0.01 or u.repairing:
+			u.vel=Vector3.ZERO
+			return
 	var pieces:=ceili(d*speed/1.5)
 	for k in pieces:l._move_unit(u,d/pieces,target,speed)
 
@@ -286,7 +308,7 @@ func regroup():
 	var available:=[]
 	var totals:=[0,0,0,0]
 	for u in l.units:
-		if u.dead or u.kind not in ["rifle","tank"] or u.post<0:continue
+		if u==l.driver or u.dead or u.kind not in ["rifle","tank"] or u.post<0:continue
 		totals[int(u.us)*2+int(u.kind=="tank")]+=1
 		if u.tracks>0 and u.turret>0:available.append(u)
 	for team in 2:

@@ -57,7 +57,7 @@ func profile()->String:
 	return ("经典指向" if g.keys.classic else "键盘直操")+("  ·  已自定义" if g.keys.custom else "  ·  预设")
 
 func group_rect(i:int)->Rect2:
-	return Rect2(119,198+i*56,214,49)
+	return Rect2(119,192+i*49,214,44)
 
 func cell_rect(i:int,col:int)->Rect2:
 	return Rect2(622+col*236,201+i*54,182,42)

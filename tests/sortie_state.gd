@@ -177,7 +177,8 @@ func run():
 	var progress:float=g.land.control[1]
 	var battle=g.land
 	var zone:int=battle.phase
-	g.choose(0)
+	check(g.mode=="bay" and g.bay.retry,"replacement picker for island aircraft")
+	g.bay.launch()
 	check(g.land==battle and g.land.phase==zone and g.land.control[1]==progress and progress>0,"ground battle and partial capture persist")
 	check(g.f.ammo.torpedo==0 and g.f.ammo.bomb==2,"island loadout restored")
 	print("SORTIE STATE ",checks-failures," / ",checks)

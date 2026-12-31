@@ -268,11 +268,15 @@ func advance(s,d:float) -> bool:
 	s.pos += s.v*d
 	var b:Vector3 = s.pos
 	var dirt: Array=[]
+	var round_data:Dictionary=s.get("ballistic",{})
 	if g.land!=null:
 		# Clip the segment before testing aircraft. A ridge stops rounds,
 		# and a vehicle can only be hit through an actual breach in a wall.
-		dirt=g.land.trace(a,b,0.02 if k in ["gun","enemy","escort","aa"] else 0.13,
-			k not in ["flak","aa","enemy","escort"])
+		if not round_data.is_empty():
+			dirt=g.land.trace(a,b,0.025,true,round_data.serial)
+		else:
+			dirt=g.land.trace(a,b,0.02 if k in ["gun","enemy","escort","aa"] else 0.13,
+				k not in ["flak","aa","enemy","escort"])
 		if not dirt.is_empty(): b=dirt[0]
 	var halfway := (a+b)*0.5
 	s.model.position = b
@@ -284,8 +288,9 @@ func advance(s,d:float) -> bool:
 		var distance:float=g.cam.position.distance_to(b)
 		var width:=clampf(distance/460.0,0.28,1.8)
 		var length:=1.0
-		if s.get("field_mg",false) or k=="rifle":
+		if s.get("field_mg",false) or k=="rifle" or round_data.has("vehicle"):
 			width=clampf(distance/535.0,0.08,0.83)
+			if round_data.get("caliber",0)>30:width*=1.6
 			length=lerpf(0.36,0.54 if k=="rifle" else 0.43,smoothstep(55.0,260.0,distance))
 		elif k=="gun":
 			width=clampf(distance/350.0,0.46,1.9)*(0.44 if s.team==2 else 1.0)
@@ -319,7 +324,9 @@ func advance(s,d:float) -> bool:
 			var pt:Vector3 = plane.model.basis.transposed()*(closest-plane.pos)
 			var scale := 1.53 if plane.bomber else 1.0
 			if (pt/Vector3(7.2,2.12,5.4)).length()<=scale or (k=="escort" and pt.length()<(5.6 if s.get("support",false) else 8.5)):
-				plane.hit(closest,k,s.team==0,g,s.get("aa_scale",1.0))
+				var factor:=1.0
+				if round_data.has("vehicle"):factor=clampf(round_data.caliber/20.0,0.27,3.0)
+				plane.hit(closest,k,s.team==0,g,s.get("aa_scale",factor))
 				if plane.dead and s.team==1 and s.wingman:
 					g.wing.kills+=1
 					g.ops.radio("友军  /  击落敌方"+plane.label)
@@ -358,7 +365,7 @@ func advance(s,d:float) -> bool:
 			if k=="flak":
 				g.fx.explode(nearest,5.6,true)
 				g.sound.at("flak",nearest)
-			var scale_aa:float=s.get("aa_scale",1.0)
+			var scale_aa:float=s.get("aa_scale",clampf(round_data.get("caliber",20.0)/20.0,0.27,3.0))
 			if hit==g.f: damage_pilot(nearest,(0.14 if k in ["enemy","gun"] else 0.16)*scale_aa)
 			else: hit.hit(nearest,k,g,scale_aa)
 			return true
@@ -410,13 +417,16 @@ func advance(s,d:float) -> bool:
 			return true
 	if not dirt.is_empty():
 		var note:String
+		round_data.direction=axis
+		round_data.distance=s.travel
+		var ground_kind:String="rifle" if s.get("field_mg",false) else ("gun" if round_data.get("source")=="aa" else k)
 		if s.get("designated",false):
-			note=g.land.designated_hit(dirt,k,s.team,s.get("cas",false))
+			note=g.land.designated_hit(dirt,ground_kind,s.team,s.get("cas",false),round_data)
 		else:
-			note=g.land.hit(dirt,k,s.team,true) if s.get("cas",false) else g.land.hit(dirt,k,s.team)
+			note=g.land.hit(dirt,ground_kind,s.team,s.get("cas",false),round_data)
 		if s.team==0 and not note.is_empty():
 			last_hit=note
-			hit_time=0.46 if k=="gun" else 2.4
+			hit_time=1.6 if round_data.has("vehicle") else (0.46 if k=="gun" else 2.4)
 		return true
 	if b.y<=WATER_Y and not s.wet:
 		if k=="torpedo":

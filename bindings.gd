@@ -14,8 +14,8 @@ const CHART:="chart inspect"
 const PAD_NAMES:=["A","B","X","Y","Back","Guide","Start","左摇杆按下","右摇杆按下","LB","RB","十字 ↑","十字 ↓","十字 ←","十字 →","扩展"]
 const AXES:=["左杆 ←","左杆 →","左杆 ↑","左杆 ↓","右杆 ←","右杆 →","右杆 ↑","右杆 ↓","LT −","LT","RT −","RT"]
 const MOUSE:=["","左键","右键","中键","滚轮 ↑","滚轮 ↓","滚轮 ←","滚轮 →","侧键 1","侧键 2"]
-const CONTINUOUS:=["pitch_up","pitch_down","roll_left","roll_right","yaw_left","yaw_right","brake","throttle_up","throttle_down","boost","rear","shoot","drop","chart_select"]
-var groups:=["驾驶","武器与观察","机载设备","作战图","机库","菜单与界面","飞行教学"]
+const CONTINUOUS:=["pitch_up","pitch_down","roll_left","roll_right","yaw_left","yaw_right","brake","throttle_up","throttle_down","boost","rear","shoot","drop","chart_select","drive_forward","drive_reverse","drive_left","drive_right","brake_track","trigger","coax","fix","turret_left","turret_right","elevate","depress"]
+var groups:=["驾驶","武器与观察","机载设备","作战图","机库","菜单与界面","飞行教学","装甲驾驶"]
 var g
 var classic:=false
 var custom:=false
@@ -154,6 +154,24 @@ func _layout():
 	_row(6,"demo_pause","暂停 / 继续演示","demo",KEY_SPACE,-100)
 	_row(6,"retry","重新练习","lesson demo",KEY_T,-104)
 	_row(2,"deck_loadout","甲板挂载快捷键","deck online_deck",0,-107)
+	_row(7,"drive_forward","前进","armor",KEY_W,-202)
+	_row(7,"drive_reverse","倒车","armor",KEY_S,-203)
+	_row(7,"drive_left","左转","armor",KEY_A,-200)
+	_row(7,"drive_right","右转","armor",KEY_D,-201)
+	_row(7,"brake_track","制动","armor",KEY_B,-100)
+	_row(7,"trigger","主武器","armor",-1,-211)
+	_row(7,"coax","辅助机枪","armor",KEY_SPACE,-110)
+	_row(7,"scope","炮手瞄具","armor",-2,-209)
+	_row(7,"armor_zoom","切换倍率","armor",KEY_V,-108)
+	_row(7,"ap","穿甲弹","armor",KEY_1,-113)
+	_row(7,"he","榴弹","armor",KEY_2,-114)
+	_row(7,"cycle_shell","切换弹种","armor",-4,-109,-5)
+	_row(7,"fix","停车灭火 / 抢修","armor",KEY_F,-102)
+	_row(7,"turret_left","炮塔向左","armor",KEY_LEFT,-204)
+	_row(7,"turret_right","炮塔向右","armor",KEY_RIGHT,-205)
+	_row(7,"elevate","抬高炮口","armor",KEY_UP,-206)
+	_row(7,"depress","压低炮口","armor",KEY_DOWN,-207)
+	for id in ["sound","quality","chart","flight_settings","pause","leave_flight"]:_contexts[id].append("armor")
 	for id in _contexts:
 		if id=="mode":continue
 		if "flying" in _contexts[id]:_contexts[id].append("deck")

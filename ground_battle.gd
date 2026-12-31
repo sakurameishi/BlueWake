@@ -12,6 +12,9 @@ var terrain
 var forts
 var models
 var units: Array=[]
+var driver
+var last_armor:Dictionary={}
+var _replay_serial:=0
 var _next_serial:=0
 var center:=Vector3(4250,0,-5450)
 var code:String
@@ -66,7 +69,7 @@ func _index_units():
 			if contact[0].distance_squared_to(victim.pos)>(21.0 if victim.kind=="tank" else 4.0):
 				if shell[2]=="rifle":continue
 				contact=[contact[0]]
-		hit(contact,shell[2],shell[3])
+		hit(contact,shell[2],shell[3],false,shell[4])
 
 	_cells.clear()
 	_claims.clear()
@@ -96,9 +99,10 @@ func point(x:float,z:float)->Vector3:
 	p.y=maxf(0,terrain.height_at(p))
 	return p
 
-func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false):
+func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false,vehicle:=""):
 	var u:=Unit.new()
-	u.setup(self,models,kind,us,us!=g.japanese,p,angle,_next_serial,mg)
+	if kind=="tank" and vehicle.is_empty():vehicle="sherman" if us else "chi_ha"
+	u.setup(self,models,kind,us,us!=g.japanese,p,angle,_next_serial,mg,vehicle)
 	_next_serial+=1
 	u.pose(terrain,0.0)
 	u.reload=rng.randf_range(0.3,1.55)
@@ -110,7 +114,7 @@ func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false):
 func _outside(a:Vector3,b:Vector3)->bool:
 	return minf(a.y,b.y)>330.0 or minf(a.x,b.x)>center.x+3850 or maxf(a.x,b.x)<center.x-3850 or minf(a.z,b.z)>center.z+3850 or maxf(a.z,b.z)<center.z-5390
 
-func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true)->Array:
+func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true,ignore_serial:=-1)->Array:
 	if _outside(a,b): return []
 	var result:Array=terrain.trace(a,b,pad)
 	var end:Vector3=b if result.is_empty() else result[0]
@@ -122,7 +126,7 @@ func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true)->Array:
 	var bounds:=AABB(a,Vector3.ZERO).expand(end).grow(pad+6.6)
 	var best:=a.distance_squared_to(end)+0.01
 	for u in _near((a+end)*0.5,maxf(absf(end.x-a.x),absf(end.z-a.z))*0.5+pad+7):
-		if u.dead or not bounds.has_point(u.pos): continue
+		if u.dead or u.serial==ignore_serial or not bounds.has_point(u.pos): continue
 		var p=u.contact(a,end,pad)
 		if p!=null and p.distance_squared_to(a)<best:
 			result=[p,u]
@@ -139,7 +143,32 @@ func avoid(p:Vector3,heading:float,speed:float)->float:
 			climb=maxf(climb,atan2(altitude+52-p.y,maxf(42.0,(t-0.7)*speed)))
 	return minf(climb,0.48)
 
-func hit(contact:Array,kind:String,team:int,cas:=false)->String:
+func _destroy_fx(u):
+	_plume(u.pos,true)
+	g.fx.earth_hit(u.pos+Vector3.UP,4.2,code=="iwo")
+	g.sound.at("boom",u.pos,0.7)
+
+func _armour_hit(u,p:Vector3,kind:String,team:int,damage:float,direct:bool,shot:Dictionary)->Dictionary:
+	var source:String=shot.get("source",kind)
+	var ammo:String=shot.get("ammo_type","mg" if kind=="rifle" else "ap")
+	var distance:float=shot.get("distance",0.0)
+	var dir:Vector3=shot.get("direction",(u.aim_point()-p).normalized())
+	if not direct or kind not in ["gun","rifle","tank"]:
+		source="blast"
+		ammo="he"
+		distance=damage
+		dir=(u.aim_point()-p).normalized()
+	elif source=="tank":
+		source="chi_ha" if u.us else "sherman"
+	var yaw:float=u.mount.rotation.y
+	var result:Dictionary=u.impact(p,dir,distance,source,ammo)
+	if team==0 and direct and shot.has("vehicle") and not u.friendly and result.has("entry"):
+		_replay_serial+=1
+		last_armor=result.duplicate()
+		last_armor.merge({"serial":_replay_serial,"id":u.vehicle,"label":u.label,"yaw":yaw},true)
+	return result
+
+func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->String:
 	var p:Vector3=contact[0]
 	var volcanic:=code=="iwo"
 	if not POWER.has(kind):
@@ -149,6 +178,20 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 		g.fx.earth_hit(p,0.55,volcanic,false)
 		return ""
 	var spec:Vector2=POWER[kind]
+	# Direct kinetic rounds have no blast radius. The light automatic HE
+	# shell cannot crater a runway like a full-size tank projectile.
+	var vehicle:bool=shot.has("vehicle")
+	var explosive:bool=vehicle and shot.ammo_type=="he"
+	var caliber:float=shot.get("caliber",0.0)
+	if vehicle:
+		if explosive:
+			var scale:=clampf(caliber/75.0,0.24,1.20)
+			spec=Vector2(7.6*scale,0.78*scale)
+		elif shot.ammo_type=="mg":
+			spec=Vector2(0.45,0.12 if caliber<=8.0 else 0.22)
+		else:
+			spec=Vector2(0.64,clampf(caliber*0.011,0.25,1.0))
+	var single:bool=not explosive and kind in ["rifle","gun"]
 	var r:=spec.x
 	var note:=""
 	var strike_hit:=false
@@ -156,7 +199,7 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 	var primary:Dictionary=contact[1] if contact.size()==3 else {}
 	# Sample cover before the blast opens holes. Later shots can pass
 	# through a breach, but a first hit cannot pass through an intact wall.
-	var victims:Array=([direct] if direct!=null else []) if kind in ["rifle","gun"] else _near(p,r+8)
+	var victims:Array=([direct] if direct!=null else []) if single else _near(p,r+8)
 	if direct!=null and direct not in victims:victims=victims.duplicate()+[direct]
 	for u in victims:
 		if u.dead: continue
@@ -165,46 +208,52 @@ func hit(contact:Array,kind:String,team:int,cas:=false)->String:
 		if direct!=u and distance>r+2.0: continue
 		var damage:=spec.y
 		if u!=direct:
-			if kind in ["rifle","gun"]: continue
+			if single:continue
 			damage*=1.0-smoothstep(0.0,r+2.0,distance)
 			if not forts.trace(p.lerp(target,0.03),target).is_empty(): damage*=0.19
-		if u.kind=="rifle": damage*=9.8
-		elif u.kind=="tank":
-			if kind=="rifle": damage=0.0
-			elif kind=="gun": damage*=0.39
-			elif kind=="tank": damage*=0.74
-		if damage<=0.0: continue
+		if u.kind=="rifle":damage*=9.8
+		if damage<=0.0:continue
 		var armed:bool=u.mg_ready()
-		var killed:bool=u.hurt(damage,p,models)
+		var killed:=false
+		var resolution:Dictionary={}
+		if u.armor!=null:
+			resolution=_armour_hit(u,p,kind,team,damage,u==direct,shot)
+			killed=u.dead
+			if not killed and u==direct:g.fx.flash(p,0.85)
+			if u==driver and u==direct and resolution.get("hit_parts",[]).is_empty():
+				g.sound.play("hit",0.52)
+		else:
+			killed=u.hurt(damage,p,models)
 		if cas and team in [1,2] and u.friendly==(team==2):
 			strike_hit=true
 			if killed: air_kills[team]+=1
-		if killed and u.kind!="rifle":
-			_plume(u.pos,true)
-			g.fx.earth_hit(u.pos+Vector3.UP,4.2,volcanic)
-			g.sound.at("boom",u.pos,0.7)
+		if killed and u.kind!="rifle":_destroy_fx(u)
 		if not u.friendly and team!=2:
+			if not resolution.is_empty() and not resolution.penetrated and not killed and armed==u.mg_ready() and resolution.get("hit_parts",[]).is_empty():
+				if u==direct:note=u.label+" · "+resolution.note
+				continue
 			if team==1: friendly_hits+=1
 			if killed: knocked_out+=1
 			if team==0:
 				hits+=1
 				pilot_hits+=1
-			if killed or note.is_empty(): note=u.label+(" · 击毁" if killed else " · 命中")
+			if u==direct and not resolution.is_empty():note=u.label+" · "+resolution.note
+			elif note.is_empty():note=u.label+(" · 击毁" if killed else " · 命中")
 			if armed and not killed and not u.mg_ready(): note="车顶机枪已摧毁"
 	if strike_hit: air_hits[team]+=1
-	if kind!="rifle":
+	if kind!="rifle" and (not vehicle or explosive or contact.size()==3):
 		var destroyed:int=forts.blast(p,r,spec.y,contact if contact.size()==3 else [])
 		broken+=destroyed
 		if destroyed>=3 or kind in ["fuel","bomb","raid","impact"]:_plume(p,true)
-		elif kind in ["tank","shell","rocket"]:_plume(p,false)
+		elif kind in ["tank","shell","rocket"] or (explosive and caliber>25):_plume(p,false)
 		if not primary.is_empty():
 			note=primary.label+(" · 坍塌" if primary.dead else (" · 破口" if destroyed>0 else " · 命中"))
 		elif destroyed>0 and note.is_empty():
 			note="摧毁 %d 处构件"%destroyed
 		if destroyed>0 and team==0: hits+=1
-	var small:=kind in ["rifle","gun"]
+	var small:bool=single or (explosive and caliber<=25)
 	if not small and terrain.height_at(p)>0.0 and p.y-terrain.height_at(p)<r*0.68:
-		var crater:Vector2={"fuel":Vector2(8,1.1),"rocket":Vector2(5,1.5),"tank":Vector2(3,0.8),"shell":Vector2(11,3.2)}.get(kind,Vector2(15,4))
+		var crater:Vector2={"gun":Vector2(3.0,0.8)*clampf(caliber/75.0,0.25,1.2),"fuel":Vector2(8,1.1),"rocket":Vector2(5,1.5),"tank":Vector2(3,0.8),"shell":Vector2(11,3.2)}.get(kind,Vector2(15,4))
 		terrain.crater(p,crater.x,crater.y)
 		scars+=1
 		marks.append([p,crater.x])
@@ -234,7 +283,13 @@ func _scan(u):
 		# threatening the pilot. Cover still prevents target acquisition.
 		var score:=range_m
 		if u.kind=="tank":
-			if other.kind=="tank" and other.turret>0: score-=360.0
+			if u.spec.aa or u.vehicle=="tk94":
+				# A machine gun crew covers infantry and open mounts instead of
+				# expending every burst on the glacis of a heavy tank.
+				if other.kind=="rifle":score-=100.0
+				elif other.kind=="tank" and other.spec.plates.y>u.spec.pen:score+=380
+				elif other.kind=="landing":continue
+			elif other.kind=="tank" and other.turret>0: score-=360.0
 			elif other.kind=="aa" and other.turret>0: score-=85.0
 			elif other.kind=="landing" and other.cargo.is_empty(): continue
 		ranked.append(Vector2(score,i))
@@ -250,51 +305,154 @@ func _scan(u):
 		break
 	u.target=candidate
 
+func _weapon(u,ammo_type:String)->Dictionary:
+	var secondary:bool=ammo_type=="mg" and not u.vehicle in ["m16","tk94"]
+	return {
+		"vehicle":u.vehicle,"source":"rifle" if secondary else u.vehicle,
+		"ammo_type":ammo_type,"serial":u.serial,
+		"caliber":7.62 if secondary else u.spec.caliber,
+		"speed":750.0 if secondary else u.spec.velocity,
+		"secondary":secondary
+	}
+
+func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
+	var a:Vector3=u.barrel()
+	var caliber:float=weapon.caliber
+	var speed:float=weapon.speed
+	var quad:bool=u.vehicle=="m16"
+	var frame:Basis=u.model.basis*u.mount.basis*u.gun.basis
+	var life:=clampf(3150.0/speed,2.5,5.5)
+	if weapon.has("ttl"):life=weapon.ttl
+	var trunnion:Vector3=u.model.transform*(u.mount.transform*u.gun.position)
+	for i in (4 if quad else 1):
+		var offset:=Vector3.ZERO
+		if quad:offset=frame*Vector3(0.463 if i%2 else -0.463,0.186 if i<2 else -0.186,0)
+		var port:=a+offset
+		# A wall enclosing the end of the tube prevents firing through it.
+		var stop:=trace(trunnion,port,0.015,false)
+		if not stop.is_empty():port=stop[0]-dir*0.025
+		var shot:Dictionary=g.war.spawn("gun",port,(dir-offset/240.0).normalized()*speed,team,life)
+		shot.ballistic=weapon.duplicate()
+		shot.scale_hit=clampf(caliber/95.0,0.04,0.87)
+		# Keep aircraft-hit intensity separate from kinetic penetration and
+		# infantry lethality. AI retains a limited burst and dispersion budget.
+		if air:shot.aa_scale=0.22 if caliber>15.0 else 0.055
+		g.fx.flash(port,clampf(caliber/23.0,0.42,3.5))
+	if weapon.secondary:u.mg_cooldown=0.095
+	else:
+		u.recoil=1.0 if caliber>=35.0 else 0.19
+		u.reload=u.spec.reload*u.armor.reload_factor()
+	if caliber>=35:g.fx.smoke(a,1.3,false,true)
+	g.sound.at("light" if caliber>=35 else "aa",a,0.94 if team==0 else 0.54)
+
+func fire_driver(ammo_type:String)->bool:
+	var u=driver
+	if u==null or u.dead or u.armor==null or u.armor.dead or u.repairing:return false
+	if ammo_type not in ["he","ap","mg"]:return false
+	if u.vehicle in ["m16","tk94"] and ammo_type!="mg":return false
+	if u.vehicle=="ta_se" and ammo_type=="mg":return false
+	var weapon:=_weapon(u,ammo_type)
+	if weapon.secondary:
+		if u.mg_cooldown>0:return false
+	elif u.reload>0 or u.armor.parts.breech<=0:return false
+	_vehicle_shot(u,weapon,u.gun_axis().normalized(),0)
+	ground_rounds[0]+=1
+	return true
+
 func _fire(u,d:float)->bool:
 	var v=u.target
-	if v==null or v.dead: return false
+	if v==null or v.dead or u.repairing:return false
 	var p:Vector3=v.aim_point()
-	if not u.train(p,d) or u.reload>0: return true
+	if not u.train(p,d) or u.reload>0:return true
 	var a:Vector3=u.barrel()
 	var r:=p.distance_to(a)
-	if r<0.7 or r>(630 if u.kind=="tank" else 251):return false
 	var tank:bool=u.kind=="tank"
-	var speed:=310.0 if tank else 530.0
+	if r<0.7 or r>(630 if tank else 251):return false
+	var team:=1 if u.friendly else 2
+	var speed:=530.0
+	var ammo_type:="mg"
+	var weapon:={"serial":u.serial,"source":"rifle","ammo_type":"mg"}
+	if tank:
+		if not u.vehicle in ["m16","tk94"]:ammo_type="ap" if v.kind=="tank" else "he"
+		weapon=_weapon(u,ammo_type)
+		speed=weapon.speed
 	var error:float=(0.0041 if tank else 0.016)*r
 	var lead:Vector3=p+v.vel*(r/speed)
-	# Cancel unsafe shots on both sides. A short delay before retrying
-	# prevents a blocked weapon from re-tracing the same lane every tick.
 	u.reload=0.29
-	if tank:
+	if ammo_type=="he":
 		for ally in _near(lead,9):
 			if ally.us!=u.us or ally.dead or ally==u:continue
 			if ally.pos.distance_squared_to(lead)<64:return true
-	var block:=trace(a,lead,0.13)
+	var block:=trace(a,lead,0.03,true,u.serial)
 	if not block.is_empty() and (block.size()!=2 or block[1].us==u.us):return true
 	var dir:Vector3=lead-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
 	var distant:bool=a.distance_squared_to(g.cam.position)>1700*1700 and a.distance_squared_to(g.f.p)>1700*1700
 	if distant:
-		# Resolve a swept projectile in one pass beyond the detailed view.
-		# Keep travel time and actual cover, armour and terrain destruction.
+		# Resolve distant fire with a delayed impact. The same source,
+		# armour, range and impact angle rules apply as up close.
 		var end:=a+dir.normalized()*(r+38.0)
-		var strike:=trace(a,end,0.13)
+		var strike:=trace(a,end,0.03,true,u.serial)
 		if not strike.is_empty():
-			_incoming.append([clock+a.distance_to(strike[0])/speed,strike,u.kind,1 if u.friendly else 2])
+			weapon.direction=dir.normalized()
+			weapon.distance=a.distance_to(strike[0])
+			_incoming.append([clock+weapon.distance/speed,strike,"gun" if tank else "rifle",team,weapon])
+		if tank:u.reload=u.spec.reload*u.armor.reload_factor()
+	elif tank:
+		var time:=r/speed
+		dir.y+=4.905*time*(time+1.0/60.0)
+		weapon.ttl=(r+48.0)/speed
+		_vehicle_shot(u,weapon,dir.normalized(),team)
 	else:
-		g.war.spawn(u.kind,a,dir.normalized()*speed,1 if u.friendly else 2,(r+38.0)/speed)
-	ground_rounds[1 if u.friendly else 2]+=1
+		var shot:Dictionary=g.war.spawn("rifle",a,dir.normalized()*speed,team,(r+38.0)/speed)
+		shot.ballistic=weapon
+		g.fx.flash(a,0.66)
+		g.sound.at("aa",a,0.29)
+	ground_rounds[team]+=1
 	if tank:
-		u.reload=rng.randf_range(3.9,5.8)
+		if u.spec.caliber<30:
+			u.volley=(u.volley+1)%5
+			if u.volley==0:u.reload+=rng.randf_range(1.1,1.9)
 	elif u.mg_ready() and u.volley<3:
 		u.volley+=1
 		u.reload=0.105
 	else:
 		u.volley=0
 		u.reload=rng.randf_range(1.15,2.65)
-	if distant and not tank:return true
-	g.fx.flash(a,3.1 if tank else 0.66)
-	if tank: g.fx.smoke(a,1.3,false,true)
-	g.sound.at("light" if tank else "aa",a,0.64 if tank else 0.29)
+	return true
+
+# Mobile anti-aircraft guns use the same ammunition against aircraft and
+# ground forces. Terrain blocks acquisition as well as each live projectile.
+func _mobile_aa(u,d:float)->bool:
+	if u.repairing or u.turret<=0:return false
+	var pool:Array=g.planes if u.friendly else g.allies+[g.f]
+	var aim:=Vector3.ZERO
+	var best:=890.0
+	for plane in pool:
+		if plane==g.f:
+			if plane.state!="air":continue
+		elif plane.dead or plane.gone or (not u.friendly and plane.staged):continue
+		var p:Vector3=g.f.p if plane==g.f else plane.pos
+		var distance:float=u.pos.distance_to(p)
+		if p.y-u.pos.y<5 or distance>best:continue
+		var t:float=distance/u.spec.velocity
+		var next:Vector3=p+plane.vel*t+Vector3.UP*4.905*t*t
+		if not trace(u.aim_point(),next,0.03,false).is_empty():continue
+		aim=next
+		best=distance
+	if aim==Vector3.ZERO:return false
+	if not u.train(aim,d) or u.reload>0:return true
+	var a:Vector3=u.barrel()
+	var spread:=clampf(best*0.028,5.0,27.0)
+	var offset:=Vector3(mg_rng.randf_range(-1,1),mg_rng.randf_range(-1,1),mg_rng.randf_range(-1,1))*spread
+	var dir:=aim+offset-a
+	if dir.y<0 or not trace(a,aim+offset,0.03,true,u.serial).is_empty():return true
+	var team:=1 if u.friendly else 2
+	var weapon:=_weapon(u,"mg" if u.vehicle=="m16" else "he")
+	weapon.ttl=(dir.length()+90.0)/weapon.speed
+	_vehicle_shot(u,weapon,dir.normalized(),team,true)
+	u.volley=(u.volley+1)%4
+	if u.volley==0:u.reload+=mg_rng.randf_range(0.75,1.4)
+	flak_rounds[team]+=1
 	return true
 
 # Rifle teams interrupt ground fire for a short burst. Tank pintles and
@@ -331,7 +489,7 @@ func _close_air(u,d:float)->bool:
 	var miss:=mg_rng.randf_range(8.0,17.0)
 	var goal:=lead+Vector3(mg_rng.randf_range(-miss,miss),mg_rng.randf_range(-miss,miss),mg_rng.randf_range(-miss,miss))
 	var dir:Vector3=goal-origin
-	if dir.y<0 or not trace(origin,lead,0.02,false).is_empty() or not trace(origin,goal,0.02).is_empty():
+	if dir.y<0 or not trace(origin,lead,0.02,false).is_empty() or not trace(origin,goal,0.02,true,u.serial).is_empty():
 		u.mg_cooldown=0.65
 		u.mg_follow=false
 		return true
@@ -346,6 +504,7 @@ func _close_air(u,d:float)->bool:
 		if pos.distance_squared_to(Geometry3D.get_closest_point_to_segment(pos,origin,goal))<121: return true
 	var team:=1 if u.friendly else 2
 	var shot:Dictionary=g.war.spawn("escort" if u.friendly else "enemy",origin,dir.normalized()*speed,team,dir.length()/speed+0.09)
+	shot.ballistic={"serial":u.serial,"source":"rifle","ammo_type":"mg"}
 	shot.field_mg=true
 	shot.aa_scale=0.10
 	mg_rounds[team]+=1
@@ -397,6 +556,7 @@ func _anti_air(u,d:float):
 	var shot:Dictionary=g.war.spawn(kind,a,dir.normalized()*465,1 if u.friendly else 2,dir.length()/465 if timed else 2.5)
 	# Divide the former battery damage budget over intersecting arcs.
 	# The first mount retains its full effectiveness in an isolated pass.
+	if not timed:shot.ballistic={"serial":u.serial,"source":"aa","ammo_type":"ap"}
 	shot.aa_scale=0.28/(1.0+4.0*guns)
 	flak_rounds[1 if u.friendly else 2]+=1
 	g.fx.flash(a,1.36)
@@ -406,6 +566,12 @@ func _anti_air(u,d:float):
 
 func _traversable(u,p:Vector3)->bool:
 	if p.y<0.26 or absf(p.y-u.pos.y)>1.35: return false
+	if driver!=null and u!=driver and not driver.dead:
+		# Keep advancing squads and the next tank from marching through the
+		# player's hull. Units already inside this margin may move out.
+		var radius:float=(driver.spec.size.z*0.48)+(u.spec.size.z*0.46 if u.kind=="tank" else 0.28)
+		var gap:=p.distance_squared_to(driver.pos)
+		if gap<radius*radius and gap<u.pos.distance_squared_to(driver.pos):return false
 	var clearance:=1.15 if u.kind=="tank" else 0.33
 	var above:=Vector3.UP*(clearance+0.33)
 	return forts.trace(u.pos+above,p+above,clearance).is_empty()

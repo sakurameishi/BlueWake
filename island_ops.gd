@@ -216,19 +216,19 @@ func _support_hit(at:Vector3):
 	support_until[i]=clock+195.0+545.0*smoothstep(900.0,1125.0,clock)
 	front.next=minf(front.next,clock+2)
 
-func designated_hit(contact:Array,kind:String,team:int,cas:bool)->String:
+func designated_hit(contact:Array,kind:String,team:int,cas:bool,shot:Dictionary={})->String:
 	var before:=friendly_hits
-	var note:=hit(contact,kind,team,cas)
+	var note:=hit(contact,kind,team,cas,shot)
 	if team==1 and friendly_hits>before:_support_hit(contact[0])
 	return note
 
-func hit(contact:Array,kind:String,team:int,cas:=false)->String:
+func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->String:
 	var before:=hits
 	var before_units:=pilot_hits
-	var note:=super.hit(contact,kind,team,cas)
+	var note:=super.hit(contact,kind,team,cas,shot)
 	for field in g.fields:
 		var downtime:float=field.repairs
-		field.impact(contact[0],kind)
+		field.impact(contact[0],"tank" if shot.get("ammo_type")=="he" and shot.get("caliber",0)>30 else kind)
 		if team==0 and field.us==g.japanese and field.repairs>downtime:
 			if hits==before:hits+=1
 			_support_hit(zones[field.index])
@@ -383,9 +383,11 @@ func _cleanup():
 		elif clock>=b.due:_emplace(b)
 	var kept:=[]
 	for u in units:
-		if u.kind in ["tank","aa"] and not u.dead and (u.turret<=0 or u.tracks<=0):
-			# A tracked casualty with an intact gun remains a firing position
-			# until its crew withdraws. It no longer grants full capture weight.
+		if u==driver:
+			kept.append(u)
+			continue
+		if u.kind=="aa" and not u.dead and u.turret<=0:
+			# Mobile crews can repair. Only abandoned fixed positions expire.
 			if not _disabled.has(u.serial):_disabled[u.serial]=clock
 			elif clock-_disabled[u.serial]>=24.0:u.dead=true
 		if not u.dead or u.burn_time>0 or u.kind=="landing":
@@ -405,6 +407,23 @@ func _cleanup():
 			orders[i].erase(group)
 	_next_cleanup=clock+6.0
 
+func _service(u,d:float):
+	var armour=u.armor
+	if u!=driver:
+		u.repairing=armour.fire>0 or (armour.needs_repair() and (u.repairing or u.tracks<=0 or u.turret<=0 or armour.parts.breech<=0 or armour.parts.engine<=0))
+		if u.repairing:u.vel=Vector3.ZERO
+	var stopped:bool=u.vel.length_squared()<0.12
+	if armour.step(d,stopped and u.repairing):
+		u.destroy(models)
+		_destroy_fx(u)
+		return
+	u.sync_armor()
+	if armour.fire>0:
+		u.smoke_time-=d
+		if u.smoke_time<=0:
+			u.smoke_time=0.22
+			g.fx.smoke(u.pos+Vector3.UP*1.5,2.4,true)
+
 func step(d:float):
 	forts.step(d)
 	while not forts.secondary.is_empty():
@@ -412,6 +431,11 @@ func step(d:float):
 	_salvos(d)
 	if phase>=zones.size() or g.mode=="crash":return
 	clock+=d
+	if driver!=null and not driver.dead:
+		driver.reload-=d
+		driver.mg_cooldown-=d
+		driver.suppressed-=d
+		_service(driver,d)
 	accumulator+=d
 	if accumulator<0.095:return
 	var delta:=accumulator
@@ -425,7 +449,7 @@ func step(d:float):
 		if u.dead:
 			_remains(u,delta)
 			continue
-		if u.kind=="landing":continue
+		if u.kind=="landing" or u==driver:continue
 		var near:bool=u.kind=="aa" or g.f.p.distance_squared_to(u.pos)<1100*1100
 		var slot:int=tick+u.serial
 		if not near and slot%3!=0:continue
@@ -435,6 +459,12 @@ func step(d:float):
 		var shaken:bool=not u.friendly and u.post>=0 and support_until[u.post]>clock and u.kind!="aa"
 		u.reload-=dt*(0.58 if shaken else 1.0)
 		u.suppressed-=dt
+		if u.armor!=null:
+			_service(u,dt)
+			if u.dead:continue
+			if u.repairing:
+				u.pose(terrain,dt)
+				continue
 		if u.kind=="aa":
 			_anti_air(u,dt)
 		else:
@@ -442,7 +472,9 @@ func step(d:float):
 			_drive(u,dt)
 			if u.mg_mount!=null:u.pose(terrain,0.0)
 			var watching:bool=u.mg_mount!=null and _close_air(u,dt)
-			if not watching or u.kind=="tank":_fire(u,dt)
+			if u.armor!=null and u.spec.aa:
+				if not _mobile_aa(u,dt):_fire(u,dt)
+			elif not watching or u.kind=="tank":_fire(u,dt)
 		u.pose(terrain,dt)
 	if clock>=_next_check or clock>=LIMIT:
 		_progress(clock-(_next_check-0.6))
