@@ -4,6 +4,12 @@ const Armor=preload("res://armor.gd")
 const Guns=preload("res://tank_guns.gd")
 var guns=Guns.new("")
 var gun_mode:=0
+const PRIMARY:=1
+const AUXILIARY:=2
+var _pressed:=0
+var _switch_lock:=false
+var release_needed:=false
+var bore_blocked:=false
 const Display=preload("res://vehicle_hud.gd")
 var g
 var l
@@ -12,6 +18,8 @@ var hud
 var yaw:=0.0
 var pitch:=0.0
 var scope:=false
+var _masked_tube:GeometryInstance3D
+var _tube_shadow:GeometryInstance3D.ShadowCastingSetting
 var magnify:=false
 var speed:=0.0
 var turn:=0.0
@@ -109,6 +117,7 @@ func deploy(id:String):
 	guns=Guns.new(id)
 	u.auxiliaries=guns
 	gun_mode=0
+	_clear_fire()
 	guns.step(0,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,u.gun_axis())
 	guns.pose(u.model)
 	u.post=post
@@ -166,6 +175,7 @@ func event(ev):
 			steer_sight(ev.relative*gain)
 		return
 	var a:String=g.keys.action(ev,"armor")
+	if a in ["pause","leave_flight","chart","flight_settings","swap_vehicle"]:_clear_fire()
 	if g.online!=null and g.online.active:
 		match a:
 			"pause","leave_flight":
@@ -186,6 +196,12 @@ func event(ev):
 				return
 		if g.online.state.winner>=0 or u.dead:return
 	match a:
+		"trigger","coax":
+			# Buffer a press even if the button is released before physics.
+			# A held input produces no new edge when changing stations.
+			if not u.dead and (not g.guns_safe or _switch_lock):
+				if a=="trigger":_pressed|=PRIMARY
+				elif not guns.stations.is_empty():_pressed|=AUXILIARY
 		"pause","leave_flight":g.pause_game()
 		"sound":g.pilot.toggle_sound()
 		"quality":g.pilot.toggle_quality()
@@ -218,13 +234,63 @@ func sight_axis()->Vector3:
 
 func cycle_station():
 	if u.dead or guns.stations.is_empty():return
+	# Keep the point under the optic, not a parallel ray from the next
+	# mount. A lower bow gun otherwise hits the road short of that point.
+	var previous:=sight_axis()
+	var point:=Vector3.INF
+	if scope:
+		observe()
+		var old:=selected_station()
+		var port:Vector3=u.barrel() if old.is_empty() else old.muzzle
+		if not bore_blocked and range_m<1800:point=port+previous*range_m
 	gun_mode=(gun_mode+1)%(guns.stations.size()+1)
 	# Enter at the actual bore direction. The rear gun on a Japanese tank
 	# faces away from the turret, so copying the old aim would be misleading.
 	_point_sight(sight_axis())
+	if point!=Vector3.INF:
+		var next:=selected_station()
+		var pivot:Vector3=u.model.transform*(u.mount.transform*u.gun.position) if next.is_empty() else next.origin
+		var line:=pivot.direction_to(point)
+		# No target tracking or teleporting a mount. Send one aim command
+		# only if the new gun is facing the same way and can reach it.
+		if previous.dot(sight_axis())>.97 and previous.dot(line)>.97:
+			var old_yaw:=yaw
+			var old_pitch:=pitch
+			_point_sight(line)
+			steer_sight(Vector2.ZERO)
+			var actual:=-(Basis(Vector3.UP,-yaw)*Basis(Vector3.RIGHT,pitch)).z
+			if actual.dot(line)<.999999:
+				yaw=old_yaw
+				pitch=old_pitch
+	_clear_fire()
+	_switch_lock=true
 	g.guns_safe=true
 	observe()
 	g.sound.play("select",0.55)
+
+func _clear_fire():
+	_pressed=0
+	_switch_lock=false
+	release_needed=false
+
+# A new click following G is a shot even in the same physics frame. Keep
+# the interlock for a trigger held across G and for pause/roster changes.
+func _fire_input(j:int)->int:
+	var held:=0
+	if g.keys.down("trigger",j):held|=PRIMARY
+	if not guns.stations.is_empty() and g.keys.down("coax",j):held|=AUXILIARY
+	var pressed:=_pressed
+	_pressed=0
+	if g.guns_safe:
+		if not _switch_lock or pressed==0 or held&~pressed:
+			g.guns_safe=held!=0
+			release_needed=g.guns_safe
+			if not g.guns_safe:_switch_lock=false
+			return 0
+		g.guns_safe=false
+	_switch_lock=false
+	release_needed=false
+	return held|pressed
 
 func _point_sight(dir:Vector3):
 	yaw=atan2(dir.x,-dir.z)
@@ -426,6 +492,8 @@ func shoot(ammo:String)->bool:
 func observe():
 	var station:=selected_station()
 	var origin:Vector3=u.barrel() if station.is_empty() else station.muzzle
+	var pivot:Vector3=u.model.transform*(u.mount.transform*u.gun.position) if station.is_empty() else station.origin
+	bore_blocked=not l.trace(pivot,origin,.015,false).is_empty()
 	var axis_v:=sight_axis()
 	var distance:=1800.0
 	var end:=origin+axis_v*distance
@@ -442,13 +510,9 @@ func _inputs(d:float):
 	var steer:=axis("drive_right","drive_left",j)
 	move(d,throttle if absf(throttle)>0.13 else 0.0,steer if absf(steer)>0.15 else 0.0,keys.down("brake_track",j),keys.down("fix",j))
 	aim(d)
-	var firing:bool=keys.down("trigger",j)
-	var secondary:bool=keys.down("coax",j) and not guns.stations.is_empty()
-	if g.guns_safe:
-		if not firing and not secondary:g.guns_safe=false
-		return
-	if firing and gun_mode==0:shoot(shell)
-	if secondary or (firing and gun_mode>0):shoot("mg")
+	var fire:=_fire_input(j)
+	if fire&PRIMARY and gun_mode==0:shoot(shell)
+	if fire&AUXILIARY or (fire&PRIMARY and gun_mode>0):shoot("mg")
 
 func step(d:float):
 	_alert_cd-=d
@@ -499,12 +563,40 @@ func step(d:float):
 		_ray_time=0.095
 		observe()
 
+# The coaxial optic is beside the cannon, several metres behind its tip.
+# Keep the physical bore, close cover and shadow. Only suppress the local
+# barrel surface in the auxiliary sight, never the whole tank or a shared mesh.
+func show_barrel():
+	if is_instance_valid(_masked_tube):_masked_tube.cast_shadow=_tube_shadow
+	_masked_tube=null
+
+func _gun_view(cam:Camera3D,axis:Vector3):
+	if _masked_tube!=u.gun and u.gun is GeometryInstance3D:
+		show_barrel()
+		_masked_tube=u.gun
+		_tube_shadow=_masked_tube.cast_shadow
+		_masked_tube.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	# The shared aircraft tracer has a radius of 0.126 m and an 8.4 m tail.
+	# Cap its projected radius at one HUD pixel and keep the tail out of
+	# the lens, including the first frame of a sandbox snapshot.
+	var width_per_m:=tan(deg_to_rad(cam.fov)*0.5)/(405.*0.126)
+	for shot in g.war.shots:
+		if shot.k!="gun" or shot.team!=0 or not shot.model.visible:continue
+		var depth:float=(shot.pos-cam.position).dot(axis)
+		if depth<=0.:continue
+		var size:Vector3=shot.model.scale
+		var width:=minf(size.x,maxf(.001,depth*width_per_m))
+		var length:=minf(size.z,maxf(.001,minf(depth*.06,1.5+depth*.01)/8.4))
+		shot.model.scale=Vector3(width,width,length)
+
 func look(d:float):
 	g.cockpit.hide()
 	if g.aircraft!=null:g.aircraft.hide()
 	var cam:Camera3D=g.cam
 	cam.near=0.38
 	var axis_v:=sight_axis()
+	if u.dead:scope=false
+	if not scope or gun_mode==0:show_barrel()
 	if scope:
 		var station:=selected_station()
 		var gun:=not station.is_empty()
@@ -513,7 +605,17 @@ func look(d:float):
 		var muzzle:Vector3=station.muzzle if gun else u.barrel()
 		var stop:Array=l.trace(pivot,muzzle+axis_v*0.45,0.04,false)
 		cam.position=muzzle+axis_v*0.04 if stop.is_empty() else stop[0]-axis_v*0.52
-		cam.look_at(g.to_global(cam.position+axis_v*20.0+Vector3.UP*kick*0.09))
+		var aim:Vector3=cam.position+axis_v*20.0+Vector3.UP*kick*0.09
+		if gun and stop.is_empty():
+			# The sight sits above and beside the bore. With a camera on
+			# the axis, even a 400 m flight looks like a falling dot.
+			var frame:=Basis.looking_at(axis_v,Vector3.UP if absf(axis_v.y)<.999 else Vector3.RIGHT)
+			var lens:Vector3=cam.position+frame.y*.058-frame.x*.052
+			if l.trace(cam.position,lens,.015,false).is_empty():
+				aim=muzzle+axis_v*maxf(20.,range_m)
+				cam.position=lens
+		cam.look_at(g.to_global(aim))
+		if gun:_gun_view(cam,axis_v)
 	else:
 		var focus:Vector3=u.pos+Vector3.UP*(u.spec.size.y*0.84)
 		var dist:float=(u.spec.size.z*0.85+8.5)*(0.91 if magnify else 1.0)

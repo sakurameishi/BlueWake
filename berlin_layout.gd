@@ -42,7 +42,33 @@ func build(lines:Array,roads:Array,posts:Array,guns:Array,solids:Array,check:Cal
 	_canal()
 	_pariser()
 	_park()
+	_street_cover(lines)
 	return _items
+
+# New cover is last in the placement order so no historical footprint,
+# court or firing sector is displaced. Both ends of the bridge stay open.
+func _street_cover(lines:Array):
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=19450430
+	for i in lines.size():
+		if i==1:continue # Moltke bridge
+		var line:PackedVector2Array=lines[i]
+		var dist:=rng.randf_range(17,30)
+		var side:=1.
+		for j in range(1,line.size()):
+			var length:=line[j-1].distance_to(line[j])
+			var axis:=line[j-1].direction_to(line[j])
+			while dist<length:
+				var at:=line[j-1]+axis*dist
+				dist+=rng.randf_range(23.,39.)
+				side=-side
+				for attempt in 4:
+					var flank:=axis.orthogonal()*side*(1 if attempt%2==0 else -1)
+					var p:=at+flank*rng.randf_range(13.5,21.5)
+					var aim:=axis.rotated(rng.randf_range(-.55,.55))*(1 if rng.randf()<.5 else -1)
+					var kind:="sandbags" if p.y> -108 or attempt>1 else ("masonry" if j%2==1 else "barricade")
+					if _place(kind,p,atan2(-aim.x,-aim.y)):break
+			dist-=length
 
 func _cell(p:Vector2)->Vector2i:
 	return Vector2i(floori(p.x/TILE),floori(p.y/TILE))

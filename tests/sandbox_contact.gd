@@ -140,7 +140,13 @@ func pressure():
 		sim._move(a,Ground.STEP)
 	sim._scan(a)
 	check(a.locked<0 and not sim._visible(a.pos+Vector3.UP*1.5,sim._eye(b)),"break contact behind cover")
-	sim.forts.sites[0].health=0
+	# Six independent panels now share the wall. Breach only the panel
+	# on the actual sight line after the soldier finishes his dash.
+	var eye:Vector3=a.pos+Vector3.UP*Ground.Contact.EYE[a.encounter.stance]
+	var shield:Array=sim.forts.first(eye,sim._eye(b))
+	check(not shield.is_empty(),"sight actually crosses a wall panel")
+	if not shield.is_empty():shield[1].health=0
+	check(sim.forts.sites.filter(func(panel):return panel.health>0).size()==5,"flanks remain solid")
 	sim._scan(a)
 	check(a.locked==b.index,"breach immediately opens sight")
 	reset()

@@ -608,6 +608,9 @@ func _step_group(group:Array,cycle:int,delta:float):
 		else:
 			if slot%9==0:_scan(u)
 			_drive(u,dt)
+			if u.kind=="rifle":
+				u.encounter.settle(clock,u.vel.length_squared()>.01)
+				u.stance()
 			if u.mg_mount!=null:u.pose(terrain,0.0)
 			var watching:bool=u.mg_mount!=null and _close_air(u,dt)
 			if u.armor!=null and u.spec.aa:

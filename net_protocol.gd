@@ -212,6 +212,13 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 			var count:=0
 			for t in p.teams:count+=t.rifle+t.tank+t.aa
 			if state.ground[1].size()!=count:return false
+			if state.has("dust"):
+				if not state.dust is Array or state.dust.size()>16:return false
+				for spot in state.dust:
+					if not _point(spot):return false
+			if state.has("poses"):
+				if not state.poses is String or state.poses.length()!=count:return false
+				if state.poses.replace("0","").replace("1","").replace("2","")!="":return false
 		elif state.get("ground")!=[]:return false
 		if not _row(state.get("progress"),3,0,2147483647):return false
 		ai=Plan.air_units(p)
@@ -415,6 +422,14 @@ static func frame_data(room,team:=-1)->Dictionary:
 		data.plan=Plan.pack(room.plan)
 		data.progress=room.progress
 		data.ground=room.ground.snapshot() if room.ground!=null else []
+		# Optional, snapshot-local. Keep the v6 roster and its precision
+		# intact for legacy readers, including when positions do not change.
+		if room.ground!=null and not data.ground.is_empty():
+			data.poses=room.ground.stances
+			if not room.ground.dust.is_empty():
+				data.dust=[]
+				for spot in room.ground.dust:data.dust.append(xyz(spot))
+				room.ground.dust.clear()
 		if room.ground!=null and team in [0,1]:data.contacts=contact_mask(room.ground,team)
 	return data
 

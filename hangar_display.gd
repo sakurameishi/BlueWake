@@ -2,15 +2,17 @@ extends RefCounted
 # Presentation only. All geometry uses the game's 1440 x 810 design surface.
 const Flight=preload("res://flight.gd")
 const Ops=preload("res://operations.gd")
+const GroundScene=preload("res://hangar_ground.gd")
 const SUN:=Vector3(-0.67,0.119,0.73)
 const CREAM:=Color("f5f2e6")
 const BRASS:=Color("eebe73")
 const PALE:=Color("c0c9c9")
 const LINE:=Color("d2ded74c")
 const DARK:=Color("101e23")
+const KEY_WIDTH:=98.0
 const INFO:={
 	20:["出击","SORTIE"],21:["训练","TRAINING"],22:["设置","SETTINGS"],
-	23:["海空作战","NAVAL OPERATIONS"],24:["岛屿战役","ISLAND CAMPAIGN"],32:["东线陆战","EASTERN FRONT   /   APR 1945"],
+	23:["海空作战","NAVAL OPERATIONS"],24:["岛屿战役","ISLAND CAMPAIGN"],32:["东线陆战","EASTERN FRONT   /   APR – MAY 1945"],
 	31:["沙盒编辑器","SANDBOX"],6:["退出游戏","EXIT"],11:["联机对战","4 × 4"],8:["操纵设置",""],
 	33:["性能测试",""],25:["声音",""],26:["画质",""],27:["返回",""],29:["确认退出",""]
 }
@@ -32,6 +34,7 @@ var day_distance:float
 var day_bias:float
 var day_normal_bias:float
 var in_hangar:=false
+var ground_preview:GroundScene
 
 func _init(game):
 	g=game
@@ -130,8 +133,32 @@ func deck():
 		patch.position=g.f.p+g.f.body*Flight.AXLES[i]
 		patch.position.y=Flight.DECK_Y+0.022
 
+func _campaign()->String:
+	var h=g.hangar
+	var id:int=h.selected
+	if h.page in [h.ISLANDS,h.EAST]:
+		id=g.ui.hovered if g.ui.hovered in h.slots() else g.pilot.cursor
+		if not CODES.has(id):
+			for candidate in h.slots():
+				if is_instance_valid(ground_preview) and CODES.get(candidate,"")==ground_preview.code:
+					return ground_preview.code
+			id=h.slots()[0]
+	elif h.page!=h.BRIEF:return ""
+	var code:String=CODES.get(id,"")
+	return code if code in Ops.LAND else ""
+
 func camera():
 	var phase:=sin(g.menu_time*0.17)
+	var code:=_campaign()
+	if is_instance_valid(ground_preview) and (ground_preview.code!=code or ground_preview.defending!=g.japanese):
+		ground_preview.free()
+	if not code.is_empty():
+		if not is_instance_valid(ground_preview):
+			ground_preview=GroundScene.new()
+			g.world.add_child(ground_preview)
+			ground_preview.stage(code,g.japanese)
+		ground_preview.frame(g.cam,phase)
+		return
 	g.cam.fov=34.8
 	g.cam.position=g.f.p+Vector3(11.31+phase*0.48,2.34+0.13*phase,-13.53+phase*0.32)
 	g.cam.look_at(g.to_global(g.f.p+Vector3(3.86,0.63,0)))
@@ -181,6 +208,13 @@ func _wings(o:Vector2,s:float):
 func _icon(id:int,p:Vector2,c:Color):
 	var x:=p.x
 	var y:=p.y
+	if id==28 and CODES.get(g.hangar.selected,"") in Ops.LAND:
+		u.line(x-13,y+7,x+11,y+7,c,3)
+		u.line(x-12,y+2,x+14,y+2,c,4)
+		u.line(x-17,y-5,x-2,y-5,c,2.5)
+		u.box(x-6,y-8,13,7,c)
+		for i in 4:u.draw_circle(Vector2(x-10+i*6,y+5),2.9,c)
+		return
 	match id:
 		20,28:_silhouette(p,0.92,c)
 		21:
@@ -218,7 +252,7 @@ func _band(r:Rect2):
 func _shortcut(x:float,y:float,id:int,c:Color):
 	var s:=_key(id)
 	if s.is_empty():return
-	var length:=clampf(u.digits.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+18.0,32.0,98.0)
+	var length:=clampf(u.digits.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+18.0,32.0,KEY_WIDTH)
 	u.draw_rect(Rect2(x-length,y-13,length,26),Color(c,0.64),false,1.5)
 	u.fit(x-length*0.5,y+5,length-7,s,16,c,u.digits,1)
 
@@ -250,6 +284,14 @@ func _header(title_text:String,sub:String):
 	u.txt(199,103,sub,18,BRASS,u.digits)
 	u.txt(82,195,title_text,54,CREAM,title)
 
+# Reserve the keycap and selection chevron even while inactive. Eastern
+# battles have no numeric shortcut, leaving room for the full date range.
+func _detail_box(r:Rect2)->Rect2:
+	var east:bool=g.hangar.page==g.hangar.EAST
+	var width:=128.0 if east else 106.0
+	var end_x:=r.end.x-48.0-(0.0 if east else KEY_WIDTH+14.0)
+	return Rect2(end_x-width,r.position.y,width,r.size.y)
+
 func _list():
 	var page:int=g.hangar.page
 	_header(INFO[page][0],INFO[page][1])
@@ -269,8 +311,11 @@ func _list():
 		if id==25:right="关闭" if g.sound.muted else "开启"
 		if id==26:right=g.quality_name()
 		if id==33:right="柏林  /  22 秒"
-		u.txt(106,y+8,label,23,c,u.bold)
-		u.fit(323,y+7,113,right,17,secondary,u.regular,2)
+		var box:=_detail_box(r)
+		var left:=r.position.x+22.0
+		var end_x:=r.end.x-48.0 if right.is_empty() else box.position.x-16.0
+		u.fit(left,y+8,end_x-left,label,23,c,u.bold)
+		u.fit(box.end.x,y+7,box.size.x,right,17,secondary,u.regular,2)
 		if page!=6:_shortcut(r.end.x-48,y,id,secondary)
 
 func _side():
@@ -299,6 +344,8 @@ func _side():
 		for i in 10:star.append(o+Vector2.UP.rotated(i*PI/5.0)*(13 if i%2==0 else 5.6))
 		u.draw_colored_polygon(star,CREAM)
 	var side:String=("德军  /  防御" if g.japanese else "苏军  /  进攻") if east else ("日军" if g.japanese else "美军")+"  /  "+g.carrier_name()
+	if not east and CODES.get(g.hangar.selected,"") in Ops.LAND:
+		side="日军  /  防御" if g.japanese else "美军  /  登陆"
 	u.txt(145,center.y+8,side,22,c,u.bold)
 	u.txt(400,center.y+6,"切换阵营",16,c,u.regular,2)
 	_shortcut(r.end.x-18,center.y,7,c)
@@ -312,7 +359,7 @@ func _brief():
 	var detail:String=Ops.BONUS.get(code,"可观看演示，再自行操纵")
 	var sub:="飞行训练" if training else ("岛屿战役" if land else "海空作战")
 	if code in Ops.EAST:
-		sub="东线陆战   /   1945.04"
+		sub="东线陆战   /   1945   "+TYPES[id]
 		if g.japanese:description="固守国会大厦，反击国王广场与桥头" if code=="berlin" else "守住高地，阻止苏军沿一号公路西进"
 	elif land and g.japanese:
 		description="掩护守军反扑，夺回机场与高地"

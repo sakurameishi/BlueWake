@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.24.1-test.1")
+    cli.add_argument("--version", default="0.25.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -110,6 +110,8 @@ def main():
                   ("east_flight", "EAST FLIGHT "), ("east_air_ai", "EAST AIR AI "),
                   ("tank_guns", "TANK GUNS "), ("mounted_fire", "MOUNTED FIRE "),
                   ("m16_feed", "M16 FEED "), ("vehicle_depots", "VEHICLE DEPOTS "),
+                  ("scope_fire", "SCOPE FIRE "), ("cover_layout", "COVER LAYOUT "),
+                  ("infantry_cover", "INFANTRY COVER "),
                   ("tank_gun_hud", "TANK GUN HUD "), ("sandbox_guns", "SANDBOX GUNS "),
                   ("armor", "ARMOR "), ("ground_armor", "GROUND ARMOR "), ("ground_contact", "GROUND CONTACT "),
                   ("frame_pacing", "FRAME PACING "), ("driver", "DRIVER "),

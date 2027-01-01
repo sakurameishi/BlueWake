@@ -301,6 +301,7 @@ func _has_stations()->bool:
 
 func _station_color(station:Dictionary)->Color:
 	if not station.ready or station.ammo==0:return RED
+	if v.bore_blocked and station==v.selected_station():return RED
 	if station.reload>0:return AMBER
 	if not station.on:return SUB
 	return GREEN
@@ -321,6 +322,7 @@ func _station_state(station:Dictionary)->String:
 	if station.ammo==0:return "弹药耗尽"
 	if station.reload>0:
 		return ("换弹匣" if station.size==20 else "换弹带")+" %.1f s"%station.reload
+	if v.bore_blocked and station==v.selected_station():return "枪口受阻"
 	if not station.on:
 		if not _within_arc(station):return "射界外"
 		var target:=-(Basis(Vector3.UP,-v.yaw)*Basis(Vector3.RIGHT,v.pitch)).z
@@ -649,6 +651,12 @@ func _feedback():
 		c=RED
 	elif v.u.repairing:
 		info="抢修中  %d%%"%roundi(a.repair*100)
+	elif v.release_needed:
+		info="扳机已锁定  /  松开后重新按下射击"
+		c=AMBER
+	elif v.bore_blocked:
+		info="枪口受阻  /  抬高枪口或后退" if v.gun_mode>0 else "炮口受阻  /  抬高炮口或后退"
+		c=RED
 	elif v.in_service==2:
 		info="敌军接近   /   整备中断"
 		c=AMBER

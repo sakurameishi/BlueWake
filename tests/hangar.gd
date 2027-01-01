@@ -71,11 +71,58 @@ func page(expected:int,focus:int):
 	await process_frame
 	await process_frame
 
+func land_buttons():
+	var h=g.hangar
+	var d=h.display
+	for list_id in [Hangar.ISLANDS,Hangar.EAST]:
+		h.show_page(list_id)
+		for id in h.slots():
+			if id==Hangar.BACK:continue
+			var r:Rect2=d.rect(id)
+			var box:Rect2=d._detail_box(r)
+			var title_width:float=g.ui.bold.get_string_size(d._label(id),HORIZONTAL_ALIGNMENT_LEFT,-1,23).x
+			var date_width:float=g.ui.regular.get_string_size(d.TYPES[id],HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
+			var limit:=r.end.x-48.0
+			if d.KEYS.has(id):limit-=d.KEY_WIDTH+14
+			check(box.position.x-r.position.x-22-title_width>=16,"separate campaign name and date "+str(id))
+			check(date_width<=box.size.x and box.end.x<=limit,"date clears key and chevron "+str(id))
+			h.show_page(list_id,id)
+			await page(list_id,id)
+			var hover:=InputEventMouseMotion.new()
+			hover.position=box.get_center()
+			send(hover)
+			g.ui.queue_redraw()
+			await process_frame
+			check(d._detail_box(d.rect(id))==box and g.ui.button_at(hover.position)==id,"stable hovered date "+str(id))
+			g.look(0)
+			check(is_instance_valid(d.ground_preview) and d.ground_preview.code==d.CODES[id],"matching theatre on list "+str(id))
+			pick(id)
+			await page(Hangar.BRIEF,Hangar.START)
+			check(h.selected==id and g.land==null,"preview only "+str(id))
+			for side in 2:
+				g.look(0)
+				var set_piece=d.ground_preview
+				var design:String=(["t3485","panther"] if list_id==Hangar.EAST else ["sherman","chi_ha"])[side]
+				check(g.japanese==bool(side) and set_piece.vehicle==design and set_piece.code==d.CODES[id],"correct vehicle "+design)
+				var tank:Node3D=set_piece.get_child(0)
+				check(tank.has_node("Turret/Gun") and tank.name.ends_with(design),"visible gun and model "+design)
+				check(g.cam.is_position_in_frustum(tank.global_position+Vector3.UP) and g.cam.is_position_behind(g.aircraft.global_position),"land camera, no deck")
+				check(g.land==null and g.hints.played==0,"no simulation during preview")
+				g.look(.016)
+				check(set_piece==d.ground_preview,"stable geometry between frames")
+				key(KEY_P)
+			pick(Hangar.BACK)
+			check(h.page==list_id and g.pilot.cursor==id,"return to same campaign "+str(id))
+	h.reset()
+	g.look(0)
+	check(not is_instance_valid(d.ground_preview) and g.cam.is_position_in_frustum(g.aircraft.global_position),"restore main deck")
+
 func run():
 	g=Game.new()
 	g.sim_only=true
 	root.add_child(g)
 	await process_frame
+	await land_buttons()
 	await page(Hangar.HOME,20)
 	var backdrop:Vector2=g.ui.size*Vector2(0.85,0.5)
 	check(g.ui.button_at(backdrop)==-1,"no mission shortcut over the aircraft")

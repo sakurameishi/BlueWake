@@ -6,6 +6,10 @@ class Soldier:
 	var root:Node3D
 	var left:Node3D
 	var right:Node3D
+	var shin_l:Node3D
+	var shin_r:Node3D
+	var jacket:Node3D
+	var silhouette:Node3D
 	var torso:Node3D
 	var gun:Node3D
 	func _init(actor:Node3D):
@@ -14,11 +18,19 @@ class Soldier:
 		right=actor.get_node("LegR")
 		torso=actor.get_node_or_null("AAMount")
 		if torso!=null:gun=torso.get_node("MachineGun")
+		else:torso=actor.get_node("Body")
+		shin_l=left.get_node("Calf")
+		shin_r=right.get_node("Calf")
+		jacket=actor.get_node("Jacket")
+		silhouette=actor.get_node("Distant")
 
 var _members:Array[Soldier]=[]
 var _parts:Array[MultiMesh]=[]
 var _left:MultiMesh
 var _right:MultiMesh
+var _shin_l:MultiMesh
+var _shin_r:MultiMesh
+var _jacket:MultiMesh
 var _body:MultiMesh
 var _gun:MultiMesh
 var _distant:MultiMesh
@@ -38,6 +50,10 @@ func configure(entries:Array):
 		match entry[0]:
 			"LegL":_left=batch
 			"LegR":_right=batch
+			"Calf":
+				if entry[1]=="LegL":_shin_l=batch
+				else:_shin_r=batch
+			"Jacket":_jacket=batch
 			"Body","AAMount":_body=batch
 			"MachineGun":_gun=batch
 			"Distant":
@@ -72,13 +88,18 @@ func draw_people(eye:Vector3):
 		var dist:=frame.origin.distance_squared_to(eye)
 		if dist>1180.0*1180.0 or not actor.visible:continue
 		if dist>detail_range*detail_range:
-			_distant.set_instance_transform(far_count,frame)
+			_distant.set_instance_transform(far_count,frame*soldier.silhouette.transform)
 			far_count+=1
 			continue
-		_left.set_instance_transform(near_count,frame*soldier.left.transform)
-		_right.set_instance_transform(near_count,frame*soldier.right.transform)
+		var thigh:=frame*soldier.left.transform
+		_left.set_instance_transform(near_count,thigh)
+		_shin_l.set_instance_transform(near_count,thigh*soldier.shin_l.transform)
+		thigh=frame*soldier.right.transform
+		_right.set_instance_transform(near_count,thigh)
+		_shin_r.set_instance_transform(near_count,thigh*soldier.shin_r.transform)
+		_jacket.set_instance_transform(near_count,frame*soldier.jacket.transform)
+		frame*=soldier.torso.transform
 		if _gun!=null:
-			frame*=soldier.torso.transform
 			_gun.set_instance_transform(near_count,frame*soldier.gun.transform)
 		_body.set_instance_transform(near_count,frame)
 		near_count+=1

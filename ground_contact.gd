@@ -7,6 +7,168 @@ var seen:=-INF
 var vehicle:=false
 var pressure:=0.0
 var _last_hit:=-INF
+const UP:=0
+const KNEEL:=1
+const DOWN:=2
+const HEIGHT:=[1.88,1.39,.69]
+const CENTER:=[1.034,.78,.32]
+const EYE:=[1.49,1.06,.43]
+var stance:=UP
+var _pin_until:=-INF
+var _spread:=Vector3.ZERO
+var _next_cover:=-INF
+# Spatial index of eligible structures. The masonry itself is never
+# cached as opaque. Each prospective position must still pass the live
+# movement and sight tests, including after a shell has opened a gap.
+class Shelters:
+	const CELL:=24.
+	var _bins:={}
+	var _count:=0
+	var _claims:={}
+	var _source:=[]
+	func _index(sites:Array):
+		if not is_same(sites,_source) or _count>sites.size():
+			_bins.clear()
+			_claims.clear()
+			_count=0
+			_source=sites
+		while _count<sites.size():
+			var s:Dictionary=sites[_count]
+			_count+=1
+			if s.get("kind","") not in ["sandbags","wall","trench","barricade","wreck","revetment","masonry"]:continue
+			if s.has("shape") and s.shape.size.y<.5:continue
+			var k:=Vector2i(floori(s.pos.x/CELL),floori(s.pos.z/CELL))
+			if not _bins.has(k):_bins[k]=[]
+			_bins[k].append(s)
+
+	func find(now:float,id:int,at:Vector3,threat:Vector3,desired:Vector3,sites:Array,sample:Callable,escape:bool)->Vector3:
+		_index(sites)
+		var focus:=at.move_toward(desired,7.)
+		var key:=Vector2i(floori(focus.x/CELL),floori(focus.z/CELL))
+		var best:=INF
+		var selected:=Vector3.INF
+		var token:Vector2i
+		var checks:=0
+		for cell in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN,Vector2i(1,1),Vector2i(1,-1),Vector2i(-1,1),Vector2i(-1,-1)]:
+			if not _bins.has(key+cell):continue
+			for s in _bins[key+cell]:
+				if s.get("dead",false) or s.get("health",1.)<=0:continue
+				var frame:Transform3D=s.frame
+				if frame.origin.distance_squared_to(focus)>26*26:continue
+				var trench:bool=s.kind=="trench" and not s.has("shape")
+				var normal:=frame.basis.z
+				if (threat-frame.origin).dot(normal)>0:normal=-normal
+				var space:=1.58
+				var width:=3.
+				if s.kind=="wall":width=5.
+				elif trench:width=11.
+				elif s.has("shape"):
+					width=minf(s.shape.size.x*.38,4.8)
+					space=s.shape.size.z*.5+1.06
+				elif s.kind in ["barricade","wreck","masonry","revetment"]:space=2.85
+				var across:=frame.basis.x
+				var shift:=float(id%5-2)*1.32
+				var x:=clampf((focus-frame.origin).dot(across)+shift,-width,width)
+				var p:Vector3=frame.origin+across*x
+				if not trench:p+=normal*space
+				p.y=at.y
+				var d:=at.distance_squared_to(p)
+				if d>15.*15. or d<1.8:continue
+				if not escape and (p-at).dot(desired-at)<-6:continue
+				var pin:=Vector2i(roundi(p.x/2.7),roundi(p.z/2.7))
+				if _claims.get(pin,0.)>now:continue
+				var cost:=d*.32+p.distance_squared_to(focus)
+				if cost>=best:continue
+				if checks>=5:break
+				checks+=1
+				var grade:int=sample.call(at,p,threat,false)
+				if grade<=0:continue
+				# A high screen is ideal during an incoming barrage. During
+				# a bound prefer a low parapet that allows a return shot.
+				if (grade==2)!=escape:cost+=22.
+				if cost<best:
+					best=cost
+					selected=p
+					token=pin
+		if selected!=Vector3.INF:_claims[token]=now+4.1
+		return selected
+
+func use_cover(now:float,id:int,pos:Vector3,sites:Array,places:Shelters,sample:Callable):
+	if now<_next_cover or not alert(now):return
+	if phase not in ["evade","cover","hold","bound","flank","advance"]:return
+	if phase=="evade" and refuge:return
+	if phase in ["bound","flank"] and until-now<1.2:return
+	if phase=="cover" and _paired and id%3!=0 and stress(now)<.45:return
+	_next_cover=now+2.55+float(id%7)*.18
+	var fleeing:=phase=="evade" or stress(now)>.75
+	# Check whether the current position already offers protection.
+	if phase in ["cover","hold"] and sample.call(pos,pos,point,false)>0:
+		refuge=true
+		return
+	var p:=places.find(now,id,pos,point,goal,sites,sample,fleeing)
+	if p==Vector3.INF:return
+	goal=p
+	refuge=true
+	if phase not in ["bound","flank","evade"]:phase="shelter"
+	until=now+clampf(pos.distance_to(p)/4.1+.55,1.1,3.9)
+	_next_cover=until+1.0
+
+func pinned(now:float)->bool:
+	return now<_pin_until and (not alert(now) or phase!="evade" or not refuge)
+
+func settle(now:float,moving:bool):
+	# An incoming burst can force a drop even without a target report.
+	# Once a dash has started the section reaches its cover before firing.
+	if now<_pin_until and not moving:
+		stance=DOWN
+	elif not moving and alert(now):
+		stance=KNEEL
+	else:
+		stance=UP
+
+func volume()->AABB:
+	var length:=1.95 if stance==DOWN else .82
+	return AABB(Vector3(-.41,-.1,-length*.5),Vector3(.82,HEIGHT[stance],length))
+
+func spread(pos:Vector3,goal_at:Vector3)->Vector3:
+	if _spread==Vector3.ZERO:return goal_at
+	var delta:=goal_at-pos
+	var distance:=delta.length()
+	if distance<.2:return goal_at
+	var fwd:=delta/distance
+	var lateral:=_spread-fwd*_spread.dot(fwd)
+	return pos+(fwd+lateral*.43).normalized()*distance
+
+# Sample a short fragment path from just above the impact, before any
+# crater is excavated. The source must not self-occlude on the soil.
+static func blast_scale(terrain,works,origin:Vector3,foot:Vector3,pose:int,server:bool)->float:
+	var source:=origin+Vector3.UP*.12
+	var delta:=foot-source
+	var dist:=Vector2(delta.x,delta.z).length()
+	var top:Vector3=foot+Vector3.UP*(HEIGHT[pose]-.18)
+	var chest:Vector3=foot+Vector3.UP*CENTER[pose]
+	var scale:=1.0
+	if dist>1.0:
+		var covered:bool=not works.first(source,top,.0,true).is_empty() if server else not works.trace(source,top).is_empty()
+		var partial:bool=covered or (not works.first(source,chest,.0,true).is_empty() if server else not works.trace(source,chest).is_empty())
+		# A narrow lip or a shell hole can hide the torso even when the
+		# head is above the crest. Ignore the last few cm at the target.
+		if not covered:
+			var steps:=clampi(ceili(dist/1.3),3,17)
+			for i in range(1,steps):
+				var t:=float(i)/steps
+				var p:=source.lerp(top,t)
+				var y:float=terrain.height_at(p)
+				if y>p.y+.035:
+					covered=true
+					break
+				if y>lerpf(source.y,chest.y,t)+.035:partial=true
+		if covered:scale=.022
+		elif partial:scale=.10
+	if pose!=UP:
+		# Proximity still matters at the centre of an unscreened blast.
+		scale*=lerpf(1.,.18 if pose==DOWN else .59,smoothstep(.9,4.5,dist))
+	return scale
 
 # Orders belong to the strategic layer. A fire team only exchanges the
 # last observed point, never a target reference or permission to fire.
@@ -39,6 +201,7 @@ static func coordinate(now:float,roster:Array,sandbox:bool,driver=null):
 		elif u.dead or u==driver or u.kind not in ["rifle","tank"]:continue
 		var c=u.encounter
 		c._paired=false
+		c._spread=Vector3.ZERO
 		c._other_armor=false
 		c._partners=0
 		c._cover_ready=0
@@ -116,6 +279,19 @@ static func _organize(now:float,squad:Array,sandbox:bool):
 	for u in feet:
 		var c=u.encounter
 		c._paired=feet.size()>1
+		# Local separation is computed at the section cadence, never as
+		# an all-army pairwise pass. Stagger the front as well as the files.
+		for peer in feet:
+			if peer==u:continue
+			var gap:Vector3=u.pos-peer.pos
+			gap.y=0
+			var d2:=gap.length_squared()
+			if d2>=24.0:continue
+			if d2<.01:
+				var number:int=u.index if sandbox else u.serial
+				gap=Vector3(cos(number*2.4),0,sin(number*2.4))
+			c._spread+=gap.normalized()*(1.0-minf(1.,sqrt(d2)*.2))
+		c._spread=c._spread.limit_length(1.0)
 		c._flanker=(assigned[c.slot]%2==0)
 		assigned[c.slot]+=1
 		if c._lane==0 and scout!=null:
@@ -144,6 +320,7 @@ func alert(now:float)->bool:
 func incoming(now:float,amount:float):
 	pressure=minf(2.0,stress(now)+amount)
 	_last_hit=now
+	if pressure>=.79:_pin_until=maxf(_pin_until,now+1.15+minf(1.0,pressure*.52))
 
 func stress(now:float)->float:
 	return maxf(0.0,pressure-0.32*(now-_last_hit))
@@ -297,7 +474,7 @@ func _maneuver(now:float,id:int,pos:Vector3,order:Vector3,armor:bool,ready:float
 			var dx:float=(step if wide else 3.2)*lane
 			if choice==1:dx=-dx*0.67
 			if choice==2:dx=0.0
-			var step_pos:=pos+side*dx+push*(6.6 if absf(dx)>5 else 11.5)
+			var step_pos:=pos+side*dx+push*((6.6 if absf(dx)>5 else 11.5)+float(id%5-2)*.87)+_spread*2.3
 			if guard and step_pos.distance_squared_to(_contact_origin)>22*22:step_pos=pos.move_toward(order,6.0)
 			if step_pos.distance_squared_to(order)>pos.distance_squared_to(order)+480.0 and not guard:continue
 			var grade:int=sample.call(pos,step_pos,point,false)
@@ -305,7 +482,7 @@ func _maneuver(now:float,id:int,pos:Vector3,order:Vector3,armor:bool,ready:float
 				best=step_pos
 				score=grade
 				mode="flank" if absf((best-pos).dot(side))>5 else "bound"
-			if grade>=0:break
+			if grade>0:break
 		if score<0:best=pos.move_toward(order,6.0)
 		_move_to(now,mode,best,clampf(BOUND-fmod(now,BOUND),0.25,3.65))
 		return

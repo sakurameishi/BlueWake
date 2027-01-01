@@ -318,4 +318,52 @@ static func fortifications(code:String)->Array:
 				valid=false
 				break
 		if valid:a.append([row[0],p,row[3]])
+	_field_cover(a,tracks)
 	return a
+
+# Short, staggered entrenchments in the low fields and behind the railway.
+# Stone walls belong on the village side of the heights. Leave the drains,
+# roads, troop assembly areas and the passage through the saddle open.
+static func _field_cover(items:Array,tracks:Array):
+	var roads_n:=roads("seelow")
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=19450416
+	for line:PackedVector2Array in tracks:
+		var dist:=rng.randf_range(22,42)
+		var bank:=1.
+		for j in range(1,line.size()):
+			var axis:=line[j-1].direction_to(line[j])
+			var len_m:=line[j-1].distance_to(line[j])
+			while dist<len_m:
+				var at:=line[j-1]+axis*dist
+				dist+=rng.randf_range(35,58)
+				bank=-bank
+				var forward:=axis.rotated(rng.randf_range(-.38,.38))*(1 if rng.randf()<.55 else -1)
+				var low:=at.x>0
+				for attempt in 4:
+					var kind:="sandbags"
+					if attempt==0 and rng.randf()<.47:kind="trench" if low else "barricade"
+					var r:=15.7 if kind=="trench" else 4.1
+					var lateral:=axis.orthogonal()*bank*(1 if attempt<2 else -1)
+					var p:=at+lateral*(r+rng.randf_range(9.5,16.2))+axis*rng.randf_range(-6,6)
+					if not _field_safe(items,p,r,forward,tracks,roads_n):continue
+					items.append([kind,p,atan2(-forward.x,-forward.y)])
+					if r<5 and rng.randf()<.46:
+						var q:=p+lateral*9.-forward*7.
+						if _field_safe(items,q,4.1,-lateral,tracks,roads_n):
+							items.append(["sandbags",q,atan2(lateral.x,lateral.y)])
+					break
+			dist-=len_m
+
+static func _field_safe(items:Array,p:Vector2,r:float,face:Vector2,tracks:Array,roads_n:Array)->bool:
+	if not _safe("seelow",p,r) or not _clear(p,tracks,r+9.) or not _clear(p,roads_n,r+6.):return false
+	for pair in DRAINS:
+		if Geometry2D.get_closest_point_to_segment(p,pair[0],pair[1]).distance_squared_to(p)<(r+4.)*(r+4.):return false
+	for item in items:
+		var gap:float=r+{"farm":8.6,"trench":15.7,"bunker":8.6,"post":13.4,"revetment":9.2}.get(item[0],4.5)
+		if p.distance_squared_to(item[1])<gap*gap:return false
+	var h:=height_at("seelow",p.x,p.y)
+	for sign_ in [-1.,1.]:
+		var end:Vector2=p+face.orthogonal()*sign_*r*.93
+		if absf(height_at("seelow",end.x,end.y)-h)>.58:return false
+	return true

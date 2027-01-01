@@ -61,7 +61,8 @@ func point(x:float,z:float)->Vector3:
 	p.y=maxf(0,terrain.height_at(p))
 	return p
 
-func apply(data:Array):
+var _poses:=""
+func apply(data:Array,postures:=""):
 	if data.is_empty() or terrain==null:return
 	for i in 9:
 		owners[i]=int(data[0][i])>>7
@@ -72,8 +73,9 @@ func apply(data:Array):
 	for i in range(maxi(0,_event_id-int(data[3])+logs.size()),logs.size()):_blast(int(logs[i]))
 	_event_id=int(data[3])
 	var changed:bool=_last!=data[1]
-	if changed or terrain_changed:
-		_update_units(data[1],terrain_changed,changed)
+	if changed or terrain_changed or postures!=_poses:
+		_update_units(data[1],terrain_changed,changed,postures)
+		_poses=postures
 		_last=data[1]
 	if _last_guns!=data[8]:
 		_apply_ai_guns(data[8])
@@ -95,7 +97,9 @@ func _blast(encoded:int):
 		return
 	var p:=Ground._point(encoded)
 	p.y=((encoded>>35)&2047)*0.125
-	var broken:int=forts.blast(p,Ground.BLAST[k],Ground.FORCE[k])
+	# Rifle / gun events are sent only when the server has destroyed
+	# the contact. Open that segment, not the rest of the parapet.
+	var broken:int=forts.blast(p,.83,2.1) if k==0 else forts.blast(p,Ground.BLAST[k],Ground.FORCE[k])
 	if (encoded>>46)&1:
 		var pit:Vector2=Ground.PIT[k]
 		terrain.crater(p,pit.x,pit.y)
@@ -103,7 +107,7 @@ func _blast(encoded:int):
 		g.fx.earth_hit(p,Ground.BLAST[k]*0.48,code=="iwo")
 		if broken>0:g.fx.smoke(p,4.2,true)
 
-func _update_units(rows:Array,terrain_changed:=false,changed:=true):
+func _update_units(rows:Array,terrain_changed:=false,changed:=true,postures:=""):
 	strength=[[0,0,0],[0,0,0]]
 	while units.size()>rows.size():
 		units.pop_back().model.queue_free()
@@ -121,7 +125,8 @@ func _update_units(rows:Array,terrain_changed:=false,changed:=true):
 		# Fixed roster indices let ongoing interpolation keep its destination
 		# across snapshots. A crater or a repaired runway invalidates height
 		# and slope even if no packed coordinates have changed.
-		if not terrain_changed and not flash and i<_last.size() and int(_last[i])==bits:continue
+		var posture:=postures.unicode_at(i)-48 if kind==0 and i<postures.length() else 0
+		if not terrain_changed and not flash and i<_last.size() and int(_last[i])==bits and units[i].encounter.stance==posture:continue
 		var mg:=bool((bits>>48)&1)
 		var aboard:=bool((bits>>49)&1)
 		var p:=Ground._point(bits)
@@ -155,6 +160,9 @@ func _update_units(rows:Array,terrain_changed:=false,changed:=true):
 		# The host now keeps infantry facing the threat between bursts.
 		# Pose a new shot before creating the tracer, including after a
 		# dropped packet that left the model facing down the old road.
+		if k=="rifle":
+			u.encounter.stance=posture
+			u.stance()
 		if k=="rifle" and flash:
 			u.heading=aim
 			u.model.rotation.y=-aim

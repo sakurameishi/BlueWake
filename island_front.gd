@@ -237,6 +237,8 @@ func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
 	if not l.trace(p+Vector3.UP*0.43,enemy,0.0,false).is_empty():return 1
 	return 0
 
+var _protection=preload("res://ground_contact.gd").Shelters.new()
+
 func drive(u,d:float):
 	var i:int=u.post
 	if i<0:return
@@ -282,11 +284,18 @@ func drive(u,d:float):
 		if l.east:guarding=not traveling and l.front.guarding(u,i)
 		c.decide(l.clock,u.serial,u.pos,target,tank,u.reload,acquired,_shelter,guarding,tank and u.spec.aa)
 		if active:
+			if not tank:c.use_cover(l.clock,u.serial,u.pos,l.forts.sites,_protection,_shelter)
 			if c.holding(u.pos):
 				u.vel=Vector3.ZERO
 				return
 			target=c.goal
 			target.y=u.pos.y
+	if not tank:
+		if c.pinned(l.clock):
+			u.vel=Vector3.ZERO
+			return
+		if not active and traveling and target.distance_squared_to(u.pos)>12.*12.:
+			target=c.spread(u.pos,target)
 	var distance:float=target.distance_squared_to(u.pos)
 	var stop_sq:=1.6 if active else 81.0
 	if l.east and traveling:stop_sq=3.0

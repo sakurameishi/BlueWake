@@ -49,6 +49,13 @@ var gun:Node3D
 var muzzle:Node3D
 var _left:Node3D
 var _right:Node3D
+var _shin_l:Node3D
+var _shin_r:Node3D
+var _jacket:Node3D
+var _face:Node3D
+var _silhouette:Node3D
+var _rest_tip:Vector3
+var _last_stance:=0
 var _volume:AABB
 var auxiliaries
 var mg_mount:Node3D
@@ -102,8 +109,37 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		muzzle=mg_tip if mg else model.get_node("Muzzle")
 		_left=model.get_node("LegL")
 		_right=model.get_node("LegR")
+		_shin_l=_left.get_node("Calf")
+		_shin_r=_right.get_node("Calf")
+		_face=mg_mount if mg else model.get_node("Body")
+		_jacket=model.get_node("Jacket")
+		_silhouette=model.get_node("Distant")
+		_rest_tip=muzzle.position
+
+# Leg and knee joints are independent. Rotate the jacket around the
+# hips, but keep the eyes, arms and weapon aligned with the firing lane.
+func stance():
+	var mode:int=encounter.stance
+	if mode==_last_stance:return
+	_last_stance=mode
+	var prone:=mode==2
+	var low:=mode==1
+	var hips:=Vector3(0,.16,.20) if prone else (Vector3(0,.50,.07) if low else Vector3(0,.92,0))
+	var turn:=Basis(Vector3.RIGHT,-1.27 if prone else (-.22 if low else 0.0))
+	_jacket.transform=Transform3D(turn,hips-turn*Vector3.UP*.92)
+	var offset:=_jacket.transform*Vector3.UP*1.39-Vector3.UP*1.39
+	_face.position=offset
+	if mg_mount==null:muzzle.position=_rest_tip+offset
+	_left.position=hips-Vector3.RIGHT*.1
+	_right.position=hips+Vector3.RIGHT*.1
+	_left.rotation=Vector3(-1.49,0,-.17) if prone else (Vector3(1.39,0,-.15) if low else Vector3.ZERO)
+	_right.rotation=Vector3(-1.50,0,.21) if prone else (Vector3(-.20,0,.17) if low else Vector3.ZERO)
+	_shin_l.rotation.x=-.14 if prone else (-1.48 if low else 0.)
+	_shin_r.rotation.x=-.16 if prone else (-1.27 if low else 0.)
+	_silhouette.transform=Transform3D(Basis(Vector3.RIGHT,-1.49),Vector3(0,.22,.86)) if prone else Transform3D(Basis().scaled(Vector3(1,.74,1)) if low else Basis.IDENTITY,Vector3.ZERO)
 
 func aim_point()->Vector3:
+	if kind=="rifle":return pos+Vector3.UP*encounter.CENTER[encounter.stance]
 	if piece!=null:return pos+model.basis.y*1.15
 	if armor!=null:return pos+model.basis.y*spec.size.y*0.49
 	return pos+Vector3.UP*SIZE[kind].y*0.55
@@ -116,7 +152,8 @@ func contact(a:Vector3,b:Vector3,pad:float)->Variant:
 	elif piece!=null:
 		hit=piece.contact(self,inv*(a-pos),inv*(b-pos),pad)
 	else:
-		hit=_volume.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
+		var shape:AABB=encounter.volume() if kind=="rifle" and encounter.stance else _volume
+		hit=shape.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
 	if kind=="tank" and mg_ready():
 		var frame:=mg_frame()*mg_gun.transform
 		var to_gun:=frame.affine_inverse()
@@ -212,10 +249,14 @@ func pose(terrain,d:float):
 			_models.animate_vehicle(model,_track_travel.x,_track_travel.y,recoil,armor.parts.left<=0,armor.parts.right<=0)
 			recoil=move_toward(recoil,0,4.8*d)
 	elif kind=="rifle":
-		gait+=d*vel.length()*3.77
-		var step_size:=sin(gait)*minf(vel.length()*0.22,0.62)
-		_left.rotation.x=step_size
-		_right.rotation.x=-step_size
+		stance()
+		if encounter.stance==0:
+			gait+=d*vel.length()*3.77
+			var step_size:=sin(gait)*minf(vel.length()*0.22,0.62)
+			_left.rotation.x=step_size
+			_right.rotation.x=-step_size
+			_shin_l.rotation.x=minf(0.,-step_size*.64)
+			_shin_r.rotation.x=minf(0.,step_size*.64)
 	model.transform=Transform3D(basis,pos)
 
 # The existing map and AI read these two flags for mobility and firepower.
@@ -256,6 +297,8 @@ func destroy(models)->bool:
 	vel=Vector3.ZERO
 	target=null
 	if kind=="rifle":
+		encounter.stance=0
+		stance()
 		model.rotation.x=PI*0.49
 		model.position.y+=0.19
 	else:

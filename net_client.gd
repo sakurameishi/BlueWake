@@ -317,8 +317,10 @@ func _receive(data:Dictionary):
 	lag=0
 	g.seconds=data.time*0.001
 	if ground!=null:
-		ground.apply(data.ground)
+		ground.apply(data.ground,data.get("poses",""))
 		ground.apply_drivers(data.planes)
+		for spot in data.get("dust",[]):
+			g.fx.earth_hit(Wire.vec(spot),.62,ground.code=="iwo",false)
 		reports.mask=int(data.get("contacts",0)) if data.winner<0 else 0
 	for i in ships.size():
 		var s=ships[i]

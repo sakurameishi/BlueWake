@@ -3,6 +3,8 @@ extends SceneTree
 const Link=preload("res://net_link.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Game=preload("res://game.gd")
+const Wire=preload("res://net_protocol.gd")
+const WINDOW_MS:=24500
 var failures:=0
 var checks:=0
 var addr:="127.0.0.1:"+OS.get_environment("BLUEWAKE_PORT")
@@ -37,6 +39,14 @@ func matches_scene(ground,rows:Array,plan:Dictionary)->bool:
 				if kind==1 and u.vehicle!=Plan.vehicle(plan,team,n):return false
 				index+=1
 	return index==rows.size()
+
+func valid_poses(frame:Dictionary)->bool:
+	var poses=frame.get("poses")
+	if not poses is String or poses.length()!=frame.ground[1].size():return false
+	for i in poses.length():
+		var code:int=poses.unicode_at(i)
+		if code<48 or code>50:return false
+	return true
 
 func run():
 	var plan:=Plan.defaults()
@@ -87,7 +97,13 @@ func run():
 	var bomber_seen:=false
 	var points:=[]
 	var last:={}
-	until=Time.get_ticks_msec()+24500
+	# Bound room setup separately. Building the island on a cold client
+	# must not consume the flight and live-fire observation interval.
+	var requested:=Time.get_ticks_msec()
+	var ready_at:=-1
+	var pose_tick:=-1
+	var matching_poses:=true
+	until=requested+WINDOW_MS
 	while Time.get_ticks_msec()<until:
 		await process_frame
 		client.poll()
@@ -110,6 +126,10 @@ func run():
 		if not host.frames.is_empty():
 			last=host.frames.pop_back()
 			host.events.clear()
+			if ready_at<0 and client.link.slot>0 and host.slot>0 and client.ground!=null:
+				ready_at=Time.get_ticks_msec()
+				if ready_at>=until:break
+				until=ready_at+WINDOW_MS
 			var pilot=last.planes[host.slot-1]
 			if pilot.role=="select":
 				host.send([0,0,pilot.gen,4])
@@ -132,11 +152,18 @@ func run():
 					saw_runway=true
 					if row.z>1400 and i not in points:points.append(i)
 				if row.s=="air" and i in points and row.g<20:climbed=true
+		if not last.is_empty() and last.tick==client.state.tick and int(last.tick)!=pose_tick:
+			pose_tick=int(last.tick)
+			if not valid_poses(last) or not valid_poses(client.state) or last.poses!=client.state.poses:
+				matching_poses=false
 		if not synchronized and not last.is_empty() and last.tick==client.state.tick:
 			matched_tick=int(last.tick)
 			synchronized=last.plan==client.state.plan and last.ground==client.state.ground
 			check(synchronized,"host and guest see the same ground snapshot at tick %d"%matched_tick)
 			check(matches_scene(client.ground,last.ground[1],plan),"all 528 slots including high IDs have the correct team, class and vehicle in the client scene")
+			var legacy:=last.duplicate()
+			legacy.erase("poses")
+			check(Wire.valid_world(legacy,matched_tick,"sandbox"),"legacy protocol 6 snapshots without stances are still accepted")
 		if g.f.state=="deck":
 			saw_deck=true
 			g.f.brakes=false
@@ -149,6 +176,7 @@ func run():
 		g.ui.queue_redraw()
 		client.roster=climbed
 		if climbed and fired and released and synchronized and observed_fire and last.time>13500:break
+	check(ready_at>=requested and ready_at-requested<WINDOW_MS,"both players synchronized within setup deadline")
 	check(client.active and client.link.slot==1 and host.slot==5,"requested sides respected")
 	check(duplicate.reason.contains("已开设"),"room locked while occupied")
 	check(opened_bay and saw_deck and flew and fired,"host selects aircraft, takes off and guest sees firing")
@@ -156,12 +184,14 @@ func run():
 	check(observed_driver and observed_fire,"host sees invited driver, AA ammunition and shots")
 	check(saw_runway and climbed,"guest sees wheels on runway then climb")
 	check(synchronized and client.plan==plan,"guest shares host plan and ground battle")
+	check(pose_tick>=0 and matching_poses,"matching ticks carry identical 0/1/2 stances for every roster slot")
 	if not last.is_empty():
 		check(last.ships.size()==11 and last.planes.size()==16,"custom force counts")
 		check(last.ground[1].size()==528,"500 riflemen plus 14 vehicles and 14 fixed guns synchronized")
 		check(Plan.unpack(last.plan)==plan,"map and assignments preserved")
 		print("SANDBOX ROOM tick=",last.tick," frame=",JSON.stringify(last).length()," deployment=",points,
-			" matched=",matched_tick," units=",last.ground[1].size())
+			" matched=",matched_tick," units=",last.ground[1].size()," poses=",last.get("poses","").length(),
+			" setup_ms=",ready_at-requested," play_ms=",Time.get_ticks_msec()-ready_at)
 	else:check(false,"no room frame")
 	host.close()
 	duplicate.close()

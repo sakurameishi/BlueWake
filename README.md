@@ -4,9 +4,17 @@
 
 ## 下载与试玩
 
-[Windows 测试包 v0.24.1-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.24.1-test.1) 对应文件为 `BlueWake-0.24.1-test.1-windows-x64.zip`。完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+[Windows 测试包 v0.25.0-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.25.0-test.1) 对应文件为 `BlueWake-0.25.0-test.1-windows-x64.zip`。完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
 
-常规联机与联网沙盒沿用 **协议 6**。Windows v0.24.1-test.1 配套使用 [v0.24.1-test.1 Linux 服务端](https://github.com/sakurameishi/BlueWake/releases/tag/v0.24.1-test.1) 中的 `BlueWake-0.24.1-test.1-linux-amd64.zip`。旧版协议 6 服务端仍沿用旧射速和补给规则。联机使用新功能请更新两端。[历史版本](https://github.com/sakurameishi/BlueWake/releases)可单独下载。
+常规联机与联网沙盒沿用 **协议 6**。Windows v0.25.0-test.1 配套使用 [v0.25.0-test.1 Linux 服务端](https://github.com/sakurameishi/BlueWake/releases/tag/v0.25.0-test.1) 中的 `BlueWake-0.25.0-test.1-linux-amd64.zip`。联机体验全部陆战改动，请将客户端和服务端都升级到这一版。混用旧版时，步兵姿态、掩体显示和战斗判定可能不一致。[历史版本](https://github.com/sakurameishi/BlueWake/releases)可单独下载。
+
+## v0.25.0-test.1　步兵掩护与战车瞄具
+
+- **适用范围**　所有有步兵的战斗均覆盖攻守双方，包括硫磺岛、冲绳、泽洛高地和柏林四张战役地图，以及两岛单人和联网地面沙盒。
+- **步兵接敌**　小组拉开间距，一组停下掩护，另一组短距离推进或从侧翼接近，随后轮换。停步接敌时步兵会蹲下，受到压制时会卧倒。
+- **掩体与爆炸**　道路和据点周围增加了分段工事。墙体、沙袋、壕沟和弹坑边缘挡住爆点时，能减少破片伤害。掩体被打穿后，缺口会重新暴露。直接命中和开阔地近爆仍很危险。
+- **车载机枪**　开镜按 **G** 换枪，同向且射界允许时，新枪位会朝原瞄点转动一次。后向机枪保留自己的射界。修复了从同轴机枪切到低位车首枪时的过近落弹、短点射漏发、炮管遮镜和曳光过粗问题。若切枪前已按住扳机，松开后再按。留意枪口受阻提示和前方友军，枪口到目标之间的实物仍会挡弹。
+- **选关**　战役名称和日期分栏显示。四关的列表和简报展示本阵营战车，背景随滩头、阵地和街区切换。首页保留航母甲板。
 
 ## v0.24.1-test.1　四联装供弹与战车整备站
 
@@ -29,7 +37,7 @@
 
 ## [v0.23.0-test.1](https://github.com/sakurameishi/BlueWake/releases/tag/v0.23.0-test.1)　苏德东线陆战
 
-进入 **出击 → 东线陆战**，选择「泽洛高地」或「柏林 · 国会大厦」。在简报中点击阵营或按 **P** 切换苏军进攻、德军防御，再点「出击」。载具页默认选中中型坦克。想飞行就选飞机一行，用 **← / →** 切换机型。按 **Enter** 确认。两张地图都能从任一方开局，战绩分开保存。
+进入 **出击 → 东线陆战**，选择「泽洛高地」或「柏林 · 国会大厦」。在简报中点击阵营或按 **P** 切换苏军进攻、德军防御，再点「选择载具」。载具页默认选中中型坦克。想飞行就选飞机一行，用 **← / →** 切换机型。按 **Enter** 确认。两张地图都能从任一方开局，战绩分开保存。
 
 | 战场 | 苏军获胜条件 | 地图与路线 |
 | --- | --- | --- |
@@ -138,7 +146,7 @@
 
 沙盒和原七项单人任务开局时双方空中均无战机。AI 依次从甲板或跑道滑跑、抬头、爬升。守方优先用己方机场，攻方可从母舰出动，夺下机场后也能使用跑道。
 
-**和朋友玩沙盒**　开服者使用 v0.24.1-test.1 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 6。
+**和朋友玩沙盒**　开服者使用 v0.25.0-test.1 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 6。
 
 ## v0.16.0-test.1 机库菜单
 
@@ -233,7 +241,7 @@
 
 常规联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**　从 [v0.24.1-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.24.1-test.1) 下载 `BlueWake-0.24.1-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**　从 [v0.25.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.25.0-test.1) 下载 `BlueWake-0.25.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## 历史更新 · v0.7.0-test.1 空地协同与航母轮换
 
@@ -422,7 +430,7 @@ python tools/test_network.py --godot $godot --script net_vehicles
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.24.1-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.25.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、battle.ini、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

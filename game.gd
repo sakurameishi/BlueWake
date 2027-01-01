@@ -450,6 +450,7 @@ func ship_down(ship):
 
 func open_chart():
 	if mode!="flying" or practice: return
+	if armor!=null:armor.show_barrel()
 	approach.clear_confirmation()
 	pilot.close_aim()
 	pilot.cursor=0

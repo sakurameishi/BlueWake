@@ -89,6 +89,7 @@ func advance(d:float,locked:bool):
 		_ray_time=0.1
 		observe()
 	if locked or u.dead:
+		_clear_fire()
 		_throttle=0
 		turn=0
 		_main=false
@@ -108,11 +109,9 @@ func advance(d:float,locked:bool):
 	if absf(turn)<=0.15:turn=0
 	_brake=keys.down("brake_track",j)
 	_repair=keys.down("fix",j)
-	var trigger:bool=keys.down("trigger",j)
-	var coax:bool=keys.down("coax",j) and not guns.stations.is_empty()
-	if g.guns_safe:
-		g.guns_safe=trigger or coax
-		return
+	var fire:=_fire_input(j)
+	var trigger:=bool(fire&PRIMARY)
+	var coax:=bool(fire&AUXILIARY)
 	if gun_mode==0 and trigger and store[shell]<(4 if u.vehicle=="m16" else 1):message("弹药用尽  /  在己方补给区停车补弹")
 	_main=_main or trigger
 	_coax=_coax or coax

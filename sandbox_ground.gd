@@ -26,19 +26,51 @@ const SIZE:=[Vector3(0.86,1.88,0.86),Vector3(3.05,2.77,6.12),Vector3(3.88,2.63,3
 class Works:
 	var sites:=[]
 	var cells:={}
-	const SPACE:=96.0
+	# A 48 m tile bounds the cost of short infantry sight lines while
+	# keeping the full footprint of long-range obstacles in the index.
+	const SPACE:=48.0
+	const EMPTY:=[]
 	const DIMENSIONS:={"house":Vector3(10,5,9),"bunker":Vector3(12,3,8),"tower":Vector3(5,10,5),
-		"wall":Vector3(10,2,0.6),"sandbags":Vector3(6,1,1.2),"hangar":Vector3(30,11,28),
+		"wall":Vector3(12,1.77,1),"hangar":Vector3(30,11,28),
 		"revetment":Vector3(12,1.3,4),"stores":Vector3(4,2,4),"fuel":Vector3(12,6,10),
 		"post":Vector3(6,4,6),"cave":Vector3(12,3,6),"obstacle":Vector3(2,1.4,2),
 		"airframe":Vector3(10,3.5,9),"shed":Vector3(9,4,8),"tree":Vector3(1,6,1)}
+	# Match the five individual sack arcs and the earthwork cross-section
+	# used by fortifications.gd. The trench centre stays open, including
+	# below its small splinter roof. Losing a section leaves its neighbours.
 	func place(k:String,p:Vector3,yaw:float)->Dictionary:
-		if not DIMENSIONS.has(k):return {"pos":p}
-		var size:Vector3=DIMENSIONS[k]
-		var shape:=AABB(Vector3(-size.x/2,0,-size.z/2),size)
 		var frame:=Transform3D(Basis(Vector3.UP,yaw),p)
-		var site:={"pos":p,"frame":frame,"inv":frame.inverse(),"shape":shape,"bounds":frame*shape,
-			"health":1.7 if k in ["bunker","cave"] else 0.7}
+		if k=="wall":
+			var centre:Dictionary
+			for i in 6:
+				var panel:=_register(k,frame.translated_local(Vector3(i*2-5,0,0)),Vector3(2.01,1.77,1.),.58)
+				if i==3:centre=panel
+			return centre
+		if k=="trench":
+			for j in range(-2,3):
+				var facing:=Basis(Vector3.UP,float(j%2)*.39)
+				var offset:=Vector3(5.78*j,0,0 if j%2==0 else 1.05*signi(j))
+				for side in [-1.,1.]:
+					var at:Vector3=offset+facing.z*side*1.91
+					var bank:=Transform3D(facing,at-Vector3.UP*.42)
+					_register(k,frame*bank,Vector3(6.16,1.70 if side<0 else 1.27,1.82),.79)
+			return _register(k,frame.translated_local(Vector3.UP*1.05),Vector3(4.51,.34,3.18),.41)
+		if k=="sandbags":
+			var middle:Dictionary
+			for bay in range(-2,3):
+				var x:=bay*1.57
+				var rotation:=-atan(.168*x)
+				var arc:=Transform3D(Basis(Vector3.UP,rotation),Vector3(x,-.07,x*x*.084))
+				var item:=_register(k,frame*arc,Vector3(1.62/cos(rotation),1.08,.69),.57)
+				if bay==0:middle=item
+			return middle
+		if not DIMENSIONS.has(k):return {"pos":p}
+		return _register(k,frame,DIMENSIONS[k],1.7 if k in ["bunker","cave"] else 0.7)
+
+	func _register(k:String,frame:Transform3D,size:Vector3,hp:float)->Dictionary:
+		var shape:=AABB(Vector3(-size.x/2,0,-size.z/2),size)
+		var site:={"kind":k,"id":sites.size(),"pos":frame.origin,"frame":frame,"inv":frame.inverse(),
+			"shape":shape,"bounds":frame*shape,"health":hp}
 		sites.append(site)
 		var rect:AABB=site.bounds.grow(4.0)
 		for x in range(floori(rect.position.x/SPACE),floori(rect.end.x/SPACE)+1):
@@ -48,8 +80,17 @@ class Works:
 				cells[key].append(site)
 		return site
 
+	# Overlapping cell margins must not multiply explosion damage.
+	func blast_sites(p:Vector3,radius:float)->Array:
+		var found:={}
+		for x in range(floori((p.x-radius)/SPACE),floori((p.x+radius)/SPACE)+1):
+			for z in range(floori((p.z-radius)/SPACE),floori((p.z+radius)/SPACE)+1):
+				for site in cells.get(Vector2i(x,z),EMPTY):
+					if site.health>0:found[site.id]=site
+		return found.values()
+
 	func at(p:Vector3)->Array:
-		return cells.get(Vector2i(floori(p.x/SPACE),floori(p.z/SPACE)),[])
+		return cells.get(Vector2i(floori(p.x/SPACE),floori(p.z/SPACE)),EMPTY)
 
 	func blocked(p:Vector3,r:float)->bool:
 		for site in at(p):
@@ -64,7 +105,7 @@ class Works:
 		var span:=AABB(a,Vector3.ZERO).expand(b).grow(1.5*pad+0.02)
 		for x in range(floori(minf(a.x,b.x)/SPACE),floori(maxf(a.x,b.x)/SPACE)+1):
 			for z in range(floori(minf(a.z,b.z)/SPACE),floori(maxf(a.z,b.z)/SPACE)+1):
-				for site in cells.get(Vector2i(x,z),[]):
+				for site in cells.get(Vector2i(x,z),EMPTY):
 					if site.health<=0 or not span.intersects(site.bounds):continue
 					var shape:AABB=site.shape
 					if pad>0.0:shape=shape.grow(pad)
@@ -144,6 +185,7 @@ var _cells:={}
 var _sweep_cells:=[{},{}]
 const CLOSE_CELL:=28.0
 var _events:=[]
+var dust:Array[Vector3]=[]
 var _event_id:=0
 var _shots:=[]
 var _shot_id:=0
@@ -152,6 +194,7 @@ var _depots:=[Vector3.INF,Vector3.INF]
 var _changed:=true
 var _snapshot:=[]
 var _packed_units:=PackedByteArray()
+var stances:=""
 
 func _init(settings:Dictionary):
 	plan=settings
@@ -588,6 +631,8 @@ func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
 	if not _visible(p+Vector3.UP*0.43,enemy):return 1
 	return 0
 
+var _protection:=Contact.Shelters.new()
+
 func _move(u:Unit,dt:float):
 	var dst:=u.anchor
 	if u.leg>0:
@@ -630,11 +675,15 @@ func _move(u:Unit,dt:float):
 				c.until=elapsed+STEP
 		if c.phase!="march":
 			if not tank:
+				c.use_cover(elapsed,u.index,u.pos,forts.sites,_protection,_shelter)
 				var threat:=c.point-u.pos
 				u.aim=atan2(threat.x,-threat.z)
 				u.heading=rotate_toward(u.heading,u.aim,dt*4.7)
 			if c.holding(u.pos):return
 			dst=c.goal
+	if not tank:
+		if c.pinned(elapsed):return
+		if not active and u.leg>0:dst=c.spread(u.pos,dst)
 	var dir:=dst-u.pos
 	dir.y=0
 	if dir.length_squared()<(1.6 if active else 4.0):return
@@ -744,7 +793,7 @@ func _visible(a:Vector3,b:Vector3,air:=false)->bool:
 	return forts.first(a,b,0.0,true).is_empty()
 
 func _eye(u:Unit)->Vector3:
-	return u.pos+Vector3.UP*(u.spec.turret_y*0.73 if u.kind==1 else (1.02 if u.kind==0 else 1.6))
+	return u.pos+Vector3.UP*(u.spec.turret_y*0.73 if u.kind==1 else (Contact.CENTER[u.encounter.stance] if u.kind==0 else 1.6))
 
 func _contact(index:int)->Unit:
 	if index<0:return null
@@ -755,7 +804,7 @@ func _contact(index:int)->Unit:
 # a rotating window, so a row of bunkers cannot permanently hide a flank.
 func _scan(u:Unit):
 	var tank:=u.kind==1
-	var origin:Vector3=u.motor.origin(u) if tank else u.pos+Vector3.UP*1.5
+	var origin:Vector3=u.motor.origin(u) if tank else u.pos+Vector3.UP*Contact.EYE[u.encounter.stance]
 	var reach:=590.0 if tank else 212.0
 	var options:Array[Vector2]=[]
 	var nearest:=Vector2(INF,INF)
@@ -820,7 +869,7 @@ func _lane_clear(u:Unit,a:Vector3,b:Vector3)->bool:
 		var along:=(v.pos-a).dot(line)/length_sq
 		if along<=0 or along>=1:continue
 		var offset:=a+line*along-v.pos
-		if offset.y<0 or offset.y>SIZE[v.kind].y:continue
+		if offset.y<0 or offset.y>(Contact.HEIGHT[v.encounter.stance] if v.kind==0 else SIZE[v.kind].y):continue
 		offset.y=0
 		if offset.length_squared()<(0.3 if v.kind==0 else 5.3):
 			u.encounter.obstructed(elapsed)
@@ -869,7 +918,7 @@ func _fire(u:Unit):
 	# Infantry exchanges alone use the lightweight hit model. A rifle
 	# squad cannot destroy an armored vehicle by chipping its hit points.
 	if u.encounter.phase!="march" and u.vel.length_squared()>0.01:return
-	var origin:=u.pos+Vector3.UP*1.5
+	var origin:Vector3=u.pos+Vector3.UP*Contact.EYE[u.encounter.stance]
 	var enemy:=_target(u,origin)
 	if enemy==null or enemy.kind==1:return
 	var dst:=_eye(enemy)
@@ -1045,8 +1094,9 @@ func step(d:float,players:Dictionary,combat):
 				var prior:=u.pos
 				_move(u,STEP)
 				u.vel=(u.pos-prior)/STEP
+				u.encounter.settle(elapsed,u.vel.length_squared()>.01)
 			u.cooldown=maxf(0,u.cooldown-STEP)
-			if u.cooldown>0:continue
+			if u.cooldown>0 or (u.kind==0 and u.encounter.stance==Contact.DOWN):continue
 			if u.kind==2 or u.mg:_gun(u,players,combat)
 			if u.kind!=2 and u.cooldown<=0:_fire(u)
 		_capture(STEP)
@@ -1170,7 +1220,7 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 			v=u.armor.contact(inv*(start-u.pos),inv*(end-u.pos),0.04 if s.k=="gun" else 0.15,u.motor.turret)
 		else:
 			var size:Vector3=SIZE[u.kind]
-			var box:=AABB(Vector3(-size.x/2,-0.1,-size.z/2),size).grow(0.12)
+			var box:AABB=u.encounter.volume().grow(.12) if u.kind==0 else AABB(Vector3(-size.x/2,-0.1,-size.z/2),size).grow(0.12)
 			v=box.intersects_segment(inv*(start-u.pos),inv*(end-u.pos))
 		if v!=null:
 			direct=u
@@ -1190,25 +1240,34 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 		var victims:Array=[direct] if k==0 and not explosive and direct!=null else _near(end,radius+8)
 		for u:Unit in victims:
 			if u.hp<=0 or u.team==s.team:continue
-			var at:=u.pos+Vector3.UP
+			var at:Vector3=_eye(u) if u.kind==0 else u.pos+Vector3.UP
 			var amount:=power
 			if direct!=u:
 				if (k==0 and not explosive) or end.distance_to(at)>radius+2:continue
 				amount*=1.0-smoothstep(0,radius+2,end.distance_to(at))
-				if not forts.first(end.lerp(at,0.05),at,0.0,true).is_empty():amount*=0.19
+				if u.kind==0:
+					amount*=Contact.blast_scale(terrain,forts,end,u.pos,u.encounter.stance,true)
+				elif not forts.first(end.lerp(at,0.05),at,0.0,true).is_empty():amount*=0.19
 			if u.kind==0:amount*=9.8
 			if amount>0:
 				if u.driver==0 and not u.aboard and u.kind!=2:
-					u.encounter.incoming(elapsed,1.15 if direct==u else minf(1.1,amount))
+					var pressure:=1.15 if direct==u else minf(1.1,amount)
+					if u.kind==0 and (k!=0 or explosive) and end.distance_to(at)<radius*.85:pressure=maxf(pressure,.9)
+					u.encounter.incoming(elapsed,pressure)
 				if u.kind==1:_armor_hit(u,end,start.direction_to(finish),s,amount,direct==u,combat)
 				else:_damage(u,amount)
 				struck=true
 		if not contact.is_empty() and direct==null:
 			contact[1].health-=power
 			struck=true
-			if k==0 and contact[1].health<=0:_mark(0,end)
+			if k==0 and contact[1].health<=0:
+				# A zero-code event denotes a confirmed breach. Use the
+				# centre of the broken piece to disambiguate adjacent bays.
+				var piece:Dictionary=contact[1]
+				var section:bool=piece.kind in ["wall","trench","sandbags"]
+				_mark(0,piece.frame*piece.shape.get_center() if section else end)
 		if k!=0:
-			for site in forts.sites:
+			for site in forts.blast_sites(end,radius):
 				if site.health<=0 or end.distance_squared_to(site.pos)>pow(radius+20.0,2):continue
 				var bounds:AABB=site.bounds
 				var dist:=end.distance_to(end.clamp(bounds.position,bounds.end))
@@ -1221,6 +1280,10 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 					struck=struck or owners[fields[i].index]!=s.team
 				terrain.crater(_point(_xy(end)),PIT[k].x,PIT[k].y)
 			_mark(k,end,soil_hit)
+	# A close player round can be spawned and removed between two
+	# snapshots. Report the actual ground contact without awarding a hit.
+	if k==0 and not explosive and s.has("vehicle") and s.get("owner",0)>0 and direct==null and contact.is_empty() and dust.size()<16:
+		dust.append(end)
 	if combat!=null:
 		if struck:combat._event("hit",end,s.get("owner",0))
 		if k!=0 or explosive:combat._event("boom" if k!=5 else "splash",end,s.get("owner",0))
@@ -1250,9 +1313,11 @@ func snapshot()->Array:
 	var progress:=[]
 	for i in 9:progress.append(roundi(control[i])|(owners[i]<<7))
 	var soldiers:=[]
+	var positions:=PackedByteArray()
 	var guns:=[]
 	for u in units:
 		if u.kind==1 and not u.motor.guns.stations.is_empty():guns.append([u.index]+u.motor.gun_pose())
+		positions.append(48+(u.encounter.stance if u.kind==0 and not u.aboard and u.hp>0 else 0))
 		soldiers.append(_xy(u.pos)|(u.team<<32)|(u.kind<<33)|(int(u.hp<=0)<<35)|
 			(_angle(u.heading)<<36)|(_angle(u.aim)<<42)|(int(u.mg)<<48)|
 			(int(u.aboard)<<49)|(int(u.flash)<<50)|(int(u.raised>0.25)<<51))
@@ -1261,6 +1326,7 @@ func snapshot()->Array:
 		var b:Dictionary=_boats[i]
 		if b.drop>32:continue
 		boats.append(_xy(b.pos)|(clampi(roundi(b.drop*10),0,15)<<32)|(i<<36))
+	stances=positions.get_string_from_ascii()
 	_snapshot=[progress,soldiers,boats,_event_id,_events.duplicate(),_shot_id,_shots.duplicate(),
 		[ceili(repairs[0]),ceili(repairs[1])],guns]
 	_changed=false

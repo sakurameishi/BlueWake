@@ -1285,7 +1285,10 @@ func _rifle(mg:bool) -> void:
 		var knee := Vector3(side*0.023,-0.425,-0.043)
 		var foot := Vector3(side*0.043,-0.825,0.022)
 		_rod(Vector3.UP*0.046,knee,0.111,cloth,8,0.092)
-		_rod(knee+Vector3.UP*0.069,foot,0.098,cloth.darkened(0.055),8,0.064)
+		var thigh:="LegL" if side<0 else "LegR"
+		_part(thigh,Vector3(side*0.1,0.92,0))
+		foot-=knee
+		_rod(Vector3.UP*0.069,foot,0.098,cloth.darkened(0.055),8,0.064)
 		_rod(foot+Vector3(0,0.251,-0.04),foot,0.087,web,8,0.067)
 		_box(foot+Vector3(0,-0.034,-0.052),Vector3(0.145,0.102,0.257),LEATHER)
 		_box(foot+Vector3(0,-0.0785,-0.052),Vector3(0.154,0.033,0.268),DARK)
@@ -1295,7 +1298,7 @@ func _rifle(mg:bool) -> void:
 		else:
 			for i in 3:
 				_box(foot+Vector3(0,0.092+i*0.049,-0.091),Vector3(0.105,0.016,0.026),LEATHER)
-		_part("LegL" if side<0 else "LegR",Vector3(side*0.1,0.92,0))
+		_part("Calf",knee,thigh)
 	_armour([[0.842,0.197,-0.112,0.113,0.064],[1.05,0.194,-0.127,0.099,0.061,cloth],
 		[1.31,0.228,-0.177,0.07,0.078,tunic],[1.411,0.194,-0.161,0.021,0.067,tunic],
 		[1.462,0.105,-0.128,-0.016,0.026,tunic]])
@@ -1312,6 +1315,7 @@ func _rifle(mg:bool) -> void:
 		_box(Vector3(side*0.093,1.245,0.213),Vector3(0.033,0.32,0.043),LEATHER)
 		_box(Vector3(side*0.096,1.416,0.11),Vector3(0.044,0.137,0.133),LEATHER)
 		_detail = false
+	_part("Jacket")
 	_drum(Vector3(0,1.404,-0.078),0.082,0.139,skin,8)
 	var face := Vector3(0.04,1.469,-0.128)
 	_lathe(face,face+Vector3.UP*0.242,[[0,0.064],[0.44,0.114,skin],[1,0.107,skin]],9,skin)

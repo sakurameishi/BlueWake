@@ -1,6 +1,7 @@
 extends Node3D
 # All rays and positions in this file are in simulation coordinates. A hit is
 # [point] on soil, [point, unit] on a vehicle or [point, site, piece] on cover.
+const Foot=preload("res://ground_contact.gd")
 const Stations=preload("res://tank_guns.gd")
 const Unit=preload("res://ground_unit.gd")
 const POWER:={
@@ -230,11 +231,15 @@ func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->Stri
 		if u!=direct:
 			if single:continue
 			damage*=1.0-smoothstep(0.0,r+2.0,distance)
-			if not forts.trace(p.lerp(target,0.03),target).is_empty(): damage*=0.19
+			if u.kind=="rifle":
+				damage*=Foot.blast_scale(terrain,forts,p,u.pos,u.encounter.stance,false)
+			elif not forts.trace(p.lerp(target,0.03),target).is_empty(): damage*=0.19
 		if u.kind=="rifle":damage*=9.8
 		if damage<=0.0:continue
 		if u!=driver and u.kind in ["rifle","tank"]:
-			u.encounter.incoming(clock,minf(1.35,damage*2.0))
+			var pressure:=minf(1.35,damage*2.0)
+			if u.kind=="rifle" and not single and distance<r*.85:pressure=maxf(pressure,.9)
+			u.encounter.incoming(clock,pressure)
 		var armed:bool=u.mg_ready()
 		var killed:=false
 		var resolution:Dictionary={}
@@ -311,7 +316,7 @@ func _scan(u):
 	var closest:=235.0 if infantry else 600.0
 	var limit:=closest*closest
 	var candidate=null
-	var a:Vector3=u.aim_point()
+	var a:Vector3=u.pos+Vector3.UP*Foot.EYE[u.encounter.stance] if infantry else u.aim_point()
 	var origin:Vector3=u.pos
 	var nearby:=_near(a,closest,2-int(u.us))
 	var ranked:=PackedVector2Array()
@@ -321,7 +326,7 @@ func _scan(u):
 	for i in nearby.size():
 		var other=nearby[i]
 		if other.dead:continue
-		# All riflemen share an eye height. In a dense landing party only
+		# Rank by foot position in a dense landing party. Only
 		# the first visible candidate needs a full aim point and sight ray.
 		if infantry and other.kind=="rifle":
 			var sq:=origin.distance_squared_to(other.pos)
@@ -550,7 +555,7 @@ func _fire(u,d:float)->bool:
 	# A running rifleman faces his destination. Aiming during a dash
 	# would turn him straight back into the fire he was trying to avoid.
 	var moving:bool=u.encounter.phase!="march" and u.vel.length_squared()>0.01
-	if u.kind=="rifle" and moving:return false
+	if u.kind=="rifle" and (moving or u.encounter.stance==Foot.DOWN):return false
 	var p:Vector3=v.aim_point()
 	if u.kind=="rifle" and v.kind=="at":p=v.piece.exposed(v)
 	if not u.train(p,d) or u.reload>0:return true
@@ -660,6 +665,7 @@ func _mobile_aa(u,d:float)->bool:
 func _close_air(u,d:float)->bool:
 	if not u.mg_ready(): return false
 	var infantry:bool=u.kind=="rifle"
+	if infantry and u.encounter.stance==Foot.DOWN:return false
 	var speed:=560.0 if infantry else 640.0
 	var reach:=260.0 if infantry else 365.0
 	u.mg_cooldown-=d

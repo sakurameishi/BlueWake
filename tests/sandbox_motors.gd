@@ -121,12 +121,15 @@ func _run(sim):
 	v.pos=u.pos+Vector3(0,0,-80)
 	sim.step(DT,{},c)
 	check(not u.motor.ready and u.motor.supply==0,"threat interrupts safe change")
-	var cover:Dictionary=sim.forts.place("wall",u.pos+Vector3(0,0,-17),0)
+	# Place the centre of the returned two-metre panel on the ray,
+	# rather than the seam where two independent wall pieces meet.
+	var cover:Dictionary=sim.forts.place("wall",u.pos+Vector3(-1,0,-17),0)
 	var start:Vector3=u.pos+Vector3.UP
 	var end:Vector3=v.pos+Vector3.UP
 	var previous:int=v.motor.hits
 	var shot:={"k":"gun","team":0,"owner":1,"vehicle":"pershing","caliber":90,"ammo_type":"ap","origin":start}
 	check(sim.impact(shot,start,end,c) and v.motor.hits==previous and cover.health<=0,"cover stops the first round")
+	check(not sim.forts.first(start+Vector3.RIGHT*2,end+Vector3.RIGHT*2).is_empty(),"neighbour panel remains")
 	check(sim.impact(shot,start,end,c) and v.motor.hits>previous,"breach opens line of fire")
 	sim.remove_driver(5)
 	var target:=4

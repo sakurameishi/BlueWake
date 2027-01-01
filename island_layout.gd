@@ -66,7 +66,61 @@ func build(land):
 		_place("revetment",pos-facing*17,-facing)
 		_place("stores",pos+facing.orthogonal()*15.5,facing)
 		_place("sandbags",pos+facing*14.2,facing)
+	_approaches()
 	_land.terrain.dress_battlefield(land.zones,land.forts.sites)
+
+# Scatter short mutually supporting bays on alternate sides of the routes
+# actually used by the two armies. Keep the through lane clear. A fresh
+# random stream ensures that the original island landmarks never move.
+func _approaches():
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=56041 if _oki else 56042
+	var excluded:=_posts.duplicate()
+	for beach in T.beaches(_land.code):
+		for offset in [0,56,244]:excluded.append(beach[0]+beach[1]*offset)
+	for road:PackedVector2Array in _roads:
+		var dist:=rng.randf_range(30,56)
+		var bank:=1.0 if rng.randf()<.5 else -1.0
+		for i in range(1,road.size()):
+			var length:=road[i-1].distance_to(road[i])
+			var axis:=road[i-1].direction_to(road[i])
+			while dist<length:
+				var at:=road[i-1]+axis*dist
+				var gap:=rng.randf_range(46,78)
+				dist+=gap
+				bank=-bank
+				var outward:=axis.orthogonal()*bank
+				var face:=axis.rotated(rng.randf_range(-.52,.52))*(-1 if rng.randf()<.55 else 1)
+				var choice:=rng.randf()
+				# Sea-facing ash and the volcanic ridges use fieldworks;
+				# only the Okinawa village roads have stone boundaries.
+				var kind:="trench" if choice<.19 else ("wall" if choice<.44 and _oki else "sandbags")
+				for attempt in 4:
+					var trial:=kind if attempt==0 else "sandbags"
+					var r:float=RAD[trial]
+					var shoulder:=outward if attempt<2 else -outward
+					var pos:=at+shoulder*(r+rng.randf_range(9.7,15.5))+axis*rng.randf_range(-7,7)
+					if not _open_bay(pos,face,r,excluded):continue
+					if _place(trial,pos,face).is_empty():continue
+					# Return wall, offset so there is an exit on both sides.
+					if trial!="trench" and rng.randf()<.47:
+						var flank:=face.orthogonal()
+						if flank.dot(shoulder)<0:flank=-flank
+						var wing:=pos+flank*(r+3)-face*6.5
+						if _open_bay(wing,-flank,4,excluded):_place("sandbags",wing,-flank)
+					break
+			dist-=length
+
+func _open_bay(p:Vector2,face:Vector2,r:float,excluded:Array)->bool:
+	for q:Vector2 in excluded:
+		if p.distance_squared_to(q)<(r+19)*(r+19):return false
+	var y:=_height(p)
+	if y<1.2:return false
+	var edge:=face.orthogonal()*r*.91
+	for ledge:Vector2 in [edge,-edge,face*2.7,-face*2.7]:
+		var h:=_height(p+ledge)
+		if h<.56 or absf(h-y)>(.54 if r<7 else .85):return false
+	return true
 
 func _height(p:Vector2)->float:
 	return _land.point(p.x,p.y).y
@@ -258,4 +312,3 @@ func _littoral():
 				_place("bunker",at,face)
 				_place("trench",at+inward*25,-inward)
 				_place("sandbags",at-inward*12,face)
-
