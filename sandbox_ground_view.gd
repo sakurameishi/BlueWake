@@ -29,7 +29,8 @@ var _ai_guns:={}
 var _last_guns:=[]
 var _drive_targets:={}
 var _plan:Dictionary
-var _boats:=[]
+var _boats:={}
+var _last_boats:=[]
 var _boat_yaw:=0.0
 var _event_id:=0
 var _shot_id:=0
@@ -67,19 +68,23 @@ func apply(data:Array):
 		control[i]=int(data[0][i])&127
 	repairs=data[7]
 	var logs:Array=data[4]
+	var terrain_changed:=_event_id!=int(data[3])
 	for i in range(maxi(0,_event_id-int(data[3])+logs.size()),logs.size()):_blast(int(logs[i]))
 	_event_id=int(data[3])
-	if _last!=data[1]:
-		_update_units(data[1])
+	var changed:bool=_last!=data[1]
+	if changed or terrain_changed:
+		_update_units(data[1],terrain_changed,changed)
 		_last=data[1]
 	if _last_guns!=data[8]:
 		_apply_ai_guns(data[8])
 		_last_guns=data[8]
-	_update_boats(data[2])
+	if _last_boats!=data[2]:
+		_update_boats(data[2])
+		_last_boats=data[2]
 	var shots:Array=data[6]
 	if not _new:
 		for i in range(maxi(0,_shot_id-int(data[5])+shots.size()),shots.size()):
-			_tracer(int(shots[i])&255,int(shots[i])>>8)
+			_tracer(int(shots[i])&Ground.SLOT_MASK,int(shots[i])>>Ground.SLOT_BITS)
 	_shot_id=int(data[5])
 	_new=false
 
@@ -98,7 +103,7 @@ func _blast(encoded:int):
 		g.fx.earth_hit(p,Ground.BLAST[k]*0.48,code=="iwo")
 		if broken>0:g.fx.smoke(p,4.2,true)
 
-func _update_units(rows:Array):
+func _update_units(rows:Array,terrain_changed:=false,changed:=true):
 	strength=[[0,0,0],[0,0,0]]
 	while units.size()>rows.size():
 		units.pop_back().model.queue_free()
@@ -109,6 +114,14 @@ func _update_units(rows:Array):
 		var team:=(bits>>32)&1
 		var kind:=(bits>>33)&3
 		var dead:=bool((bits>>35)&1)
+		var flash:=bool((bits>>50)&1) and changed
+		if not dead:strength[team][kind]+=1
+		var vehicle_index:int=vehicles[team]
+		if kind==1:vehicles[team]+=1
+		# Fixed roster indices let ongoing interpolation keep its destination
+		# across snapshots. A crater or a repaired runway invalidates height
+		# and slope even if no packed coordinates have changed.
+		if not terrain_changed and not flash and i<_last.size() and int(_last[i])==bits:continue
 		var mg:=bool((bits>>48)&1)
 		var aboard:=bool((bits>>49)&1)
 		var p:=Ground._point(bits)
@@ -117,16 +130,12 @@ func _update_units(rows:Array):
 		var aim:=((bits>>42)&63)*TAU/64.0
 		var high:=bool((bits>>51)&1)
 		var k:String=Ground.KINDS[kind]
-		var vehicle:=""
-		if k=="tank":
-			vehicle=Plan.vehicle(_plan,team,vehicles[team])
-			vehicles[team]+=1
-		if not dead:strength[team][kind]+=1
 		var u=units[i] if i<units.size() else null
 		if u!=null and ((u.dead and not dead) or u.kind!=k or u.us!=(team==0)):
 			u.model.queue_free()
 			u=null
 		if u==null:
+			var vehicle:=Plan.vehicle(_plan,team,vehicle_index) if kind==1 else ""
 			_ai_guns.erase(i)
 			u=Unit.new()
 			u.setup(g.world,models,k,team==0,(team==1)==g.japanese,p,yaw,i,mg,vehicle)
@@ -143,7 +152,6 @@ func _update_units(rows:Array):
 				else:u.hurt(2,p,models)
 				if k!="rifle" and not _new and g.fx!=null:g.fx.explode(p,4.8,false,true)
 			continue
-		var flash:=bool((bits>>50)&1)
 		# The host now keeps infantry facing the threat between bursts.
 		# Pose a new shot before creating the tracer, including after a
 		# dropped packet that left the model facing down the old road.
@@ -151,7 +159,7 @@ func _update_units(rows:Array):
 			u.heading=aim
 			u.model.rotation.y=-aim
 		_targets[i]={"p":p,"yaw":yaw,"aim":aim,
-			"pitch":0.64 if high else 0.095,"aboard":aboard}
+			"pitch":0.64 if high else 0.095,"aboard":aboard,"idle":false}
 		if flash and not _new:
 			if k=="tank":
 				# AI vehicles fire through the ballistic simulation, outside
@@ -216,18 +224,26 @@ func _apply_station_state(u,rig,rows:Array,fresh:bool):
 	for s in fired:_flash_station(s)
 
 func _update_boats(rows:Array):
-	while _boats.size()>rows.size():_boats.pop_back().model.queue_free()
-	for i in rows.size():
-		var bits:=int(rows[i])
+	# A departed boat leaves a hole in the roster. Never remap the
+	# remaining hulls by array order when this occurs or a client joins late.
+	var present:=0
+	for raw in rows:
+		var bits:=int(raw)
+		var i:=bits>>36
+		present|=1<<i
 		var p:=Ground._point(bits)
-		if i>=_boats.size():
+		if not _boats.has(i):
 			var boat:Node3D=models.build("landing",true)
 			g.world.add_child(boat)
 			boat.rotation.y=_boat_yaw
 			boat.position=p
-			_boats.append({"model":boat,"p":p})
+			_boats[i]={"model":boat,"p":p}
 		_boats[i].p=p
-		_boats[i].model.get_node("Ramp").rotation.x=-float(bits>>32)*0.102
+		_boats[i].model.get_node("Ramp").rotation.x=-float((bits>>32)&15)*0.102
+	for i in _boats.keys():
+		if present&(1<<i):continue
+		_boats[i].model.queue_free()
+		_boats.erase(i)
 
 func _tracer(a:int,b:int):
 	if g.fx==null or a>=units.size() or b>=units.size() or _trails.size()>=48:return
@@ -249,8 +265,9 @@ func step(d:float):
 	_step_drivers(d)
 	forts.step(d)
 	forts.secondary.clear()
-	for b in _boats:
-		b.model.position=b.model.position.move_toward(b.p,7.15*d)
+	for key in _boats:
+		var b:Dictionary=_boats[key]
+		if b.model.position!=b.p:b.model.position=b.model.position.move_toward(b.p,7.15*d)
 	for i in units.size():
 		var u=units[i]
 		if u.dead:
@@ -262,6 +279,10 @@ func step(d:float):
 					g.fx.smoke(u.pos+Vector3.UP,1.8,true)
 			continue
 		var to:Dictionary=_targets[i]
+		if to.idle:continue
+		# Sleep only after a neutral frame. In particular, a stopped tank
+		# still needs its final recoil reset and a runner its last foot pose.
+		var settled:bool=u.pos==to.p and u.recoil==0.0 and absf(angle_difference(u.heading,to.yaw))<0.000001
 		u.heading=rotate_toward(u.heading,to.yaw,d*4.8)
 		var before:Vector3=u.pos
 		var pace:float=7.2 if to.aboard else (u.spec.speed+0.8 if u.kind=="tank" else 5.6)
@@ -270,9 +291,11 @@ func step(d:float):
 		if to.aboard:u.model.transform=Transform3D(Basis(Vector3.UP,-u.heading),u.pos)
 		else:u.pose(terrain,d)
 		if u.mount!=null:
+			settled=settled and absf(angle_difference(u.mount.rotation.y,u.heading-to.aim))<0.000001 and absf(u.gun.rotation.x-to.pitch)<0.000001
 			u.mount.rotation.y=rotate_toward(u.mount.rotation.y,u.heading-to.aim,d*2.4)
 			u.gun.rotation.x=move_toward(u.gun.rotation.x,to.pitch,d*1.4)
 			if _ai_guns.has(i):_pose_guns(u,_ai_guns[i])
+		to.idle=settled
 	for i in range(_trails.size()-1,-1,-1):
 		var t:Dictionary=_trails[i]
 		t.node.position+=t.v*minf(d,t.t)

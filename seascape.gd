@@ -8,6 +8,49 @@ const SUN = Vector3(-0.5510, 0.4793, -0.6829)
 var weather: Environment
 var ocean: MeshInstance3D
 var sea_material: ShaderMaterial
+var _sun:DirectionalLight3D
+var _last_frame:=0
+var _load:=0.0
+var _recovery:=0.0
+var economy:=false
+
+# Use wall time: physics can run several times for each displayed frame.
+# Hysteresis keeps the graphics settings stable across isolated long frames.
+func monitor(low:bool):
+	var now:=Time.get_ticks_usec()
+	var dt:=(now-_last_frame)*0.000001
+	_last_frame=now
+	if low:
+		_budget(true)
+		return
+	if dt<=0.001 or dt>0.17:return
+	assess(dt)
+
+func assess(dt:float):
+	if not economy:
+		_load=clampf(_load+(dt if dt>0.021 else -0.55*dt),0.0,0.6)
+		if _load>=0.32:_budget(true)
+	else:
+		_recovery=maxf(0.0,_recovery+(dt if dt<0.0178 else -3.0*dt))
+		if _recovery>=5.0:_budget(false)
+
+func reset_budget():
+	_budget(false)
+	_last_frame=0
+	_load=0
+	_recovery=0
+
+func _budget(enable:bool):
+	if economy==enable:return
+	economy=enable
+	_load=0
+	_recovery=0
+	# The deck/wing near cascade stays at 40.7 m in both modes.
+	var reach:=155.0 if enable else 370.0
+	_sun.directional_shadow_max_distance=reach
+	_sun.directional_shadow_split_1=40.7/reach
+	sea_material.set_shader_parameter("economy",enable)
+	get_viewport().mesh_lod_threshold=2.35 if enable else 1.0
 
 func _map(path: String) -> ImageTexture:
 	# These are deliberately delivered as ordinary PNGs so the playable
@@ -45,6 +88,7 @@ func build() -> void:
 	add_child(sky_node)
 
 	var sunlight := DirectionalLight3D.new()
+	_sun=sunlight
 	sunlight.name = "Trade wind sun"
 	sunlight.light_color = Color("#fff0da")
 	sunlight.light_energy = 1.18

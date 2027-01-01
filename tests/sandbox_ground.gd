@@ -57,9 +57,15 @@ func _scenario(code:String):
 	view.apply(packet)
 	view.step(0.016)
 	check(sim.strength==view.strength and sim.owners==view.owners,"replica state")
-	check(sim.strength==[[72,10,5],[58,7,9]],"both rosters")
+	check(sim.strength==[[252,10,5],[248,7,9]],"both rosters")
 	check(sim.clear_strip(0,1) and sim.clear_strip(1,1) and not sim.clear_strip(0,0),"two defended airstrips")
-	check(view._boats.size()==24 and sim.units[0].aboard,"first wave embarked")
+	check(view._boats.size()==47 and sim.units[0].aboard,"first wave embarked")
+	var tail=view._boats[46].model
+	var gaps=packet.duplicate(true)
+	gaps[2].remove_at(0)
+	view.apply(gaps)
+	check(view._boats[46].model==tail and not view._boats.has(0),"departures preserve hull identity")
+	view.apply(packet)
 	var start:Vector3=sim.units[0].pos
 	sim.step(10.0,{},combat)
 	check(sim.units[0].pos.distance_to(start)>67 and sim.units[0].aboard,"approach by sea")
@@ -87,12 +93,12 @@ func _scenario(code:String):
 	check(gun.hp>0 and sim.strength[1][2]<=old_aa,"scheduled reserves")
 	sim.step(20.6,{},combat)
 	check(sim.clear_strip(0,1) and absf(sim.height(strip)-old)<0.01,"runway reopens")
-	check(not sim.units[0].aboard and sim.height(sim.units[0].pos)>0,"assault ashore")
+	check(sim.units.all(func(u):return not u.aboard) and sim.height(sim.units[0].pos)>0,"all waves ashore")
 	view.apply(sim.snapshot())
 	view.step(0.05)
 	check(absf(view.terrain.height_at(strip)-old)<0.02,"repair replicated")
 	sim.step(75.0,{},combat)
-	check(sim.owners.has(0),"organic beach capture")
+	check(sim.owners.has(0),code+" organic beach capture")
 	check(sim._shot_id>0,"ground exchange")
 	var data=JSON.parse_string(JSON.stringify(sim.snapshot()))
 	view.apply(data)
@@ -121,21 +127,49 @@ func _garrison(code:String):
 	sim.step(110,{},null)
 	check(sim.strength[1]==[0,0,0],"no wave when disabled")
 	for t in p.teams:
-		t.rifle=96
+		t.rifle=256
 		t.tank=16
 		t.aa=12
 	var full:=Ground.new(p)
 	for i in Ground.MAX_EVENTS:full._mark(2,Vector3(i,10,11),true)
 	var data:=full.snapshot()
-	check(full.units.size()==248 and Ground.valid(data),"maximum roster")
-	check(JSON.stringify(data).length()<8192,"snapshot size bound")
+	check(full.units.size()==568 and data[2].size()==60 and Ground.valid(data),"maximum roster and landing craft")
+	check(JSON.stringify(data).length()<14336,"snapshot size bound")
+	var berths:={}
+	for b in full._boats:berths[b.dock]=true
+	check(berths.size()==60,"every landing craft has a separate berth")
+	# Force both directions across the old eight-bit array boundary.
+	full.forts=Ground.Works.new()
+	for u in full.units:u.hp=0.0
+	var us=full.units[255]
+	var jp=full.units[539]
+	us.pos=full.fields[0].center
+	jp.pos=us.pos+Vector3.FORWARD*45
+	us.heading=0.0
+	jp.heading=PI
+	for u in [us,jp]:
+		u.aboard=false
+		u.hp=1.0
+	full._index()
+	full._fire(jp)
+	full._fire(us)
+	check(full._shots==[539|(255<<10),255|(539<<10)],"high-numbered riflemen exchange fire")
+	full._changed=true
+	var crossing:=full.snapshot().duplicate(true)
+	check(Ground.valid(crossing),"wide tracer pair accepted")
+	for invalid in [(568<<10),568,1<<20]:
+		crossing[6]=[invalid]
+		check(not Ground.valid(crossing),"out of roster firing index")
+	var duplicate:=data.duplicate(true)
+	duplicate[2][1]=duplicate[2][0]
+	check(not Ground.valid(duplicate),"repeated boat identifier rejected")
 
 func _malformed():
 	var p:=Plan.defaults()
 	var sim:=Ground.new(p)
 	var packet:=sim.snapshot()
 	check(not Ground.valid({}) and not Ground.valid([]),"missing payload")
-	for pair in [[0,1],[1,-1],[2,1<<36],[4,1<<50],[6,999999],[7,-1]]:
+	for pair in [[0,1],[1,-1],[2,60<<36],[4,1<<50],[6,999999],[7,-1]]:
 		var corrupt:=packet.duplicate(true)
 		corrupt[pair[0]]=[pair[1]]
 		check(not Ground.valid(corrupt),"malformed slot "+str(pair[0]))

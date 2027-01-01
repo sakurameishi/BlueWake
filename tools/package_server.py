@@ -27,7 +27,7 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
 META = PROJECT / "server"
-VERSION = "0.21.0-test.1"
+VERSION = "0.22.0-test.1"
 REUSE_VERSION = "0.17.0-test.1"
 REUSE_SHA = "28c235ab4d306cd13f3e0e1ccc21c0b2be1ba360f3eeee4163941657c4f922a7"
 BASE_SHA = "ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"

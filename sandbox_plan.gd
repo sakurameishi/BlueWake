@@ -5,13 +5,15 @@ const MODES:=["landing","fields","fleet","air","free"]
 const NAMES:={"landing":"登岛攻防","fields":"机场争夺","fleet":"舰队决战","air":"空中歼击","free":"自由混战"}
 const MAPS:=["sea","iwo","okinawa"]
 const CAPS:={"fighter":8,"bomber":8,"carrier":3,"battleship":3,"cruiser":4,"destroyer":6,
-	"rifle":96,"tank":16,"aa":12,"beach":2,"route":8,"station":2,"wave":120,"lives":99}
+	"rifle":256,"tank":16,"aa":12,"beach":2,"route":8,"station":2,"wave":120,"lives":99}
+const MAX_GROUND:=2*(CAPS.rifle+CAPS.tank+CAPS.aa)
+const MAX_BOATS:=(CAPS.rifle+7)/8+CAPS.tank+CAPS.aa
 
 static func defaults()->Dictionary:
 	var teams:=[]
 	for t in 2:
 		teams.append({"fighter":3,"bomber":2,"carrier":1,"battleship":1,"cruiser":1,"destroyer":2,
-			"rifle":72 if t==0 else 58,"tank":10 if t==0 else 7,"aa":5 if t==0 else 9,
+			"rifle":252 if t==0 else 248,"tank":10 if t==0 else 7,"aa":5 if t==0 else 9,
 			"beach":1,"route":4 if t==0 else 2,"station":1,"wave":45,"lives":3,
 			"garrison":[1,2,3,1,3,1,1,1,1]})
 	return {"mode":"landing","map":"iwo","minutes":30,"goal":6,"teams":teams}
@@ -118,7 +120,8 @@ static func unpack(a)->Dictionary:
 	var prefix:=5+2*(CAPS.size()+9)
 	if not a is Array or a.size() not in [prefix,prefix+7]:return {}
 	for j in prefix:
-		if not _num(a[j],120):return {}
+		# Individual fields are checked against their own caps in issue().
+		if not _num(a[j],CAPS.rifle):return {}
 	if a[0]!=(1 if a.size()==prefix else 2) or a[1]>=MODES.size() or a[2]>=MAPS.size():return {}
 	var p:=defaults()
 	p.mode=MODES[int(a[1])]

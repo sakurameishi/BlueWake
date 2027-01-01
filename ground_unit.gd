@@ -76,7 +76,7 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		_last_angle=angle
 		if spec.aa or vehicle=="tk94": mg=false
 	_volume=AABB(Vector3(-0.5*size.x,-0.1,-0.5*size.z),size)
-	model=models.build(kind,us,mg,vehicle) if armor!=null else models.build(kind,us,mg)
+	model=models.build(kind,us,mg,vehicle,parent if kind=="rifle" else null)
 	if mg:
 		mg_mount=model.get_node("Turret/AAMount" if kind=="tank" else "AAMount")
 		mg_gun=mg_mount.get_node("MachineGun")

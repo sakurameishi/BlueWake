@@ -192,6 +192,14 @@ func record_id(id:String)->String:
 func flip_side():
 	if mode=="hangar":hangar.toggle_side()
 
+# A fresh airframe generates all its meshes synchronously. Do it while the
+# mission loads, without creating a contact, advancing the AI or rolling RNG.
+func prime_aircraft(side:bool, design:=0):
+	if Frame.ready_for_launch(side,design):return
+	var template=Frame.new()
+	template.build("player",side,design)
+	template.free()
+
 func restart(drill:bool,menu:=false,sortie:="strike"):
 	bay.close()
 	armor=null
@@ -237,6 +245,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	seconds=0
 	mode="hangar" if menu else "flying"
 	if menu:hangar.reset()
+	sky.reset_budget()
 	hangar.display.scene(menu)
 	practice=drill
 	reserves=0 if practice else sortie_limit-1
@@ -278,6 +287,9 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	aircraft=Frame.new()
 	world.add_child(aircraft)
 	aircraft.build("player",japanese)
+	if not drill and not menu and (online==null or not online.active):
+		prime_aircraft(not japanese)
+		for design in range(1,Flight.VARIANTS.size()):prime_aircraft(japanese,design)
 	aircraft.stabilize_player_shading()
 	if menu:hangar.display.deck()
 	cable_mesh=MeshInstance3D.new()
@@ -326,6 +338,7 @@ func new_enemy(k:String,pos:Vector3,yaw:float,side:float,from_deck:=false):
 		m=Frame.new()
 		world.add_child(m)
 	var enemy=Enemy.new()
+	enemy.pose_phase=(slot if slot>=0 else planes.size())%3
 	enemy.setup(m,k,pos,yaw,side,japanese,from_deck,slot>=0)
 	if slot>=0:planes[slot]=enemy
 	else:planes.append(enemy)
@@ -905,7 +918,7 @@ func _sync_wires():
 			pull=wing.wire_pull()
 			guest=true
 	home.model.set_wire(engaged,lift)
-	cable_geo.clear_surfaces()
+	if cable_geo.get_surface_count()>0:cable_geo.clear_surfaces()
 	if engaged<0: return
 	var center:Vector3=home.pos+Vector3(0,Flight.WIRE_Y,Flight.WIRES[engaged])
 	var tip:Vector3=center.lerp(wing.wire_tip() if guest else f.p+f.hook_eye(),pull)
@@ -970,6 +983,9 @@ func _camera_level(d:float)->Basis:
 	return _chase_level
 
 func look(d:float):
+	if mode=="flying" and d>0.0 and DisplayServer.get_name()!="headless":
+		sky.monitor(low_spec)
+		fx.economy=sky.economy
 	# Keep the local aircraft stationary in the sun's shadow-texel grid.
 	# The plane, camera and ship share one translation. Their local coordinates
 	# still describe the simulation, including the ship's motion over the sea.

@@ -28,7 +28,8 @@ var _indices := PackedInt32Array()
 var _coarse := PackedInt32Array()
 var _detail := false
 
-func build(kind: String, us: bool, mg:=false, vehicle:="") -> Node3D:
+var _companies:={}
+func build(kind: String, us: bool, mg:=false, vehicle:="", field:Node3D=null) -> Node3D:
 	var key := kind+("_US" if us else "_JP")+("_MG" if mg else "")
 	if vehicle!="": key+="_"+vehicle
 	if _finish == null:
@@ -65,7 +66,7 @@ func build(kind: String, us: bool, mg:=false, vehicle:="") -> Node3D:
 	for entry in _cache[key]:
 		var parent := root if entry[1]=="" else root.get_node(entry[1]) as Node3D
 		var part: Node3D
-		if entry[3] == null:
+		if entry[3] == null or field!=null:
 			part = Marker3D.new()
 		elif entry.size()>4:
 			# The wheels share immutable geometry. Only their poses are per vehicle.
@@ -102,6 +103,14 @@ func build(kind: String, us: bool, mg:=false, vehicle:="") -> Node3D:
 		if entry[0]=="RearMG":part.rotation.y=PI
 		if entry[0].begins_with("Broken"): part.visible=false
 		parent.add_child(part)
+	if field!=null:
+		var group=_companies.get(key)
+		if not is_instance_valid(group):
+			group=preload("res://infantry_draw.gd").new()
+			field.add_child(group)
+			group.configure(_cache[key])
+			_companies[key]=group
+		group.register(root)
 	if vehicle!="":
 		root.set_meta("rest",root.get_node("Turret/Gun").position)
 		root.set_meta("recoil_m",CHASSIS[vehicle].kick)

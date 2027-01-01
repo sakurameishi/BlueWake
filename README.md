@@ -4,9 +4,16 @@
 
 ## 下载与试玩
 
-从 [v0.21.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.21.0-test.1) 下载 `BlueWake-0.21.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+从 [v0.22.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.22.0-test.1) 下载 `BlueWake-0.22.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
 
-联机采用 **协议 5**。开服者从同一发布页下载 `BlueWake-0.21.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+联机采用 **协议 6**。开服者从同一发布页下载 `BlueWake-0.22.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+
+## v0.22.0-test.1　五百人岛战与起降优化
+
+- 硫磺岛、冲绳战役的标准编制各有 504 名步兵参战，美日各 252 人。轻量画质下开局共 288 人。新增兵力主要部署在登陆线与据点外围。
+- 单人和联网岛屿沙盒的新方案默认有 500 名步兵，美军 252 人、日军 248 人。每方可选 0–256 名步兵、最多 16 辆 AI 战车和 12 门固定高炮。玩家席位单独计算，已保存的方案保留原有人数。
+- 起飞前预建可选机型，首次载入会稍慢。地面部队错开索敌和移动，成组绘制步兵，同时保留独立弹道、动作与伤亡判定。持续高负载下自动减少远景和特效开销。负载持续降低后回到原设定。
+- 开服请配套使用本版 Windows 客户端和 Linux 服务端。协议 6 支持大编制的步兵、战车和登陆艇编号，旧版客户端无法加入。
 
 ## v0.21.0-test.1　岛屿战斗与地面支援
 
@@ -91,7 +98,7 @@
 
 沙盒和原七项单人任务开局时双方空中均无战机。AI 依次从甲板或跑道滑跑、抬头、爬升。守方优先用己方机场，攻方可从母舰出动，夺下机场后也能使用跑道。
 
-**和朋友玩沙盒**　开服者须部署本版 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 5。
+**和朋友玩沙盒**　开服者须部署本版 Linux 服务端。房主在编辑器点「创建房间」，朋友在编辑器点「加入房间」，使用同一地址和口令，分别选择阵营。每个服务端同时开一场沙盒，全员离开后才能更换方案。首页按 8 进入的两种常规对战同样需要协议 6。
 
 ## v0.16.0-test.1 机库菜单
 
@@ -123,7 +130,7 @@
 ## v0.15.0-test.1 岛屿拉锯战
 
 - 在机库按 6 或 7 选择硫磺岛、冲绳，按 P 切换美日阵营。硫磺岛按战时地图比例量取，冲绳压缩表现西岸至首里的战区。两图各有九个据点。地面部队自主推进、集结和反扑。你可以全程只飞行，按无线电请求进行近距支援。
-- 标准画质开局共部署 252 名地面步兵、30 辆坦克、22 座双联高炮和 3 艘登陆艇。火炮和载具会受损，部分车组和步兵另有近程对空机枪。轻量画质减少兵力与近景负担。
+- 标准画质开局共部署 504 名地面步兵、30 辆坦克、22 座双联高炮和 3 艘登陆艇。火炮和载具会受损，部分车组和步兵另有近程对空机枪。轻量画质减少兵力与近景负担。
 - 硫磺岛的一号和二号机场、冲绳的读谷和嘉手纳机场能分别易手。三号机场在建，不能起降。跑道和机库受损会暂时中断起降，工兵会修补跑道。接近己方可用机场按 L 进入着陆待命，按 N 可选母舰。战斗中停稳后黑屏 1 秒换机，仍需手动起飞。
 
 ### 地形依据与取舍
@@ -186,7 +193,7 @@
 
 常规联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**　从 [v0.21.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.21.0-test.1) 下载 `BlueWake-0.21.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**　从 [v0.22.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.22.0-test.1) 下载 `BlueWake-0.22.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## 历史更新 · v0.7.0-test.1 空地协同与航母轮换
 
@@ -375,7 +382,7 @@ python tools/test_network.py --godot $godot --script net_vehicles
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.21.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.22.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、battle.ini、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

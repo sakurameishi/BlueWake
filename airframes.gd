@@ -59,16 +59,21 @@ var _damage := {}
 var _prop_phase := 0.0
 var _last_t := -1.0
 
+static func _model_key(kind:String, jp:bool, design:int)->String:
+	return kind + ("_jp_" if jp else "_us_") + (str(design)+"_" if design!=0 else "")
+
+static func ready_for_launch(jp:bool, design:int)->bool:
+	return _cache.has(_model_key("player",jp,design)+"airframe")
+
 func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) -> void:
 	# The role selects the animated parts. The nation selects the airframe.
 	_player = kind == "player"
 	_twin = kind == "bomber"
 	japanese = swap_sides == _player
 	variant = aircraft_variant if _player and aircraft_variant in [1,2] else 0
-	_type = kind + ("_jp_" if japanese else "_us_")
+	_type = _model_key(kind, japanese, variant)
 	_skin = (GREEN if _player or _twin else GREY) if japanese else NAVY
 	if variant != 0:
-		_type += str(variant)+"_"
 		if variant == 1:
 			_skin = Color("53674b") if japanese else Color("365d7c")
 		else:
@@ -197,6 +202,11 @@ func _part(id: String, at := Vector3.ZERO, transparent := false) -> MeshInstance
 	part.mesh = _cache[key]
 	part.name = id
 	part.position = at
+	# Once the whole aircraft is only a few pixels wide keep its complete
+	# silhouette, but cull subpixel landing gear, stores and propeller parts.
+	if _player and id not in ["airframe","Rudder"] and not id.begins_with("Flap") and not id.begins_with("Aileron") and not id.begins_with("Elevator"):
+		part.visibility_range_end=1150.0
+		part.visibility_range_end_margin=55.0
 	if transparent:
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(part, true)

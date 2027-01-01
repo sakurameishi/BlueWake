@@ -1,5 +1,5 @@
 extends RefCounted
-const VERSION:=5
+const VERSION:=6
 const Guns=preload("res://tank_guns.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Ground=preload("res://sandbox_ground.gd")
@@ -11,6 +11,8 @@ const GEAR:=["engine","left","right","tail","gear","hook","fuel","guns"]
 const PARTS:=["bridge","aa","guns","deck","bow","stern","engine","magazine"]
 const SNAP:=20
 const MAX_BYTES:=96000
+const WORLD:=42
+const ARMY_WORLD:=44
 
 # ENet's unreliable transport can discard a frame on any lost fragment. Keep
 # each datagram below the path MTU and never block newer worlds waiting for it.
@@ -49,7 +51,7 @@ func receive(part:PackedByteArray,now:int,last_tick:int,kind:String)->Dictionary
 	var offset:=index*PAYLOAD
 	if tick<=last_tick or size<8 or size>MAX_BYTES or offset>=size: return {}
 	if part.size()!=HEADER+mini(PAYLOAD,size-offset): return {}
-	if index==0 and (part[HEADER]!=42 or part.decode_u32(HEADER+1)>MAX_BYTES): return {}
+	if index==0 and (part[HEADER] not in [WORLD,ARMY_WORLD] or part.decode_u32(HEADER+1)>MAX_BYTES): return {}
 	if not pending.has(tick):
 		if pending.size()>=MAX_PENDING:
 			var oldest:int=pending.keys().min()
@@ -267,22 +269,51 @@ static func read(packet:PackedByteArray)->Array:
 	var obj=JSON.parse_string(packet.get_string_from_utf8())
 	return obj if obj is Array else []
 
-static func world(msg:Dictionary)->PackedByteArray:
+static func world(msg:Dictionary,ground=null)->PackedByteArray:
+	# The v6 army packet carries its own complete lossless positional block.
+	# No history, acknowledgements or previous packet are needed on late join.
+	var roster:=PackedByteArray()
+	var count:=0
+	if ground!=null and msg.get("ground") is Array and msg.ground.size()==9:
+		roster=ground.packed_units(msg.ground[1])
+		if not roster.is_empty():
+			count=msg.ground[1].size()
+			msg=msg.duplicate()
+			msg.ground=msg.ground.duplicate()
+			msg.ground[1]=[]
 	var raw:=JSON.stringify(msg).to_utf8_buffer()
+	if raw.size()+count*8>MAX_BYTES:return PackedByteArray()
 	var packet:=PackedByteArray()
-	packet.resize(5)
-	packet[0]=42
-	packet.encode_u32(1,raw.size())
+	packet.resize(9 if count else 5)
+	packet[0]=ARMY_WORLD if count else WORLD
+	packet.encode_u32(1,raw.size()+count*8)
+	if count:
+		packet.encode_u16(5,count)
+		packet.encode_u16(7,roster.size())
+		packet.append_array(roster)
 	packet.append_array(raw.compress(FileAccess.COMPRESSION_DEFLATE))
 	return packet
 
 static func decode(packet:PackedByteArray)->Dictionary:
-	if packet.size()<8 or packet.size()>MAX_BYTES or packet[0]!=42: return {}
+	if packet.size()<8 or packet.size()>MAX_BYTES or packet[0] not in [WORLD,ARMY_WORLD]: return {}
 	var size:=packet.decode_u32(1)
 	if size<10 or size>MAX_BYTES: return {}
-	var raw:=packet.slice(5).decompress(size,FileAccess.COMPRESSION_DEFLATE)
+	var offset:=5
+	var count:=0
+	if packet[0]==ARMY_WORLD:
+		if packet.size()<16:return {}
+		count=packet.decode_u16(5)
+		offset=9+packet.decode_u16(7)
+		size-=count*8
+		if count<1 or count>Plan.MAX_GROUND or size<10 or offset<12 or offset+3>packet.size():return {}
+	var raw:=packet.slice(offset).decompress(size,FileAccess.COMPRESSION_DEFLATE)
 	if raw.size()!=size: return {}
 	var data=JSON.parse_string(raw.get_string_from_utf8())
+	if count:
+		if not data is Dictionary or not data.get("ground") is Array or data.ground.size()!=9 or data.ground[1]!=[]:return {}
+		var block:=packet.slice(9,offset).decompress(count*8,FileAccess.COMPRESSION_DEFLATE)
+		if block.size()!=count*8:return {}
+		data.ground[1]=Array(block.to_int64_array())
 	if data is Dictionary and data.get("planes") is Array and data.get("ships") is Array and data.get("shots") is Array and data.get("events") is Array: return data
 	return {}
 
@@ -379,4 +410,4 @@ static func frame_data(room,team:=-1)->Dictionary:
 	return data
 
 static func snapshot(room)->PackedByteArray:
-	return world(frame_data(room))
+	return world(frame_data(room),room.ground if room.kind=="sandbox" else null)

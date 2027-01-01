@@ -3,6 +3,8 @@ extends SceneTree
 const Wire=preload("res://net_protocol.gd")
 const Match=preload("res://net_match.gd")
 const Link=preload("res://net_link.gd")
+const Plan=preload("res://sandbox_plan.gd")
+const Ground=preload("res://sandbox_ground.gd")
 var checks:=0
 var failures:=0
 
@@ -98,10 +100,47 @@ func exercise(mode:String):
 		bad[field][0]={}
 		check(not Wire.valid_world(bad,183,mode),"malformed row "+field)
 
+func expanded_contact():
+	# Exercise both halves of the packed shot independently of when the
+	# last Japanese rifle section reaches a firefight in the live test.
+	var plan:=Plan.defaults()
+	for team in plan.teams:
+		for k in ["rifle","tank","aa"]:team[k]=Plan.CAPS[k]
+	var room=preload("res://sandbox_match.gd").new(plan)
+	var frame:=Wire.frame_data(room,0)
+	var ground:Array=frame.ground
+	check(ground[1].size()==568 and ground[2].size()==60,"all AI slots and landing craft present")
+	if ground[1].size()!=568 or ground[2].size()!=60:return
+	# Slots 255 and 539 are the last riflemen on each side. Let some boats
+	# leave in a different order from arrival, preserving the original IDs.
+	ground[2]=[ground[2][0],ground[2][31],ground[2][32],ground[2][59]]
+	ground[5]=2
+	ground[6]=[539|(255<<10),255|(539<<10)]
+	var parts:=Wire.fragment(Wire.world(frame),room.tick)
+	parts.reverse()
+	var a:=feed(Link.new().receiver,parts,-1,"sandbox")
+	parts.reverse()
+	var b:=feed(Link.new().receiver,parts,-1,"sandbox")
+	check(parts.size()>1 and parts.all(func(p):return p.size()<=1150),"large sandbox remains MTU safe")
+	check(not a.is_empty() and a==b,"both clients reassemble the expanded sandbox in either order")
+	if a.is_empty():return
+	var rows:Array=a.ground[6]
+	check(rows.size()==2 and (int(rows[0])&Ground.SLOT_MASK)==539 and (int(rows[0])>>Ground.SLOT_BITS)==255
+		and (int(rows[1])&Ground.SLOT_MASK)==255 and (int(rows[1])>>Ground.SLOT_BITS)==539,"high rifle IDs survive both directions")
+	check(a.ground[2].map(func(v):return int(v)>>36)==[0,31,32,59],"boat IDs survive gaps")
+	for invalid in [568|(255<<10),255|(568<<10)]:
+		var broken:=a.duplicate(true)
+		broken.ground[6][0]=invalid
+		check(not Wire.valid_world(broken,room.tick,"sandbox"),"out-of-roster contact")
+	var duplicate:=a.duplicate(true)
+	duplicate.ground[2][2]=duplicate.ground[2][1]
+	check(not Wire.valid_world(duplicate,room.tick,"sandbox"),"duplicate boat ID")
+
 func _initialize():
 	if DisplayServer.get_name()!="headless" or AudioServer.get_driver_name()!="Dummy":
 		quit(2)
 		return
 	for mode in ["fleet","air"]: exercise(mode)
+	expanded_contact()
 	print("NET FRAGMENTS ",checks-failures," / ",checks)
 	quit(int(failures>0))

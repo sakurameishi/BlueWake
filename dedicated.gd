@@ -41,7 +41,7 @@ func _initialize():
 		printerr("UDP bind failed: ",error_string(err))
 		quit(3)
 		return
-	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.21.0-test.1 sandbox=4v4")
+	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.22.0-test.1 sandbox=4v4")
 
 func accept_peer(id:int):
 	var nonce:=rng.generate_random_bytes(24).hex_encode()
@@ -157,6 +157,6 @@ func _physics_process(d:float)->bool:
 			var side:int=a.team if kind=="sandbox" and room.ground!=null else -1
 			if not packets.has(side):
 				if side>=0:state.contacts=Wire.contact_mask(room.ground,side)
-				packets[side]=Wire.fragment(Wire.world(state),room.tick)
+				packets[side]=Wire.fragment(Wire.world(state,room.ground if side>=0 else null),room.tick)
 			for chunk in packets[side]:Wire.send(net,a.peer,chunk)
 	return false

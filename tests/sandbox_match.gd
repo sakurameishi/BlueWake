@@ -21,6 +21,12 @@ func check(value:bool,label:String):
 
 func limits():
 	var p:=Plan.defaults()
+	var old:=Plan.defaults()
+	old.teams[0].rifle=72
+	old.teams[1].rifle=58
+	check(Plan.decode(JSON.stringify(old))==old and Plan.unpack(Plan.pack(old))==old,"old saved strengths preserved")
+	old.teams[1].rifle=257
+	check(Plan.unpack(Plan.pack(old)).is_empty(),"reject invalid large roster")
 	for t in p.teams:
 		for k in Plan.CAPS:t[k]=Plan.CAPS[k]
 		t.bomber=4
@@ -37,10 +43,32 @@ func limits():
 	for side in 2:
 		for i in 4:check(room.join(10+side*4+i,side)==side*4+i+1,"team slot")
 		check(room.join(99,side)==0,"no silent side switching")
-	check(room.players.size()==24 and room.combat.ships.size()==32 and room.ground.units.size()==248,"maximum forces")
+	check(room.players.size()==24 and room.combat.ships.size()==32 and room.ground.units.size()==568,"maximum forces")
 	for i in 75:room.step(DT)
-	var frame:=Wire.decode(Wire.snapshot(room))
+	var packet:=Wire.snapshot(room)
+	var frame:=Wire.decode(packet)
 	check(Wire.valid_world(frame,room.tick,"sandbox"),"max world survives wire")
+	check(packet[0]==Wire.ARMY_WORLD and packet.decode_u16(5)==568 and packet.decode_u32(1)<Wire.MAX_BYTES,"independent binary army block")
+	check(frame.ground[1]==room.ground.snapshot()[1],"whole military roster survives losslessly")
+	for value in [0,569,65535]:
+		var bad:=packet.duplicate()
+		bad.encode_u16(5,value)
+		check(Wire.decode(bad).is_empty(),"invalid unit count rejected")
+	for value in [0,65535]:
+		var bad:=packet.duplicate()
+		bad.encode_u16(7,value)
+		check(Wire.decode(bad).is_empty(),"invalid roster length rejected")
+	var fresh:=Wire.new()
+	var parts:=Wire.fragment(packet,room.tick)
+	parts.reverse()
+	var assembled:={}
+	for part in parts:assembled=fresh.receive(part,1,-1,"sandbox")
+	check(not assembled.is_empty() and assembled.ground==frame.ground,"late join reconstructs all units out of order")
+	var again:=Wire.decode(Wire.snapshot(room))
+	check(again.ground[1]==frame.ground[1],"reusing the roster is lossless")
+	room.ground.step(0.2,{},null)
+	var advanced:=Wire.decode(Wire.snapshot(room))
+	check(advanced.ground[1]!=frame.ground[1] and advanced.ground[1]==room.ground.snapshot()[1],"moving boats invalidate the unit cache")
 	check(not Wire.valid_world(frame,room.tick,"fleet"),"distinct standard room")
 	var scout=room.ground.units[0]
 	scout.aboard=false
@@ -183,7 +211,7 @@ func main():
 			g.look(DT)
 			g.ui.queue_redraw()
 			await process_frame
-	check(g.f.state=="air" and g.f.ammo.gun<480 and g.online.ground.units.size()==161,"pilot control and deployed army")
+	check(g.f.state=="air" and g.f.ammo.gun<480 and g.online.ground.units.size()==531,"pilot control and deployed army")
 	g.online.roster=true
 	g.ui.queue_redraw()
 	await process_frame

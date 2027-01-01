@@ -16,6 +16,9 @@ const PIT:=[Vector2.ZERO,Vector2(5,1.5),Vector2(15,4),Vector2(11,3.2),Vector2(15
 const RADIUS:=118.0
 const STEP:=0.20
 const MAX_EVENTS:=112
+const SLOT_BITS:=10
+const SLOT_MASK:=(1<<SLOT_BITS)-1
+const MAX_TRACERS:=48
 const SIZE:=[Vector3(0.86,1.88,0.86),Vector3(3.05,2.77,6.12),Vector3(3.88,2.63,3.8)]
 
 # The layout generator also runs on the dedicated server. It places collision
@@ -53,18 +56,22 @@ class Works:
 			if site.health>0 and site.shape.grow(r).has_point(site.inv*p):return true
 		return false
 
-	func first(a:Vector3,b:Vector3,pad:=0.0)->Array:
+	func first(a:Vector3,b:Vector3,pad:=0.0,any_hit:=false)->Array:
 		var nearest:=[]
 		var dist:=INF
+		# Broad phase only. A rotated local padding projects up to sqrt(2)
+		# on a world axis, with a little slack for grazing contacts.
+		var span:=AABB(a,Vector3.ZERO).expand(b).grow(1.5*pad+0.02)
 		for x in range(floori(minf(a.x,b.x)/SPACE),floori(maxf(a.x,b.x)/SPACE)+1):
 			for z in range(floori(minf(a.z,b.z)/SPACE),floori(maxf(a.z,b.z)/SPACE)+1):
 				for site in cells.get(Vector2i(x,z),[]):
-					if site.health<=0:continue
+					if site.health<=0 or not span.intersects(site.bounds):continue
 					var shape:AABB=site.shape
 					if pad>0.0:shape=shape.grow(pad)
 					var hit=shape.intersects_segment(site.inv*a,site.inv*b)
 					if hit==null:continue
 					var p:Vector3=site.frame*hit
+					if any_hit:return [p,site]
 					var d:=a.distance_squared_to(p)
 					if d<dist:
 						nearest=[p,site]
@@ -134,6 +141,8 @@ var _accum:=0.0
 var _replan:=0.0
 var _regroup:=0.0
 var _cells:={}
+var _sweep_cells:=[{},{}]
+const CLOSE_CELL:=28.0
 var _events:=[]
 var _event_id:=0
 var _shots:=[]
@@ -141,6 +150,7 @@ var _shot_id:=0
 var _supply:=[[],[]]
 var _changed:=true
 var _snapshot:=[]
+var _packed_units:=PackedByteArray()
 
 func _init(settings:Dictionary):
 	plan=settings
@@ -360,6 +370,14 @@ func _deploy(u:Unit,i:int,n:int):
 	u.aboard=false
 	var phi:=i+n*2.4+u.kind
 	var p:Vector3=zones[i]+Vector3(cos(phi),0,sin(phi))*(38+n%7*9+u.kind*4)
+	# A reinforced garrison fields an inner squad plus a support line.
+	# Spread the latter behind and to the sides of the post, not in the
+	# same capture circle. They are available to counterattack a breach.
+	if u.kind==0 and n>=12:
+		var rear:Vector3=zones[i]-_beach.pos
+		rear.y=0
+		rear=rear.normalized()*(1 if u.team==1 else -1)
+		p=zones[i]+rear*(132+9*(n%6))+rear.cross(Vector3.UP)*(sin(phi)*132)
 	if u.kind==2:
 		var places:=[]
 		for v in _batteries:
@@ -375,13 +393,20 @@ func _embark(u:Unit,j:int):
 	var count:int=[8,1,1][u.kind]
 	if j%count==0:
 		var n:=_boats.size()
-		var dock:Vector3=_beach.pos+_beach.right*(6*((17*n+20)%41-20))
+		# Preserve the original lanes for small rosters. Further waves
+		# extend to both flanks rather than reusing occupied landing sites.
+		var lane:=(17*n+20)%41-20
+		if n>=41:lane=(21+(n-41)/2)*(1 if n%2 else -1)
+		var dock:Vector3=_beach.pos+_beach.right*(6*lane)
 		var dir:Vector3=_beach.dir
 		for i in range(-90,110,2):
 			if height(dock+dir*i)>0.22:
 				dock+=dir*i
 				break
-		var pos:=dock-dir*(160+27*(n/7))
+		# A larger infantry complement must not queue every tank behind
+		# thirty-two transports. Bring armored pairs in with the first waves.
+		var wave:=j/3 if u.kind==1 else n/7
+		var pos:=dock-dir*(132+23*wave)
 		_boats.append({"pos":pos,"dock":dock,"drop":-1.0})
 	u.boat=_boats.size()-1
 	u.aboard=true
@@ -406,7 +431,10 @@ func _land(dt:float):
 		u.aboard=false
 		u.pos=u.anchor
 		if u.kind!=2:
-			var p:Vector3=_beach.pos+_beach.dir*106+_beach.right*(int(u.index*17%61)-30)
+			# Sections fan out from their own landing lane instead of
+			# converging on the same narrow waypoint just past the surf.
+			var p:Vector3=b.dock+_beach.dir*93+_beach.right*(int(u.index*17%19)-9)
+			p.y=height(p)
 			u.road=PackedVector3Array([u.pos,p,zones[u.post]])
 			u.leg=1
 			u.anchor=_station_point(u)
@@ -446,6 +474,10 @@ func _plan_orders():
 		for u in units:
 			if u.team!=team or u.kind==2 or u.hp<=0 or u.aboard or u.leg>0:continue
 			var i:=u.post
+			var contested:bool=control[i]>20 if team==1 else control[i]<80
+			if contested and u.kind==0 and u.anchor.distance_squared_to(zones[i])>RADIUS*RADIUS:
+				u.anchor=_station_point(u)
+				continue
 			if owners[i]!=team or cost[i]>=1000:continue
 			var hold:=mini(8,roundi(wave_size*0.27*t.garrison[i]/maxi(1,total)))
 			if assigned[i]<hold:
@@ -526,7 +558,7 @@ func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
 	var mid:=height(a.lerp(p,0.5))
 	if minf(mid,p.y)<0.26 or maxf(absf(a.y-mid),absf(mid-p.y))>2.6:return -1
 	var rise:=Vector3.UP*(pad+0.33)
-	if not forts.first(a+rise,p+rise,pad).is_empty():return -1
+	if not forts.first(a+rise,p+rise,pad,true).is_empty():return -1
 	if not _visible(p+Vector3.UP*(1.7 if tank else 1.1),enemy):return 2
 	if not _visible(p+Vector3.UP*0.43,enemy):return 1
 	return 0
@@ -633,21 +665,50 @@ func _capture(dt:float):
 
 func _index():
 	_cells.clear()
+	for grid in _sweep_cells:grid.clear()
 	for u in units:
 		if u.hp<=0:continue
 		var key:=Vector2i(floori(u.pos.x/175),floori(u.pos.z/175))
-		if not _cells.has(key):_cells[key]=[]
-		_cells[key].append(u)
+		# Keep the original spatial and roster order for tied hits. Filter
+		# whole friendly columns here instead of in each passing projectile.
+		if not _cells.has(key):_cells[key]=[[],[],[]]
+		var bucket:Array=_cells[key]
+		bucket[0].append(u)
+		bucket[1+u.team].append(u)
+		var fine:Dictionary=_sweep_cells[u.team]
+		var tile:=Vector2i(floori(u.pos.x/CLOSE_CELL),floori(u.pos.z/CLOSE_CELL))
+		if not fine.has(tile):fine[tile]=[]
+		fine[tile].append(u)
 
-func _near(p:Vector3,r:float)->Array:
+# Bullet paths need only a few metres around their sweep. Keep the large
+# observation bins separate so a burst never walks a whole beach column.
+func _along(a:Vector3,b:Vector3,team:int)->Array:
+	if team<0:return _near((a+b)*0.5,8+0.5*a.distance_to(b))
+	var span:=AABB(a,Vector3.ZERO).expand(b).grow(6.0)
+	var found:=[]
+	for id in drivers:
+		var u:Unit=drivers[id]
+		if u.team==team and u.hp>0 and span.has_point(u.pos):found.append(u)
+	# A tracked unit can have moved up to 15.2 m/s * STEP since indexing.
+	var grid:Dictionary=_sweep_cells[team]
+	var margin:=4.0
+	for x in range(floori((span.position.x-margin)/CLOSE_CELL),floori((span.end.x+margin)/CLOSE_CELL)+1):
+		for z in range(floori((span.position.z-margin)/CLOSE_CELL),floori((span.end.z+margin)/CLOSE_CELL)+1):
+			var key:=Vector2i(x,z)
+			if grid.has(key):found.append_array(grid[key])
+	return found
+
+func _near(p:Vector3,r:float,team:=-1)->Array:
 	var found:=[]
 	# Driver positions update every physics tick, independently of AI cells.
-	for u:Unit in drivers.values():
+	for id in drivers:
+		var u:Unit=drivers[id]
+		if team>=0 and u.team!=team:continue
 		if u.hp>0 and u.pos.distance_squared_to(p)<=(r+4.0)*(r+4.0):found.append(u)
 	for x in range(floori((p.x-r)/175),floori((p.x+r)/175)+1):
 		for z in range(floori((p.z-r)/175),floori((p.z+r)/175)+1):
 			var key:=Vector2i(x,z)
-			if _cells.has(key):found.append_array(_cells[key])
+			if _cells.has(key):found.append_array(_cells[key][team+1])
 	return found
 
 func _visible(a:Vector3,b:Vector3,air:=false)->bool:
@@ -655,7 +716,7 @@ func _visible(a:Vector3,b:Vector3,air:=false)->bool:
 	for i in range(1,steps):
 		var probe:=a.lerp(b,float(i)/steps)
 		if probe.y<terrain.height_at(probe):return false
-	return forts.first(a,b).is_empty()
+	return forts.first(a,b,0.0,true).is_empty()
 
 func _eye(u:Unit)->Vector3:
 	return u.pos+Vector3.UP*(u.spec.turret_y*0.73 if u.kind==1 else (1.02 if u.kind==0 else 1.6))
@@ -672,8 +733,9 @@ func _scan(u:Unit):
 	var origin:Vector3=u.motor.origin(u) if tank else u.pos+Vector3.UP*1.5
 	var reach:=590.0 if tank else 212.0
 	var options:Array[Vector2]=[]
-	for v:Unit in _near(origin,reach):
-		if v.team==u.team or v.hp<=0 or v.aboard:continue
+	var nearest:=Vector2(INF,INF)
+	for v:Unit in _near(origin,reach,1-u.team):
+		if v.hp<=0 or v.aboard:continue
 		var distance:=origin.distance_to(v.pos)
 		if distance>reach:continue
 		var score:=distance
@@ -686,16 +748,19 @@ func _scan(u:Unit):
 		elif v.kind==1:
 			# Close armor is an immediate threat, never a rifle target.
 			score+=0.0 if distance<70.0 else 220.0
-		options.append(Vector2(score,v.index))
+		var option:=Vector2(score,v.index)
+		options.append(option)
+		if option<nearest:nearest=option
 	u.locked=-1
 	u.next_scan=elapsed+0.8+0.2*(u.index%3)
-	options.sort()
 	var offset:=u.sweep
 	if options.size()>6:u.sweep=(offset+4)%(options.size()-2)
 	for n in mini(6,options.size()):
+		# A clear first choice needs no sort, even in a crowded sector.
+		if n==1:options.sort()
 		var i:=n
 		if n>=2 and options.size()>6:i=2+(offset+n-2)%(options.size()-2)
-		var v:=_contact(int(options[i].y))
+		var v:=_contact(int(nearest.y if n==0 else options[i].y))
 		if v==null:continue
 		var p:=_eye(v)
 		if not _visible(origin,p):continue
@@ -724,8 +789,9 @@ func _lane_clear(u:Unit,a:Vector3,b:Vector3)->bool:
 	var line:=b-a
 	var length_sq:=line.length_squared()
 	if length_sq<0.01:return false
-	for v:Unit in _near((a+b)*0.5,sqrt(length_sq)*0.5+5.0):
-		if v==u or v.team!=u.team or v.aboard or v.hp<=0:continue
+	var allied:=_along(a,b,u.team) if length_sq<212*212 else _near((a+b)*0.5,sqrt(length_sq)*0.5+5.0,u.team)
+	for v:Unit in allied:
+		if v==u or v.aboard or v.hp<=0:continue
 		var along:=(v.pos-a).dot(line)/length_sq
 		if along<=0 or along>=1:continue
 		var offset:=a+line*along-v.pos
@@ -794,8 +860,8 @@ func _fire(u:Unit):
 	enemy.encounter.incoming(elapsed,1.0 if hit else 0.36)
 	if hit:
 		_damage(enemy,0.56 if enemy.kind==0 else 0.43)
-	if _shots.size()>=18:_shots.pop_front()
-	_shots.append(u.index|(enemy.index<<8))
+	if _shots.size()>=MAX_TRACERS:_shots.pop_front()
+	_shots.append(u.index|(enemy.index<<SLOT_BITS))
 	_shot_id+=1
 
 func _escort(u:Unit,attached:Dictionary):
@@ -803,8 +869,8 @@ func _escort(u:Unit,attached:Dictionary):
 	# including player-driven tanks. Preserve the original route as fallback.
 	var leader:Unit
 	var best:=380.0
-	for v:Unit in _near(u.pos,380):
-		if v.team!=u.team or v.hp<=0 or v.aboard or v.kind==2 or attached.has(v.index):continue
+	for v:Unit in _near(u.pos,380,u.team):
+		if v.hp<=0 or v.aboard or v.kind==2 or attached.has(v.index):continue
 		if v.leg<=0 and v.driver==0:continue
 		if v.kind==1 and v.spec.aa:continue
 		var score:=v.pos.distance_to(u.pos)+(95 if v.kind==0 else 0)-(85 if v.driver>0 else 0)
@@ -836,7 +902,7 @@ func _machine_guns(u:Unit,players:Dictionary,combat):
 	var axis:Vector3=-(m.hull*Basis(Vector3.UP,m.turret)*Basis(Vector3.RIGHT,m.barrel)).z
 	m.guns.step(STEP,u.armor,u.pos,m.hull,m.turret,m.barrel,axis)
 	if m.fixing or combat==null:return
-	var nearby:=_near(u.pos,290)
+	var nearby:=_near(u.pos,290,1-u.team)
 	for i in m.guns.stations.size():
 		var s:Dictionary=m.guns.stations[i]
 		if not s.ready or s.ammo==0:continue
@@ -858,7 +924,7 @@ func _machine_guns(u:Unit,players:Dictionary,combat):
 			var mid:Vector3=axis if s.key=="coax" else -(base*Basis(Vector3.UP,s.zero)).z
 			var limit:=cos(0.024 if s.key=="coax" else s.arc.x)
 			for v:Unit in nearby:
-				if v.team==u.team or v.kind!=0 or v.aboard or v.hp<=0:continue
+				if v.kind!=0 or v.aboard or v.hp<=0:continue
 				var point:=v.pos+Vector3.UP*1.12
 				var dist:=origin.distance_to(point)
 				if dist>290 or dist>=best or origin.direction_to(point).dot(mid)<limit:continue
@@ -1066,8 +1132,13 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 	var contact:=forts.first(start,end)
 	if not contact.is_empty():end=contact[0]
 	var direct:Unit
-	for u:Unit in _near((start+end)/2,8+0.5*start.distance_to(end)):
-		if u.hp<=0 or u.team==s.team:continue
+	# The 175 m cells serve long-range observation as well as short bullet
+	# sweeps. All collision volumes, including a turned turret on a slope,
+	# fit inside 6 m of their origin. Keep the exact local rays for survivors.
+	var span:=AABB(start,Vector3.ZERO).expand(end).grow(6.0)
+	var opposing:int=1-s.team if s.team==0 or s.team==1 else -1
+	for u:Unit in _along(start,end,opposing):
+		if u.hp<=0 or not span.has_point(u.pos):continue
 		var inv:Basis=u.motor.hull.transposed() if u.kind==1 else Basis(Vector3.UP,u.heading)
 		var v
 		if u.kind==1:
@@ -1099,7 +1170,7 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 			if direct!=u:
 				if (k==0 and not explosive) or end.distance_to(at)>radius+2:continue
 				amount*=1.0-smoothstep(0,radius+2,end.distance_to(at))
-				if not forts.first(end.lerp(at,0.05),at).is_empty():amount*=0.19
+				if not forts.first(end.lerp(at,0.05),at,0.0,true).is_empty():amount*=0.19
 			if u.kind==0:amount*=9.8
 			if amount>0:
 				if u.driver==0 and not u.aboard and u.kind!=2:
@@ -1150,6 +1221,7 @@ func _mark(k:int,p:Vector3,pit:=false):
 func snapshot()->Array:
 	if terrain==null:return []
 	if not _changed:return _snapshot
+	_packed_units=PackedByteArray()
 	var progress:=[]
 	for i in 9:progress.append(roundi(control[i])|(owners[i]<<7))
 	var soldiers:=[]
@@ -1160,13 +1232,22 @@ func snapshot()->Array:
 			(_angle(u.heading)<<36)|(_angle(u.aim)<<42)|(int(u.mg)<<48)|
 			(int(u.aboard)<<49)|(int(u.flash)<<50)|(int(u.raised>0.25)<<51))
 	var boats:=[]
-	for b in _boats:
+	for i in _boats.size():
+		var b:Dictionary=_boats[i]
 		if b.drop>32:continue
-		boats.append(_xy(b.pos)|(clampi(roundi(b.drop*10),0,15)<<32))
+		boats.append(_xy(b.pos)|(clampi(roundi(b.drop*10),0,15)<<32)|(i<<36))
 	_snapshot=[progress,soldiers,boats,_event_id,_events.duplicate(),_shot_id,_shots.duplicate(),
 		[ceili(repairs[0]),ceili(repairs[1])],guns]
 	_changed=false
 	return _snapshot
+
+# The server sends four flight snapshots per ground update, to both sides.
+# Pack the immutable roster once, while keeping every UDP world independent.
+func packed_units(rows:Array)->PackedByteArray:
+	if _snapshot.is_empty() or not is_same(rows,_snapshot[1]):return PackedByteArray()
+	if _packed_units.is_empty() and not rows.is_empty():
+		_packed_units=PackedInt64Array(rows).to_byte_array().compress(FileAccess.COMPRESSION_DEFLATE)
+	return _packed_units
 
 static func _int(v,limit:int)->bool:
 	return (v is int or v is float) and is_finite(v) and v>=0 and v<=limit and int(v)==v
@@ -1177,19 +1258,21 @@ static func valid(data)->bool:
 	if data.size()!=9:return false
 	for i in [0,1,2,4,6,7,8]:
 		if not data[i] is Array:return false
-	if data[0].size()!=9 or data[1].size()>248 or data[2].size()>40 or data[7].size()!=2:return false
+	if data[0].size()!=9 or data[1].size()>Plan.MAX_GROUND or data[2].size()>Plan.MAX_BOATS or data[7].size()!=2:return false
 	if not _int(data[3],2147483647) or not _int(data[5],2147483647):return false
-	if data[4].size()>mini(data[3],MAX_EVENTS) or data[6].size()>mini(data[5],18):return false
+	if data[4].size()>mini(data[3],MAX_EVENTS) or data[6].size()>mini(data[5],MAX_TRACERS):return false
 	for v in data[0]:
 		if not _int(v,228) or (int(v)&127)>100:return false
 	for v in data[1]:
 		if not _int(v,(1<<52)-1) or ((int(v)>>33)&3)>2:return false
+	var hull:=-1
 	for v in data[2]:
-		if not _int(v,(1<<36)-1):return false
+		if not _int(v,(Plan.MAX_BOATS<<36)-1) or (int(v)>>36)<=hull:return false
+		hull=int(v)>>36
 	for v in data[4]:
 		if not _int(v,(1<<47)-1):return false
 	for v in data[6]:
-		if not _int(v,65535) or (int(v)&255)>=data[1].size() or (int(v)>>8)>=data[1].size():return false
+		if not _int(v,(1<<(2*SLOT_BITS))-1) or (int(v)&SLOT_MASK)>=data[1].size() or (int(v)>>SLOT_BITS)>=data[1].size():return false
 	for v in data[7]:
 		if not _int(v,48):return false
 	if data[8].size()>32:return false

@@ -7,6 +7,7 @@ uniform sampler2D cloud_map : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D swell : filter_linear_mipmap, repeat_enable;
 uniform vec3 toward_sun;
 uniform float elapsed;
+uniform bool economy = false;
 // The radial grid follows the eye. Use simulation coordinates for the wave
 // phase so that the water keeps moving under the ship as the origin shifts.
 uniform vec3 simulation_eye;
@@ -31,12 +32,22 @@ void fragment() {
 	vec3 eye = to_eye / dist;
 	vec2 p = point_at_sea.xz;
 	vec2 t = elapsed * vec2(-0.009, 0.032);
+	// The full wave stack remains under the aircraft and along the
+	// ship. Use filtered swell and a broad sky reflection offshore.
+	float offshore = economy ? smoothstep(80.0, 175.0, dist) : 0.0;
 	vec4 ground_swell = texture(swell, p / 282.0 + t * 0.62);
 	vec4 main_wind = texture(swell, p / 76.0 + t);
-	vec4 chop = texture(swell, p.yx / 17.5 + t.yx * 1.89);
-	vec4 ripple = texture(swell, p / 3.64 + t * 3.37);
-	// Long waves that stay readable in high-altitude flight.
-	vec4 long_wind = texture(swell, p.yx / 1210.0 + t.yx * 0.16);
+	vec4 chop = vec4(0.5, 0.5, 0.35, 0.5);
+	vec4 ripple = vec4(0.5);
+	vec4 long_wind = vec4(0.5, 0.5, 0.33, 0.5);
+	vec2 dx = dFdx(p);
+	vec2 dy = dFdy(p);
+	if (offshore < 1.0) {
+		chop = mix(textureGrad(swell, p.yx / 17.5 + t.yx * 1.89,dx.yx/17.5,dy.yx/17.5),chop,offshore);
+		ripple = mix(textureGrad(swell, p / 3.64 + t * 3.37,dx/3.64,dy/3.64),ripple,offshore);
+		long_wind = mix(textureGrad(swell, p.yx / 1210.0 + t.yx * 0.16,dx.yx/1210.0,dy.yx/1210.0),long_wind,offshore);
+	}
+
 	vec2 slope = (ground_swell.rg - 0.5) * 0.30 + (main_wind.rg - 0.5) * 0.56;
 	slope += (chop.gr - 0.5) * 0.53 + (ripple.rg - 0.5) * 0.42;
 	slope += (long_wind.gr - 0.5) * 0.19;

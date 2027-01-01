@@ -140,7 +140,7 @@ func controls_and_wire():
 		var model:=mini(1+(i%4),Armor.ROSTERS[side].size())
 		check(r.join(101+i,side)==i+1 and pick(r,i+1,model),"choose vehicle %d"%i)
 		check(r.ground.driver_state(i+1).type==Armor.ROSTERS[side][model-1],"correct faction %d"%i)
-	check(r.players.size()==24 and r.ground.units.size()==248 and r.ground.drivers.size()==8,"driver seats do not consume AI")
+	check(r.players.size()==24 and r.ground.units.size()==568 and r.ground.drivers.size()==8,"driver seats do not consume AI")
 	check(r._vacant(0) and r._vacant(1),"no hidden occupied carrier")
 	var cmd:=controls(r,3)
 	for item in [[0,1],[1,-1],[2,INF],[3,-1.1],[4,NAN],[5,3.2],[6,1.7],[7,2],[8,0.5],[9,"0"],[10,true],[11,3]]:

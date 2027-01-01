@@ -14,6 +14,7 @@ static var _shots: Dictionary = {}
 static var _trails: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _particles: Array = []
+var economy:=false
 var _batches: Array[MultiMesh] = []
 var _wakes: Array[MeshInstance3D] = []
 var _aa_batches:Array[MultiMesh]=[]
@@ -410,6 +411,11 @@ func step(d: float, ships: Array, eye: Vector3) -> void:
 		else:p.position += p.velocity*d
 		p.velocity.y -= p.gravity*d
 		p.rotation += p.spin*d
+		# Preserve near spray and muzzle flashes. Skip matrix uploads for
+		# tiny far-off puffs; age and random streams are unaffected.
+		if economy:
+			var reach:=maxf(1450.0,p.size.x*610.0)
+			if p.position.distance_squared_to(eye)>reach*reach:continue
 		var u := p.age/p.duration
 		var color := p.color
 		color.a *= 1.0 - smoothstep(0.09,1.0,u)

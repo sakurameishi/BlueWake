@@ -323,7 +323,7 @@ func _click(p:Vector2):
 		if r.size.x>200 and p.x<r.position.x+218:return
 		var part:=p.x-r.position.x-(218 if r.size.x>200 else 0)
 		if id.left(-1) in BRANCHES and part>42 and part<r.size.x-42:
-			# Drag on the scale to choose a precise strength without 96 clicks.
+			# Drag for large changes. Wheel and arrows still step by one.
 			_scale(p)
 			_repeat="scale"
 			return
@@ -489,6 +489,7 @@ func _forces():
 			var hot:=_hot(id)
 			var value:int=plan.teams[t][key]
 			var label:=str(value)
+			if key=="rifle":label="%d 人"%value
 			if key=="wave":label="%d 秒"%value if value else "关闭"
 			if key=="lives" and value==0:label="无限"
 			if t==0:

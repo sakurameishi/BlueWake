@@ -32,6 +32,7 @@ var roll_time:=0.0
 var climb_axis:=Vector3.FORWARD
 var chassis
 var deck_launch:=false
+var pose_phase:=0
 var airbase:=-1
 var _retarget := 0.0
 var _withdraw := 0.0
@@ -322,7 +323,7 @@ func update(d:float,g):
 		smoke_time=0.115
 		g.fx.smoke(pos,1.9,false)
 	model.transform = Transform3D(Basis(Vector3.UP,-heading)*Basis(Vector3.RIGHT,pitch)*Basis(Vector3.BACK,-bank),pos)
-	if g.frames%3==0 or (deck_launch and launched):
+	if g.frames%3==pose_phase or (deck_launch and launched):
 		var gear:=1.0-smoothstep(0.85,3.05,age) if chassis!=null else 0.0
 		if chassis!=null:
 			chassis.state="air"

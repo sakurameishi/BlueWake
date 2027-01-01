@@ -252,5 +252,5 @@ func _pressure():
 				room.control(id,[0,2+i,room.players[id].generation,0.32,0.1,id*0.21,0.16,0,0,1,0,0])
 		room.step(DT)
 	var frame:=Wire.decode(Wire.snapshot(room))
-	check(Wire.valid_world(frame,room.tick,"sandbox") and frame.ground[1].size()==248 and room.ground.drivers.size()==8,"max ground and drivers")
+	check(Wire.valid_world(frame,room.tick,"sandbox") and frame.ground[1].size()==568 and room.ground.drivers.size()==8,"max ground and drivers")
 	for i in 8:check(frame.planes[i].car.shots>1,"live synchronized ammo")

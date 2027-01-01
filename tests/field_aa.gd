@@ -28,7 +28,13 @@ func exercise(kind:String,american:bool):
 	var initial:Transform3D=unit.model.transform
 	var normal=land.spawn(kind,american,land.point(97,100),0)
 	check(unit.mg_ready() and not normal.mg_ready(),"selective equipment "+kind)
-	check(unit.mg_gun.mesh.get_surface_count()==1 and unit.mg_tip.get_parent()==unit.mg_gun,"visible pivot and muzzle")
+	var gun_mesh:Mesh
+	if kind=="rifle":
+		var batch=land.models._companies["rifle_US_MG" if american else "rifle_JP_MG"]
+		gun_mesh=batch._gun.mesh
+		check(batch._members.any(func(member):return member.root==unit.model and member.gun==unit.mg_gun),"infantry mesh tracks the individual gun")
+	else:gun_mesh=unit.mg_gun.mesh
+	check(gun_mesh.get_surface_count()==1 and unit.mg_tip.get_parent()==unit.mg_gun,"visible pivot and muzzle")
 	check(unit.mg_angles(unit.pos+Vector3.UP*100)==Vector2.INF and unit.mg_angles(unit.pos+Vector3(0,30,110))==Vector2.INF,"elevation and traverse limits")
 	enemy.pos=aim
 	enemy.vel=Vector3.ZERO
@@ -96,7 +102,7 @@ func run():
 			if u.kind=="rifle":
 				rifles+=1
 				if u.mg_ready(): armed+=1
-		check(armed>0 and armed<rifles and rifles>=(132 if low else 220) and rifles<=(168 if low else 280),"mixed rifle squads")
+		check(armed>0 and armed<rifles and rifles==(288 if low else 504),"mixed rifle squads")
 		check(land.column[1].mg_ready() and not land.column[0].mg_ready(),"mixed tank platoon")
 		for kind in ["rifle","tank"]:
 			exercise(kind,true)

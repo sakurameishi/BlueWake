@@ -33,6 +33,7 @@ var fire_cd:=0.0
 var barrages:=[]
 var tick:=0
 var accumulator:=0.0
+var _group_cursor:=0
 var wave_ready:=false
 var expanded:=true
 var designations:=0
@@ -51,6 +52,8 @@ var _batteries:=[]
 var _disabled:={}
 var _next_cleanup:=0.0
 var _next_teams:=0.0
+var _sectors:=[[],[],[],[],[],[]]
+var _sector_cursor:=6
 var _last_tick:={}
 var front
 var reports:=preload("res://ground_reports.gd").new()
@@ -397,6 +400,7 @@ func _cleanup():
 			continue
 		u.release()
 		u.model.queue_free()
+		_groups[u.serial%_groups.size()].erase(u)
 		front.march.erase(u.serial)
 		_last_tick.erase(u.serial)
 		_disabled.erase(u.serial)
@@ -426,6 +430,13 @@ func _service(u,d:float):
 			u.smoke_time=0.22
 			g.fx.smoke(u.pos+Vector3.UP*1.5,2.4,true)
 
+func _coordinate_next():
+	var roster:Array=_sectors[_sector_cursor]
+	if not roster.is_empty():
+		preload("res://ground_contact.gd").coordinate(clock,roster,false,driver)
+		roster.clear()
+	_sector_cursor+=1
+
 func step(d:float):
 	forts.step(d)
 	while not forts.secondary.is_empty():
@@ -439,24 +450,59 @@ func step(d:float):
 		driver.suppressed-=d
 		_service(driver,d)
 	accumulator+=d
+	if not front.pending.is_empty():front.arrive(d)
+	if _sector_cursor<_sectors.size():_coordinate_next()
+	# Spread a 100 ms AI cycle over its first five physics frames. The last
+	# frame updates the spatial index, landings and strategic orders. At
+	# larger time steps drain every due group, even if several share a frame.
+	var whole_cycle:=_group_cursor==0 and accumulator>=0.095
+	if not whole_cycle:
+		if not _incoming.is_empty() and accumulator<0.095:_arrivals()
+		var due:=mini(_groups.size(),floori(accumulator*60.0+0.00001))
+		while _group_cursor<due:
+			_step_group(_groups[_group_cursor],tick+1,0.1)
+			_group_cursor+=1
 	if accumulator<0.095:return
 	var delta:=accumulator
 	accumulator=0.0
+	_group_cursor=0
 	tick+=1
 	if clock>=_next_cleanup:_cleanup()
 	_index_units()
 	_landings(delta)
 	if clock>=front.next:front.regroup()
 	if clock>=_next_teams:
-		preload("res://ground_contact.gd").coordinate(clock,units,false,driver)
+		# Team reports are local to one side of one sector. Keep every
+		# such roster intact, but stagger independent sectors across frames.
+		if whole_cycle:
+			preload("res://ground_contact.gd").coordinate(clock,units,false,driver)
+		else:
+			for u in units:
+				if u.dead or u==driver or u.kind not in ["rifle","tank"]:continue
+				var sector:=posmod(2*int(u.post)+int(u.us),_sectors.size())
+				_sectors[sector].append(u)
+			_sector_cursor=0
+			_coordinate_next()
 		_next_teams=clock+1.0
-	for u in units:
+	# A caller advancing a whole cycle in one call keeps the original order.
+	if whole_cycle:_step_group(units,tick,delta)
+	if clock>=_next_check or clock>=LIMIT:
+		_progress(clock-(_next_check-0.6))
+		_next_check=clock+0.6
+		if phase>=zones.size():return
+		if clock>=_next_call:_dispatch()
+		if not pending:locked=goal()
+		reports.update(self)
+		if _next_call-clock>6.0:reports.callout(g,clock,SECTORS[code])
+
+func _step_group(group:Array,cycle:int,delta:float):
+	for u in group:
 		if u.dead:
 			_remains(u,delta)
 			continue
 		if u.kind=="landing" or u==driver:continue
 		var near:bool=u.kind=="aa" or g.f.p.distance_squared_to(u.pos)<1100*1100
-		var slot:int=tick+u.serial
+		var slot:int=cycle+u.serial
 		if not near and slot%3!=0:continue
 		var dt:=minf(0.30,clock-float(_last_tick.get(u.serial,clock-delta)))
 		_last_tick[u.serial]=clock
@@ -482,11 +528,3 @@ func step(d:float):
 			elif not watching or u.kind=="tank":_fire(u,dt)
 			if near and u.armor!=null:_support_guns(u,dt)
 		u.pose(terrain,dt)
-	if clock>=_next_check or clock>=LIMIT:
-		_progress(clock-(_next_check-0.6))
-		_next_check=clock+0.6
-		if phase>=zones.size():return
-		if clock>=_next_call:_dispatch()
-		if not pending:locked=goal()
-		reports.update(self)
-		if _next_call-clock>6.0:reports.callout(g,clock,SECTORS[code])

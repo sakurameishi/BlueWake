@@ -126,11 +126,11 @@ func run():
 			editor._adjust(id,2)
 			check(t[k]==(8-t.bomber if k=="fighter" else 8-t.fighter if k=="bomber" else Plan.CAPS[k]),"maximum "+id)
 		pick("rifle"+str(i))
-		check(t.rifle==48,"strength scale")
+		check(t.rifle==128,"strength scale")
 		pick("rifle"+str(i),-65)
-		check(t.rifle==47,"decrement strength")
+		check(t.rifle==127,"decrement strength")
 		click(editor._buttons["rifle"+str(i)].get_center(),MOUSE_BUTTON_WHEEL_UP)
-		check(t.rifle==48,"wheel")
+		check(t.rifle==128,"wheel")
 	pick("tab2")
 	for code in ["okinawa","iwo"]:
 		editor.plan.map=code

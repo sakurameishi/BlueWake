@@ -13,6 +13,9 @@ var terrain
 var forts
 var models
 var units: Array=[]
+# Five interleaved groups leave the sixth 60 Hz frame for front upkeep.
+# Five is coprime to both the three-tick distant and nine-tick sight clocks.
+var _groups:=[[],[],[],[],[]]
 var driver
 var last_armor:Dictionary={}
 var _replay_serial:=0
@@ -53,12 +56,15 @@ func _key(p:Vector3)->Vector2i:
 
 func _index(u):
 	var k:=_key(u.pos)
-	if not _cells.has(k):_cells[k]=[]
-	_cells[k].append(u)
+	# Preserve insertion order for first-hit queries. The other two lists
+	# avoid rechecking the whole friendly formation for each sight scan.
+	if not _cells.has(k):_cells[k]=[[],[],[]]
+	var group:Array=_cells[k]
+	group[0].append(u)
+	group[1+int(u.us)].append(u)
 
 var _incoming:Array=[]
-func _index_units():
-	if _haze!=null:_haze.step(clock)
+func _arrivals():
 	for i in range(_incoming.size()-1,-1,-1):
 		var shell:Array=_incoming[i]
 		if shell[0]>clock:continue
@@ -72,6 +78,9 @@ func _index_units():
 				contact=[contact[0]]
 		hit(contact,shell[2],shell[3],false,shell[4])
 
+func _index_units():
+	if _haze!=null:_haze.step(clock)
+	_arrivals()
 	_cells.clear()
 	_claims.clear()
 	for u in units:
@@ -79,16 +88,16 @@ func _index_units():
 
 # A ground update can move a vehicle across a seam before the next rebuild.
 # Expand the swept bounds for motion, keeping the exact oriented box test.
-func _near(p:Vector3,r:float)->Array:
+func _near(p:Vector3,r:float,group:=0)->Array:
 	var a:=_key(p-Vector3(r+8,0,r+8))
 	var b:=_key(p+Vector3(r+8,0,r+8))
-	if a==b:return _cells.get(a,[])
-	if (b.x-a.x+1)*(b.y-a.y+1)>90:return units
+	if a==b:return _cells[a][group] if _cells.has(a) else []
+	if group==0 and (b.x-a.x+1)*(b.y-a.y+1)>90:return units
 	var result:=[]
 	for x in range(a.x,b.x+1):
 		for z in range(a.y,b.y+1):
 			var key:=Vector2i(x,z)
-			if _cells.has(key):result.append_array(_cells[key])
+			if _cells.has(key):result.append_array(_cells[key][group])
 	return result
 
 
@@ -109,6 +118,7 @@ func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false,vehicle:=""):
 	u.reload=rng.randf_range(0.3,1.55)
 	u.lane=p.x-center.x
 	units.append(u)
+	_groups[u.serial%_groups.size()].append(u)
 	_index(u)
 	return u
 
@@ -270,22 +280,50 @@ func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->Stri
 	return note
 
 
+# Reject a sight line early only when a point on it is inside the actual
+# terrain. Uncertain or clear samples still need the full ray, including
+# damaged walls and narrow ridges. Projectile traces always need first hit.
+func _screened(a:Vector3,b:Vector3)->bool:
+	var p:=a.lerp(b,0.5)
+	if terrain.height_at(p)>p.y+0.02:return true
+	p=a.lerp(b,0.25)
+	if terrain.height_at(p)>p.y+0.02:return true
+	p=a.lerp(b,0.75)
+	if terrain.height_at(p)>p.y+0.02:return true
+	return not terrain.trace(a,b).is_empty() or not forts.trace(a,b).is_empty()
+
 # Scan on a staggered schedule. A target hidden by a ridge or intact facade
 # may be acquired again after a wall is breached.
 func _scan(u):
-	var closest:=600.0 if u.kind=="tank" else 235.0
+	var infantry:bool=u.kind=="rifle"
+	var closest:=235.0 if infantry else 600.0
+	var limit:=closest*closest
 	var candidate=null
 	var a:Vector3=u.aim_point()
-	var nearby:=_near(a,closest)
+	var origin:Vector3=u.pos
+	var nearby:=_near(a,closest,2-int(u.us))
 	var ranked:=PackedVector2Array()
 	var armor_threats:=PackedVector2Array()
+	var nearest:=-1
+	var best:=INF
 	for i in nearby.size():
 		var other=nearby[i]
-		if other.us==u.us or other.dead or a.distance_squared_to(other.pos)>closest*closest+32.0: continue
+		if other.dead:continue
+		# All riflemen share an eye height. In a dense landing party only
+		# the first visible candidate needs a full aim point and sight ray.
+		if infantry and other.kind=="rifle":
+			var sq:=origin.distance_squared_to(other.pos)
+			if sq<=limit:
+				ranked.append(Vector2(sq,i))
+				if sq<best:
+					best=sq
+					nearest=i
+			continue
+		if a.distance_squared_to(other.pos)>limit+32.0:continue
 		var b:Vector3=other.aim_point()
 		var range_m:=a.distance_to(b)
 		if range_m>closest: continue
-		if u.kind=="rifle" and other.kind!="rifle":
+		if infantry:
 			# Perceiving an approaching tank and having the means to
 			# engage it are separate decisions.
 			if other.kind=="tank":armor_threats.append(Vector2(range_m,i))
@@ -306,21 +344,23 @@ func _scan(u):
 		ranked.append(Vector2(score,i))
 	# Check cover in order of threat. Once the highest-ranked visible
 	# target is found, the rest cannot change the outcome of this scan.
-	ranked.sort()
-	for pair in ranked:
-		var other=nearby[int(pair.y)]
-		var b:Vector3=other.aim_point()
-		if not terrain.trace(a,b).is_empty(): continue
-		if not forts.trace(a,b).is_empty(): continue
-		candidate=other
-		break
+	if nearest>=0 and not _screened(a,nearby[nearest].aim_point()):
+		candidate=nearby[nearest]
+	else:
+		ranked.sort()
+		for pair in ranked:
+			if int(pair.y)==nearest:continue
+			var other=nearby[int(pair.y)]
+			if _screened(a,other.aim_point()):continue
+			candidate=other
+			break
 	u.target=candidate
 	if candidate!=null:
 		u.encounter.observe(clock,candidate.aim_point(),candidate.kind=="tank")
 	armor_threats.sort()
 	for pair in armor_threats:
 		var b:Vector3=nearby[int(pair.y)].aim_point()
-		if not terrain.trace(a,b).is_empty() or not forts.trace(a,b).is_empty():continue
+		if _screened(a,b):continue
 		u.encounter.observe(clock,b,true)
 		break
 

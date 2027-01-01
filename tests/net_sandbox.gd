@@ -10,7 +10,7 @@ var secret:=OS.get_environment("BLUEWAKE_PASSWORD")
 var g
 
 func _initialize():
-	if DisplayServer.get_name()!="headless" or AudioServer.get_driver_name()!="Dummy" or secret.is_empty():
+	if DisplayServer.get_name()!="headless" or AudioServer.get_driver_name()!="Dummy" or OS.get_environment("BLUEWAKE_BIND")!="127.0.0.1" or secret.is_empty():
 		quit(2)
 		return
 	Engine.max_fps=60
@@ -21,6 +21,22 @@ func check(ok:bool,msg:String):
 	if not ok:
 		failures+=1
 		print("FAIL ",msg)
+
+func matches_scene(ground,rows:Array,plan:Dictionary)->bool:
+	# The client creates one logical soldier per roster slot even when a
+	# group is drawn as one batch. Player vehicles are outside this array.
+	if ground==null or ground.units.size()!=rows.size():return false
+	var index:=0
+	for team in 2:
+		var kinds:=["rifle","tank","aa"]
+		for kind in kinds.size():
+			for n in int(plan.teams[team][kinds[kind]]):
+				if index>=rows.size() or ((int(rows[index])>>32)&7)!=(team|(kind<<1)):return false
+				var u=ground.units[index]
+				if u.serial!=index or u.us!=(team==0) or u.kind!=kinds[kind]:return false
+				if kind==1 and u.vehicle!=Plan.vehicle(plan,team,n):return false
+				index+=1
+	return index==rows.size()
 
 func run():
 	var plan:=Plan.defaults()
@@ -61,6 +77,7 @@ func run():
 	var saw_runway:=false
 	var climbed:=false
 	var synchronized:=false
+	var matched_tick:=-1
 	var opened_bay:=false
 	var observed_driver:=false
 	var observed_fire:=false
@@ -115,7 +132,11 @@ func run():
 					saw_runway=true
 					if row.z>1400 and i not in points:points.append(i)
 				if row.s=="air" and i in points and row.g<20:climbed=true
-			if last.plan==client.state.plan and last.ground[1].size()==client.state.ground[1].size():synchronized=true
+		if not synchronized and not last.is_empty() and last.tick==client.state.tick:
+			matched_tick=int(last.tick)
+			synchronized=last.plan==client.state.plan and last.ground==client.state.ground
+			check(synchronized,"host and guest see the same ground snapshot at tick %d"%matched_tick)
+			check(matches_scene(client.ground,last.ground[1],plan),"all 528 slots including high IDs have the correct team, class and vehicle in the client scene")
 		if g.f.state=="deck":
 			saw_deck=true
 			g.f.brakes=false
@@ -137,9 +158,10 @@ func run():
 	check(synchronized and client.plan==plan,"guest shares host plan and ground battle")
 	if not last.is_empty():
 		check(last.ships.size()==11 and last.planes.size()==16,"custom force counts")
-		check(last.ground[1].size()==158,"configured ground units synchronized")
+		check(last.ground[1].size()==528,"500 riflemen plus 14 vehicles and 14 fixed guns synchronized")
 		check(Plan.unpack(last.plan)==plan,"map and assignments preserved")
-		print("SANDBOX ROOM tick=",last.tick," frame=",JSON.stringify(last).length()," deployment=",points)
+		print("SANDBOX ROOM tick=",last.tick," frame=",JSON.stringify(last).length()," deployment=",points,
+			" matched=",matched_tick," units=",last.ground[1].size())
 	else:check(false,"no room frame")
 	host.close()
 	duplicate.close()

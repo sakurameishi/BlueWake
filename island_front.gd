@@ -13,6 +13,7 @@ var axes:=[{},{}]
 var distances:=[{},{}]
 var next:=7.6
 var wave:=0
+var pending:=[]
 # Armoured elements rotate independently of infantry numbers and render
 # quality. Both initial beach groups and follow-up waves get mixed roles.
 const ARMOUR:=[
@@ -84,10 +85,50 @@ func land_unit(beach:Dictionary,kind:String,j:int,depth:float,across:float,mg:bo
 	var p:Vector3=beach.edge+dir*depth+dir.cross(Vector3.UP)*across
 	var u=place(kind,true,p,dir,beach.i,mg)
 	if u!=null:
-		var turn:Vector3=beach.edge+dir*105
+		var turn:Vector3=beach.edge+dir*105+dir.cross(Vector3.UP)*across*0.55
 		if depth<80 and turn.distance_to(l.zones[beach.i])>200:
 			assign(u,beach.i,PackedVector3Array([p,turn,l.zones[beach.i]]))
 	return u
+
+# Small, irregular detachments. The shore normal and the actual road
+# approaches determine the formation, not world-space grid coordinates.
+func _offset(j:int,seed_id:int)->Vector2:
+	var angle:=j*2.4+seed_id*1.73
+	var radius:=4.1*sqrt(float(j)+0.5)
+	return Vector2(cos(angle)*1.25,sin(angle))*radius
+
+func _beach_detail(b:Dictionary,n:int,low:bool):
+	var d:Vector3=b.inland
+	var right:=d.cross(Vector3.UP)
+	var count:=6 if low else 7
+	var men:=8 if low else 12
+	for s in count:
+		var lane:float=(s-0.5*(count-1))*38.0
+		var depth:=37.0+float((s*23+n*17)%39)
+		for j in men:
+			var delta:=_offset(j,s+n*7)
+			land_unit(b,"rifle",j,depth+delta.y,lane+delta.x,j==1 and (not low or s%3!=2))
+	# Two flanking screens near the coastal works and a deeper reserve
+	# behind the central path. Keep the air-defense guns a minority.
+	for s in 3:
+		var across:=float(s-1)*107.0
+		var depth:=214.0 if s==1 else 159.0+float((n*17+s*11)%23)
+		for j in men:
+			var delta:=_offset(j,n*3+s+21)
+			var p:Vector3=b.edge+d*(depth+delta.y)+right*(across+delta.x)
+			place("rifle",false,p,-d,b.i,j==2 and (not low or s!=1))
+
+func _garrison(i:int,low:bool):
+	var roads:=links[i].keys()
+	for s in (1 if low else 2):
+		var entry:int=roads[(i+s)%roads.size()]
+		var path:PackedVector3Array=links[i][entry]
+		var axis:=Vector3(path[1].x-path[0].x,0,path[1].z-path[0].z).normalized()
+		var side:=axis.cross(Vector3.UP)
+		var center:Vector3=l.zones[i]+axis*(46.0+12*s)+side*(-33.0 if s==0 else 36.0)
+		for j in 8:
+			var delta:=_offset(j,i+s*9)
+			place("rifle",false,center+side*delta.x+axis*delta.y,axis,i,s==0 and j==2)
 
 func deploy():
 	var low:bool=not l.expanded
@@ -98,12 +139,9 @@ func deploy():
 		var d:Vector3=b.inland
 		var right:=d.cross(Vector3.UP)
 		var at:Vector3=b.edge
-		for j in (24 if low else 42):
-			land_unit(b,"rifle",j,29+15*(j/7),24.0*(j%7-3)+2.0*(j/7),j%6==1)
+		_beach_detail(b,n,low)
 		for j in (([3,4,3] if low else [6,6,5])[n]):
 			land_unit(b,"tank",j,33+29*(j/3),43.0*(j%3-1)+17.0*(j/3),j%3==1)
-		for j in (6 if low else 12):
-			place("rifle",false,at+d*(188+13*(j/6))+right*(28.0*(j%6)-70),-d,b.i,j%6==2)
 		place("tank",false,at+d*232-right*28,-d,b.i,n==1)
 		if not low or n<2:l._add_battery(b.i,true,at+d*27-right*45)
 		if not low and n==1:l._add_battery(b.i,true,at+d*28+right*54)
@@ -117,9 +155,7 @@ func deploy():
 			boat.cargo.append(passenger)
 	for i in l.zones.size():
 		var at:Vector3=l.zones[i]
-		for j in (6 if low else 10):
-			var radial:=Vector3(cos(2.4*j+i),0,sin(2.4*j+i))
-			place("rifle",false,at+radial*(40+13*(j%5)),-radial,i,j%6==2)
+		_garrison(i,low)
 		var count:=int(i in [1,2,3,5,8]) if low else 1+int(i==4)
 		for j in count:
 			place("tank",false,at+Vector3(43-82*j,0,39),Vector3.BACK,i,i%3==1)
@@ -265,10 +301,10 @@ func _release(us:bool,i:int,available:Array):
 		for j in links[i]:
 			if steps.has(j) and steps[j]<steps.get(i,0):outgoing.append(j)
 	if outgoing.is_empty():return
-	var leave:=4 if l.expanded else 3
+	var leave:=8 if l.expanded else 6
 	var danger:int=(l.strength_jp if us else l.strength_us)[i]
-	leave+=mini(danger,7)
-	if axes[1-team].has(i):leave+=1 if us else 5
+	leave+=mini(danger,14)
+	if axes[1-team].has(i):leave+=2 if us else 10
 	var sent:=0
 	for u in available:
 		if u.post!=i or u.us!=us or march.has(u.serial):continue
@@ -293,7 +329,7 @@ func _rear(i:int,us:bool)->int:
 	return i
 
 func _bring(us:bool,i:int,from:int,kind:String,j:int):
-	var mg:bool=(wave+j)%5==0
+	var mg:bool=(wave+j)%(10 if kind=="rifle" else 5)==0
 	var lateral:=float((wave*17+j*13)%43-21)
 	if from<0:return land_unit(beaches[-from-1],kind,j,13+j*3,lateral,mg)
 	var road:PackedVector3Array
@@ -326,7 +362,19 @@ func _bring(us:bool,i:int,from:int,kind:String,j:int):
 	if u!=null and not road.is_empty():assign(u,i,road,from,start+1)
 	return u
 
+# Reserve the full wave when the front is evaluated. Build the individual
+# models and check their routes at arrival, one per 60 Hz frame. Fronts
+# alternate so an attack on one beach cannot starve another of replacements.
+func arrive(d:float):
+	for turn in mini(pending.size(),maxi(1,roundi(d*60))):
+		var batch:Dictionary=pending.pop_front()
+		var u=_bring(batch.us,batch.i,batch.origin,batch.kind,batch.sent)
+		if u!=null and batch.sent==0:l.wave_total+=1
+		batch.sent+=1
+		if batch.sent<batch.count:pending.append(batch)
+
 func regroup():
+	if not pending.is_empty():return
 	next=l.clock+9.0
 	wave+=1
 	rebuild()
@@ -364,19 +412,16 @@ func regroup():
 			if us and l.clock>750:advantage+=1
 			if us and not l.owners[i]:advantage+=1
 			if not us and l.owners[i] and backed:advantage-=1
-			var target:=(31+10*advantage if l.expanded else 18+6*advantage)
+			var target:=(62+20*advantage if l.expanded else 36+12*advantage)
 			var armor:=maxi(0,(4 if l.expanded else 2)+advantage)
-			var arrivals:=0
 			for k in 2:
 				var slot:=team*2+k
-				var limit:int=([126,13,132,17] if l.expanded else [72,8,78,10])[slot]
+				var limit:int=([252,13,264,17] if l.expanded else [144,8,156,10])[slot]
 				if l.clock>=900:
-					var adjustment:int=([14,2] if l.expanded else [9,1])[k]
+					var adjustment:int=([28,2] if l.expanded else [18,1])[k]
 					limit+=adjustment if us else -adjustment
 				var need:int=mini((target if k==0 else armor)-counts[i][slot],limit-totals[slot])
-				for j in mini(need, (7 if l.expanded else 4) if k==0 else 1):
-					var u=_bring(us,i,from,"rifle" if k==0 else "tank",j)
-					if u!=null:
-						arrivals+=1
-						totals[slot]+=1
-			if arrivals>0:l.wave_total+=1
+				var count:=mini(need,(12 if l.expanded else 8) if k==0 else 1)
+				if count<=0:continue
+				pending.append({"us":us,"i":i,"origin":from,"kind":"rifle" if k==0 else "tank","sent":0,"count":count})
+				totals[slot]+=count

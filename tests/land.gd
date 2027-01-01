@@ -35,9 +35,21 @@ func composition(l,low:bool):
 	var tanks:=0
 	var armed:=0
 	var guns:=0
+	var sided:=[0,0]
+	var ashore:=[0,0,0]
+	var screens:=[0,0,0]
+	var serials:={}
 	for u in l.units:
 		if u.kind=="rifle":
 			rifles+=1
+			sided[int(u.us)]+=1
+			serials[u.serial]=true
+			for i in l.front.beaches.size():
+				var beach:Dictionary=l.front.beaches[i]
+				if u.post!=beach.i or u.pos.distance_squared_to(beach.edge)>260*260:continue
+				if u.us:ashore[i]+=1
+				else:screens[i]+=1
+				break
 			armed+=int(u.mg_ready())
 		if u.kind=="tank":tanks+=1
 		if u.kind=="aa":guns+=1
@@ -47,7 +59,9 @@ func composition(l,low:bool):
 				var p:Vector3=field.local(u.pos)
 				check(absf(p.x)>field.half_width+16 or absf(p.z)>field.half_length,"troops start clear of both runways")
 		if u.us:check(u.post in l.front.axes[1],"no US units behind inland strongpoints")
-	check(rifles==(144 if low else 252) and armed>0 and armed<rifles,"selective MG issue and infantry scale")
+	check(rifles==(288 if low else 504) and armed>0 and armed<rifles,"selective MG issue and infantry scale")
+	check(sided[0]==sided[1] and serials.size()==rifles,"independent, balanced ground forces")
+	check(ashore.min()>=(42 if low else 75) and screens.min()>=(18 if low else 27),"each landing sector has an assault force and a forward screen")
 	check(tanks==(18 if low else 30) and guns==(12 if low else 22),"armoured and AA scale")
 	check(l.zones.size()==9 and l.objectives.size()==9,"nine posts and their cover")
 	var posts:=preload("res://theatre.gd").posts(l.code)
@@ -69,6 +83,31 @@ func empty(l):
 	for u in l.units:u.dead=true
 	l._index_units()
 
+func reinforcement_checks(l):
+	# Vacate both infantry formations at a real beach. Reserves must come
+	# from the coast and the connected inland road, never the capture point.
+	var first:int=l._next_serial
+	for u in l.units:
+		if u.kind=="rifle" and u.post==1:u.dead=true
+	l._index_units()
+	l.front.regroup()
+	check(not l.front.pending.is_empty() and l._next_serial==first,"wave reserved before creating the new units")
+	var peak:=0
+	for i in 240:
+		if l.front.pending.is_empty():break
+		var prev:int=l._next_serial
+		l.front.arrive(1.0/60)
+		peak=maxi(peak,l._next_serial-prev)
+	var arrivals:=[0,0]
+	for u in l.units:
+		if u.serial<first or u.post!=1 or u.kind!="rifle":continue
+		arrivals[int(u.us)]+=1
+		if u.us:
+			check(l.front.beaches.any(func(b):return b.i==1 and b.edge.distance_squared_to(u.pos)<140*140),"landed replacement")
+		else:
+			check(l.front.march.has(u.serial) and l.front.march[u.serial].from>=0,"inland reserve on a road")
+	check(arrivals.min()==(12 if l.expanded else 8) and peak==1 and l.front.pending.is_empty(),"both sides replenish across separate frames")
+
 func control_checks(code:String):
 	var l=g.land
 	composition(l,false)
@@ -87,6 +126,7 @@ func control_checks(code:String):
 	l.clock=b.due+0.1
 	l._cleanup()
 	check(b.mount!=null and not b.mount.dead and b.mount.pos.distance_to(old_pos)>10,"replacement battery in alternate position")
+	reinforcement_checks(l)
 	empty(l)
 	l._progress(1.0)
 	check(l.strength_us.count(0)==9 and l.strength_jp.count(0)==9 and l.control.count(0.0)==9,"no capture from afar")
@@ -150,6 +190,7 @@ func control_checks(code:String):
 		g.restart(false,false,code)
 		l=g.land
 		composition(l,true)
+		reinforcement_checks(l)
 		empty(l)
 		for i in 8:
 			l.spawn("tank",true,l.zones[i]+Vector3.LEFT*42,0).post=i

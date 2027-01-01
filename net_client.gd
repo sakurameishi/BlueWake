@@ -242,6 +242,12 @@ func build_scene():
 		remote[id]=c
 		if own==team: g.allies.append(c)
 		else: g.planes.append(c)
+	# A remote pilot can select a new variant during our final approach.
+	# Populate the shared mesh cache here, keeping the connection serviced.
+	for side in [false,true]:
+		for design in Flight.VARIANTS.size():
+			_service_loading()
+			g.prime_aircraft(side,design)
 	g.selected=g.flagship
 
 # The key event can precede poll(), or occur between two 30 Hz sends.
