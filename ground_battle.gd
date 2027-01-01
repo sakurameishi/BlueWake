@@ -217,6 +217,8 @@ func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->Stri
 			if not forts.trace(p.lerp(target,0.03),target).is_empty(): damage*=0.19
 		if u.kind=="rifle":damage*=9.8
 		if damage<=0.0:continue
+		if u!=driver and u.kind in ["rifle","tank"]:
+			u.encounter.incoming(clock,minf(1.35,damage*2.0))
 		var armed:bool=u.mg_ready()
 		var killed:=false
 		var resolution:Dictionary={}
@@ -276,13 +278,18 @@ func _scan(u):
 	var a:Vector3=u.aim_point()
 	var nearby:=_near(a,closest)
 	var ranked:=PackedVector2Array()
+	var armor_threats:=PackedVector2Array()
 	for i in nearby.size():
 		var other=nearby[i]
 		if other.us==u.us or other.dead or a.distance_squared_to(other.pos)>closest*closest+32.0: continue
 		var b:Vector3=other.aim_point()
 		var range_m:=a.distance_to(b)
 		if range_m>closest: continue
-		if u.kind=="rifle" and other.kind!="rifle": continue
+		if u.kind=="rifle" and other.kind!="rifle":
+			# Perceiving an approaching tank and having the means to
+			# engage it are separate decisions.
+			if other.kind=="tank":armor_threats.append(Vector2(range_m,i))
+			continue
 		# Allied tanks prioritise the gun that can kill them, then AA
 		# threatening the pilot. Cover still prevents target acquisition.
 		var score:=range_m
@@ -308,6 +315,14 @@ func _scan(u):
 		candidate=other
 		break
 	u.target=candidate
+	if candidate!=null:
+		u.encounter.observe(clock,candidate.aim_point(),candidate.kind=="tank")
+	armor_threats.sort()
+	for pair in armor_threats:
+		var b:Vector3=nearby[int(pair.y)].aim_point()
+		if not terrain.trace(a,b).is_empty() or not forts.trace(a,b).is_empty():continue
+		u.encounter.observe(clock,b,true)
+		break
 
 func _weapon(u,ammo_type:String)->Dictionary:
 	var secondary:bool=ammo_type=="mg" and not u.vehicle in ["m16","tk94"]
@@ -416,8 +431,13 @@ func fire_driver(ammo_type:String)->bool:
 func _fire(u,d:float)->bool:
 	var v=u.target
 	if v==null or v.dead or u.repairing:return false
+	# A running rifleman faces his destination. Aiming during a dash
+	# would turn him straight back into the fire he was trying to avoid.
+	var moving:bool=u.encounter.phase!="march" and u.vel.length_squared()>0.01
+	if u.kind=="rifle" and moving:return false
 	var p:Vector3=v.aim_point()
 	if not u.train(p,d) or u.reload>0:return true
+	if moving and u.kind=="tank" and u.spec.caliber>=30:return true
 	var a:Vector3=u.barrel()
 	var r:=p.distance_to(a)
 	var tank:bool=u.kind=="tank"
@@ -438,7 +458,9 @@ func _fire(u,d:float)->bool:
 			if ally.us!=u.us or ally.dead or ally==u:continue
 			if ally.pos.distance_squared_to(lead)<64:return true
 	var block:=trace(a,lead,0.03,true,u.serial)
-	if not block.is_empty() and (block.size()!=2 or block[1].us==u.us):return true
+	if not block.is_empty() and (block.size()!=2 or block[1].us==u.us):
+		if block.size()==2:u.encounter.obstructed(clock)
+		return true
 	var dir:Vector3=lead-a+Vector3(rng.randf_range(-error,error),rng.randf_range(-error,error),rng.randf_range(-error,error))
 	var distant:bool=a.distance_squared_to(g.cam.position)>1700*1700 and a.distance_squared_to(g.f.p)>1700*1700
 	if distant:
@@ -461,6 +483,11 @@ func _fire(u,d:float)->bool:
 		shot.ballistic=weapon
 		g.fx.flash(a,0.66)
 		g.sound.at("aa",a,0.29)
+	# Only count a close pass in an unobstructed firing lane. The target
+	# learns it is under fire, never the unseen shooter's location.
+	if v!=driver and v.kind in ["rifle","tank"] and (block.is_empty() or block[1]==v):
+		var miss:=dir.normalized().cross(lead-a).length()
+		if miss<4.5:v.encounter.incoming(clock,0.95 if tank else 0.42)
 	ground_rounds[team]+=1
 	if tank:
 		if u.spec.caliber<30:
@@ -637,9 +664,13 @@ func _move_unit(u,d:float,goal:Vector3,speed:float):
 	if delta.length_squared()<1.0 or u.tracks<=0.0: return
 	var facing:=atan2(delta.x,-delta.z)
 	var turn:float=1.05 if u.kind=="tank" else 3.9
+	# Back out with the hull facing the threat. Retain the same collision
+	# checks and track animation (signed travel) as forward movement.
+	var reverse:bool=u.kind=="tank" and u.encounter.phase=="evade" and cos(facing-u.heading)<0.0
+	if reverse:facing+=PI
 	u.heading=rotate_toward(u.heading,facing,turn*d)
 	u.blocked=maxf(u.blocked-d,0.0)
-	var amount:=speed*d
+	var amount:=speed*d*(-0.65 if reverse else 1.0)
 	if u.blocked>0.0: u.heading=rotate_toward(u.heading,facing,-turn*d*0.72)
 	if u.suppressed>0 and u.kind=="rifle": amount*=0.36
 	for diff:float in [0.0,0.86,-0.86,1.52,-1.52]:

@@ -37,6 +37,7 @@ var sandbox:=false
 var hosting:=false
 var plan:={}
 var ground
+var reports
 var _display
 var link:=Link.new()
 var lobby
@@ -93,7 +94,7 @@ func solo(config:Dictionary,side:int):
 	solo_room=Match.new(plan)
 	solo_room.local_only=true
 	link.slot=solo_room.join(1,side)
-	start(Wire.frame_data(solo_room))
+	start(Wire.frame_data(solo_room,side))
 
 func open():
 	sandbox=false
@@ -170,6 +171,7 @@ func poll():
 
 func start(data:Dictionary):
 	state=data
+	reports=preload("res://ground_reports.gd").new()
 	sandbox=link.kind=="sandbox"
 	if sandbox:plan=Plan.unpack(data.plan)
 	ground=null
@@ -185,7 +187,9 @@ func start(data:Dictionary):
 	fields.clear()
 	traces.clear()
 	g.restart(false,false,"strike")
+	_service_loading()
 	_receive(data)
+	_service_loading()
 	g.sync_model()
 	g.look(0.0)
 
@@ -194,10 +198,17 @@ func prepare():
 	g.home.vel=Wire.vec(state.ships[team].v)
 	g.f.runway=link.kind=="air"
 
+# Keep ENet acknowledgements moving during the synchronous scene build.
+# Leave frames queued for the normal poll after the initial world is ready.
+func _service_loading():
+	if link.peer!=null and link.peer.get_connection_status()==MultiplayerPeer.CONNECTION_CONNECTED:
+		link.peer.poll()
+
 func build_scene():
 	g.combat=true
 	g.ops.contact=true
 	for i in state.ships.size():
+		if i%3==0:_service_loading()
 		var row=state.ships[i]
 		var land:bool=row.k=="airfield"
 		var s=g.home if i==team else g.add_ship("carrier" if land else row.k,int(row.team)==team,Wire.vec(row.p),0)
@@ -213,9 +224,13 @@ func build_scene():
 			base.build(i==1)
 			fields.append(base)
 	g.flagship=ships[1-team]
-	if sandbox and plan.map!="sea":ground=GroundView.new(g,plan)
+	if sandbox and plan.map!="sea":
+		_service_loading()
+		ground=GroundView.new(g,plan)
+		_service_loading()
 	for row in state.planes:
 		var id:=int(row.id)
+		if id%3==0:_service_loading()
 		if id==link.slot: continue
 		var c:=Contact.new()
 		c.model=Frame.new()
@@ -298,6 +313,7 @@ func _receive(data:Dictionary):
 	if ground!=null:
 		ground.apply(data.ground)
 		ground.apply_drivers(data.planes)
+		reports.mask=int(data.get("contacts",0)) if data.winner<0 else 0
 	for i in ships.size():
 		var s=ships[i]
 		var r=data.ships[i]
@@ -334,6 +350,8 @@ func _receive(data:Dictionary):
 		c.model.visible=not c.dead
 	if g.selected in g.planes and g.selected.dead or (g.f.runway and g.selected==g.flagship): g.pick()
 	_shots(data.shots)
+	if ground!=null and local.get("role")!="select" and local.get("s")!="dead" and not leaving:
+		reports.callout(g,g.seconds,Display.Sectors[plan.map])
 
 func _player(r):
 	local=r
@@ -513,6 +531,8 @@ func tick(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,brake:b
 	g.t+=d
 	g.frames+=1
 	lag+=d
+	# Network play does not run the campaign operations clock.
+	if ground!=null:g.ops.radio_left=maxf(0,g.ops.radio_left-d)
 	if ground!=null and local.get("role") in ["select","vehicle"]:
 		_drive_input(d)
 	else:
@@ -597,7 +617,7 @@ func _advance(d:float,throttle:float,x:float,yaw:float,dive:float,boost:bool,bra
 		if leaving:return
 		solo_room.step(d)
 		if solo_room.tick%3==0:
-			var data:=Wire.frame_data(solo_room)
+			var data:=Wire.frame_data(solo_room,team)
 			_receive(data)
 			for ev in data.events:_event(ev)
 	if ground!=null:ground.step(d)

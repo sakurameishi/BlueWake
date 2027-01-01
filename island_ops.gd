@@ -50,8 +50,10 @@ var _next_check:=0.6
 var _batteries:=[]
 var _disabled:={}
 var _next_cleanup:=0.0
+var _next_teams:=0.0
 var _last_tick:={}
 var front
+var reports:=preload("res://ground_reports.gd").new()
 var _second_echelon:=false
 
 func deploy(game,scenario:String):
@@ -445,6 +447,9 @@ func step(d:float):
 	_index_units()
 	_landings(delta)
 	if clock>=front.next:front.regroup()
+	if clock>=_next_teams:
+		preload("res://ground_contact.gd").coordinate(clock,units,false,driver)
+		_next_teams=clock+1.0
 	for u in units:
 		if u.dead:
 			_remains(u,delta)
@@ -483,3 +488,5 @@ func step(d:float):
 		if phase>=zones.size():return
 		if clock>=_next_call:_dispatch()
 		if not pending:locked=goal()
+		reports.update(self)
+		if _next_call-clock>6.0:reports.callout(g,clock,SECTORS[code])

@@ -25,6 +25,7 @@ var tracks:=1.0
 var turret:=1.0
 var dead:=false
 var target
+var encounter:=preload("res://ground_contact.gd").new()
 var reload:=0.0
 var volley:=0
 var gait:=0.0

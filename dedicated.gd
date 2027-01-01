@@ -41,11 +41,11 @@ func _initialize():
 		printerr("UDP bind failed: ",error_string(err))
 		quit(3)
 		return
-	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.20.0-test.1 sandbox=4v4")
+	print("BLUE WAKE READY udp=",port," fleet=4v4 air=4v4 protocol=",Wire.VERSION," build=0.21.0-test.1 sandbox=4v4")
 
 func accept_peer(id:int):
 	var nonce:=rng.generate_random_bytes(24).hex_encode()
-	users[id]={"nonce":nonce,"kind":"","slot":0,"seen":elapsed,"rate":0,"closed":false}
+	users[id]={"nonce":nonce,"kind":"","slot":0,"seen":elapsed,"rate":0,"closed":false,"loading":false}
 	Wire.send(net,id,Wire.small(["hello",Wire.VERSION,nonce]),true)
 
 func forget(id:int):
@@ -74,7 +74,9 @@ func packet(id:int,bytes:PackedByteArray):
 	if msg.is_empty(): return
 	if u.slot>0:
 		if Wire.integer(msg[0],0,0):
-			if rooms[u.kind].control(u.slot,msg): u.seen=elapsed
+			if rooms[u.kind].control(u.slot,msg):
+				u.seen=elapsed
+				u.loading=false
 		elif msg[0] is String and msg[0]=="bye":
 			forget(id)
 			net.disconnect_peer(id,true)
@@ -118,6 +120,9 @@ func packet(id:int,bytes:PackedByteArray):
 		return
 	u.slot=slot
 	u.kind=kind
+	# Initial terrain and hundreds of units are built synchronously after
+	# the first snapshot. Allow this once, only on authenticated island joins.
+	u.loading=kind=="sandbox" and rooms[kind].ground!=null
 	u.seen=elapsed
 	u.nonce=""
 	print("JOIN ",kind," peer=",id," slot=",slot)
@@ -134,15 +139,24 @@ func _physics_process(d:float)->bool:
 	for id in users.keys():
 		var u:Dictionary=users[id]
 		if frame%60==0: u.rate=0
-		if elapsed-u.seen>(1.2 if u.closed else (9.0 if u.slot>0 else 6.0)):
+		var timeout:=1.2 if u.closed else (9.0 if u.slot>0 else 6.0)
+		if u.loading and not u.closed:timeout=30.0
+		if elapsed-u.seen>timeout:
 			forget(id)
 			net.disconnect_peer(id,true)
 	for kind in rooms:
 		var room=rooms[kind]
 		room.step(d)
 		if frame%3: continue
-		var packets:=Wire.fragment(Wire.snapshot(room),room.tick)
+		# Gather shots and consume events exactly once. Only the local
+		# contact report differs between the two ground forces.
+		var state:=Wire.frame_data(room)
+		var packets:={}
 		for a in room.players.values():
-			if a.bot: continue
-			for chunk in packets: Wire.send(net,a.peer,chunk)
+			if a.bot:continue
+			var side:int=a.team if kind=="sandbox" and room.ground!=null else -1
+			if not packets.has(side):
+				if side>=0:state.contacts=Wire.contact_mask(room.ground,side)
+				packets[side]=Wire.fragment(Wire.world(state),room.tick)
+			for chunk in packets[side]:Wire.send(net,a.peer,chunk)
 	return false

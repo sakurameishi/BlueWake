@@ -4,9 +4,15 @@
 
 ## 下载与试玩
 
-从 [v0.20.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.20.0-test.1) 下载 `BlueWake-0.20.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
+从 [v0.21.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.21.0-test.1) 下载 `BlueWake-0.21.0-test.1-windows-x64.zip`，完整解压，再双击 `BlueWake.exe`。将 `BlueWake.pck` 和 `battle.ini` 保留在程序旁边。单人任务和单人沙盒可离线运行，无需安装 Godot。
 
-联机采用 **协议 5**。开服者从同一发布页下载 `BlueWake-0.20.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+联机采用 **协议 5**。开服者从同一发布页下载 `BlueWake-0.21.0-test.1-linux-amd64.zip`。请同步更新客户端和服务端，旧版保留在[历史发布页](https://github.com/sakurameishi/BlueWake/releases)。
+
+## v0.21.0-test.1　岛屿战斗与地面支援
+
+硫磺岛、冲绳的单人战役和岛屿沙盒现已支持分组协同。步兵在沿路接敌后能轮流停步掩护、短距离跃进并从侧面靠近。坦克停车支援，利用装填间隙跟上步兵。驻军以守区为先。失去接触后部队恢复原定任务，玩家仍可指挥战役中的地面部队。
+
+按 **O** 查看己方各区的交战与求援报告。无线电优先通报受压部队。标记指向友军所在区域，投弹前仍需目视确认敌我。联网沙盒由服务端指挥地面部队，双方各自收到本队报告。
 
 ## v0.20.0-test.1 坦克机枪与独立瞄准
 
@@ -180,7 +186,7 @@
 
 常规联机安全降落停稳后黑屏 1 秒换机。坠毁后等待 10 秒重生，起飞位被占用时排队等候。**O** 或手柄 **Back** 查看战绩，**V** 切换视角，**Esc** 呼出退出确认，对战持续进行。
 
-**Linux 开服**　从 [v0.20.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.20.0-test.1) 下载 `BlueWake-0.20.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
+**Linux 开服**　从 [v0.21.0-test.1 发布页](https://github.com/sakurameishi/BlueWake/releases/tag/v0.21.0-test.1) 下载 `BlueWake-0.21.0-test.1-linux-amd64.zip`。在装有 Docker Engine 和 Compose V2 的 Linux x86_64 主机上解压，在含有 `start.sh` 的目录执行 `sh start.sh`。两种常规对战和沙盒各一场，共用一个 UDP 端口。按 [Linux 部署说明](server/README.md) 配置面板、放行 UDP 端口并从外网验证连接。
 
 ## 历史更新 · v0.7.0-test.1 空地协同与航母轮换
 
@@ -369,7 +375,7 @@ python tools/test_network.py --godot $godot --script net_vehicles
 需要 Python 3.10 或更高版本和原版 Godot 4.7.2 Windows x64 程序。下方命令使用标准主程序，文件名不含 `_console`。Python 脚本只依赖标准库。
 
 ```powershell
-python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.20.0-test.1
+python tools/package_windows.py --godot 'C:\Tools\Godot_v4.7.2-stable_win64.exe' --version 0.21.0-test.1
 ```
 
 脚本在临时目录内构建 PCK，并将原版 Godot 程序、资源包、battle.ini、中文说明和引擎许可打包。它会校验解压文件、无头启动游戏并运行打包测试，通过后才在 `dist/` 生成 ZIP 及 SHA-256 校验文件。可追加 `--jobs 3` 并行运行测试。

@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.20.0-test.1")
+    cli.add_argument("--version", default="0.21.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -101,7 +101,7 @@ def main():
         print("Boot OK", flush=True)
         suites = [("tank_guns", "TANK GUNS "), ("mounted_fire", "MOUNTED FIRE "),
                   ("tank_gun_hud", "TANK GUN HUD "), ("sandbox_guns", "SANDBOX GUNS "),
-                  ("armor", "ARMOR "), ("ground_armor", "GROUND ARMOR "), ("driver", "DRIVER "),
+                  ("armor", "ARMOR "), ("ground_armor", "GROUND ARMOR "), ("ground_contact", "GROUND CONTACT "), ("driver", "DRIVER "),
                   ("regression", "RESULT "), ("hangar", "HANGAR "), ("mission", "SORTIE PASS"), ("operations", "OPERATIONS "),
                               ("sortie_state", "SORTIE STATE "), ("wing_ai", "WING AI "),
                               ("handling", "HANDLING "), ("rudder", "RUDDER "),
@@ -125,6 +125,7 @@ def main():
                               ("island_sortie", "ISLAND SORTIES 4 / 4"),
                               ("runway", "RUNWAY "), ("net_combat", "NET COMBAT "),
                               ("sandbox_editor", "SANDBOX EDITOR "), ("sandbox_ground", "SANDBOX GROUND "),
+                              ("sandbox_contact", "SANDBOX CONTACT "), ("contact_ui", "CONTACT UI "),
                               ("sandbox_match", "SANDBOX MATCH "),
                               ("sandbox_motors", "SANDBOX MOTORS "), ("sandbox_seats", "SANDBOX SEATS "),
                               ("vehicle_instruments", "VEHICLE INSTRUMENTS "), ("battle_rules", "BATTLE RULES "),

@@ -179,6 +179,20 @@ func assign(u,i:int,road:PackedVector3Array,from:=-1,first:=1):
 	u.post=i
 	march[u.serial]={"path":road,"leg":first,"from":from,"offset":float((u.serial*19)%47-23)}
 
+# Match the live collision queries. A low obstruction can screen the legs
+# without preventing rifle fire, a high wall offers full concealment.
+func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
+	var pad:=1.15 if tank else 0.33
+	var rise:=Vector3.UP*(pad+0.33)
+	p.y=l.terrain.height_at(p)
+	var mid:float=l.terrain.height_at(a.lerp(p,0.5))
+	if minf(mid,p.y)<0.26 or maxf(absf(a.y-mid),absf(mid-p.y))>2.6:return -1
+	if not l.forts.trace(a+rise,p+rise,pad).is_empty():return -1
+	var eye:=p+Vector3.UP*(1.7 if tank else 1.03)
+	if not l.trace(eye,enemy,0.0,false).is_empty():return 2
+	if not l.trace(p+Vector3.UP*0.43,enemy,0.0,false).is_empty():return 1
+	return 0
+
 func drive(u,d:float):
 	var i:int=u.post
 	if i<0:return
@@ -212,12 +226,25 @@ func drive(u,d:float):
 				local.x=(f.half_width+21)*signf(local.x+0.001)
 				target=f.center+f.basis*local
 	target.y=u.pos.y
+	var c=u.encounter
+	var active:bool=c.alert(l.clock)
+	if active or c.phase!="march":
+		var acquired:bool=u.target!=null and not u.target.dead
+		var guarding:bool=not traveling and l.owners[i]==u.us and not (u.friendly and l.orders[i].has(u.kind))
+		c.decide(l.clock,u.serial,u.pos,target,tank,u.reload,acquired,_shelter,guarding,tank and u.spec.aa)
+		if active:
+			if c.holding(u.pos):
+				u.vel=Vector3.ZERO
+				return
+			target=c.goal
+			target.y=u.pos.y
 	var distance:float=target.distance_squared_to(u.pos)
-	if distance<81 or u.tracks<=0:
+	if distance<(1.6 if active else 81.0) or u.tracks<=0:
 		u.vel=Vector3.ZERO
 		return
 	var speed:=5.5 if tank else 2.6
 	if distance>180*180:speed=12.0 if tank else 6.8
+	if active:speed=4.6 if tank else 4.1
 	if tank and u.armor!=null:
 		speed=minf(speed,u.spec.speed)*u.armor.speed_factor()
 		if speed<0.01 or u.repairing:

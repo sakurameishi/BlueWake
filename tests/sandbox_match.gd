@@ -42,6 +42,19 @@ func limits():
 	var frame:=Wire.decode(Wire.snapshot(room))
 	check(Wire.valid_world(frame,room.tick,"sandbox"),"max world survives wire")
 	check(not Wire.valid_world(frame,room.tick,"fleet"),"distinct standard room")
+	var scout=room.ground.units[0]
+	scout.aboard=false
+	scout.pos=room.ground.zones[3]
+	scout.encounter.observe(room.ground.elapsed,room.ground.zones[7],false)
+	var us:=Wire.frame_data(room,0)
+	var jp:=Wire.frame_data(room,1)
+	check(us.contacts==1<<6 and jp.contacts==0,"report from friendly position only")
+	scout.encounter.incoming(room.ground.elapsed,1.2)
+	check(Wire.contact_mask(room.ground,0)==2<<6,"support call overrides contact")
+	check(Wire.valid_world(Wire.decode(Wire.world(us)),room.tick,"sandbox"),"report roundtrip")
+	for invalid in [3,1<<18,-1,0.5,"contact"]:
+		us.contacts=invalid
+		check(not Wire.valid_world(us,room.tick,"sandbox"),"invalid contact report")
 	frame.planes[0].base=-1
 	check(not Wire.valid_world(frame,room.tick,"sandbox"),"no bogus player base")
 	frame.planes[0].base=0

@@ -193,6 +193,10 @@ static func valid_world(state:Dictionary,tick:int,kind:String)->bool:
 		p=Plan.unpack(state.get("plan"))
 		if p.is_empty():return false
 		if p.map!="sea":
+			if state.has("contacts"):
+				if not integer(state.contacts,0,262143):return false
+				for sector in 9:
+					if ((int(state.contacts)>>(sector*2))&3)==3:return false
 			if not state.get("ground") is Array or state.ground.is_empty() or not Ground.valid(state.ground):return false
 			var count:=0
 			for t in p.teams:count+=t.rifle+t.tank+t.aa
@@ -325,7 +329,27 @@ static func aircraft(a:Dictionary)->Dictionary:
 		row.team=a.team
 	return row
 
-static func frame_data(room)->Dictionary:
+# Field reports are deliberately per side. The normal world snapshot is
+# common to both teams. Never put both teams' request masks in one packet.
+static func contact_mask(ground,team:int)->int:
+	var mask:=0
+	for u in ground.units:
+		if u.team!=team or u.kind==2 or u.aboard or u.hp<=0:continue
+		var c=u.encounter
+		if not c.alert(ground.elapsed):continue
+		var post:=0
+		var best:=INF
+		for i in ground.zones.size():
+			var d:float=u.pos.distance_squared_to(ground.zones[i])
+			if d<best:
+				best=d
+				post=i
+		var shift:=post*2
+		var value:=2 if c.urgent(ground.elapsed) else 1
+		if value>((mask>>shift)&3):mask=(mask&~(3<<shift))|(value<<shift)
+	return mask
+
+static func frame_data(room,team:=-1)->Dictionary:
 	var planes:=[]
 	var ships:=[]
 	var shots:=[]
@@ -351,6 +375,7 @@ static func frame_data(room)->Dictionary:
 		data.plan=Plan.pack(room.plan)
 		data.progress=room.progress
 		data.ground=room.ground.snapshot() if room.ground!=null else []
+		if room.ground!=null and team in [0,1]:data.contacts=contact_mask(room.ground,team)
 	return data
 
 static func snapshot(room)->PackedByteArray:

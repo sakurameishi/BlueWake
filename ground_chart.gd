@@ -22,6 +22,57 @@ var _origin:=Vector2(461,410)
 var _overview_origin:=Vector2(461,410)
 var _cards:Array[Rect2]=[]
 var _labels:Dictionary={}
+var _known:={}
+var _observed:=-INF
+var _reported_strength:=[0,0,0,0,0,0,0,0,0]
+
+# Opening the chart pauses the battle. Validate the current line of sight
+# once per simulation time, including damage to cover since the AI scan.
+func _observe():
+	var l=g.land
+	if _observed==l.clock:return
+	_observed=l.clock
+	_known.clear()
+	_reported_strength.fill(0)
+	var at:Vector3=g.f.p
+	var reach:=0.0
+	if l.driver!=null and not l.driver.dead:
+		at=l.driver.aim_point()
+		reach=300.0
+	elif g.f.state=="air":reach=1500.0
+	for u in l.units:
+		if u.dead:continue
+		if not u.friendly:
+			if at.distance_squared_to(u.pos)<reach*reach:_confirm(at,u)
+			continue
+		if u==l.driver or u.kind not in ["rifle","tank"]:continue
+		if u.target!=null and not u.target.dead:_confirm(u.aim_point(),u.target)
+		# A soldier may have sighted an armoured threat that he cannot
+		# engage. Confirm it again rather than projecting its new location.
+		var c=u.encounter
+		if c.vehicle and l.clock-c.seen<=1.1:
+			for v in l._near(c.point,15):
+				if v.friendly or v.dead or v.kind!="tank" or v.pos.distance_squared_to(c.point)>225:continue
+				_confirm(u.aim_point(),v)
+
+func _confirm(eye:Vector3,u):
+	if _known.has(u.serial) or u.friendly:return
+	if not g.land.trace(eye,u.aim_point(),0.0,false).is_empty():return
+	_known[u.serial]=u.aim_point()
+	if u.kind not in ["tank","rifle"] or u.turret<=0:return
+	var i:int=g.land._nearest(u.pos)
+	if u.pos.distance_squared_to(g.land.zones[i])<=g.land.RADIUS*g.land.RADIUS:
+		_reported_strength[i]+=3 if u.kind=="tank" and u.tracks>0 else 1
+
+func _cursor_point()->Vector3:
+	var l=g.land
+	if l.pending or l.phase>=l.zones.size():return l.locked
+	_observe()
+	# The campaign autopilot may have chosen a distant unit. Keep the
+	# default map reticle on the sector until a spotter confirms it.
+	for p:Vector3 in _known.values():
+		if p.distance_squared_to(l.locked)<1.0:return l.locked
+	return l.zones[l.phase]
 
 # Sort the leaders by latitude on both banks. The objectives determine
 # the label positions, regardless of the order in the mission file.
@@ -66,7 +117,7 @@ func _recenter():
 	if scale==OVERVIEW:
 		_origin=_overview_origin
 	else:
-		var rel:Vector3=g.land.locked-g.land.center
+		var rel:Vector3=_cursor_point()-g.land.center
 		_origin=AREA.get_center()-Vector2(rel.x,rel.z)*scale
 	_cards.clear()
 
@@ -77,7 +128,7 @@ func _label(ui,i:int,p:Vector2):
 	var active:bool=land.phase==i and not g.ops.done
 	var chosen:bool=land.pending and land.locked.distance_to(land.zones[i])<land.RADIUS
 	var sa:int=land.strength_jp[i] if g.japanese else land.strength_us[i]
-	var sb:int=land.strength_us[i] if g.japanese else land.strength_jp[i]
+	var sb:int=_reported_strength[i]
 	var frame:Color=ui.GOLD if active or chosen else tone
 	var size:=Vector2(157,51)
 	var pos:=p+Vector2(31,-37)
@@ -100,11 +151,16 @@ func _label(ui,i:int,p:Vector2):
 	var own:float=land.control[i] if not g.japanese else 1.0-land.control[i]
 	ui.box(pos.x+10,pos.y+26,137,3,ui.ALERT)
 	ui.box(pos.x+10,pos.y+26,137*clampf(own,0,1),3,ui.BLUE)
-	var state:="交火" if sa>0 and sb>0 else ("我方" if home else "敌方")
-	if active:state="求援"
-	ui.txt(pos.x+10,pos.y+45,state,13,frame,ui.bold)
+	var state:String=land.reports.label(i)
+	var status_tint:=frame
+	if not state.is_empty():
+		status_tint=ui.GOLD if land.reports.level(i)==2 else ui.IVORY
+		ui.box(pos.x+8,pos.y+31,38,18,Color(status_tint,0.17))
+	elif active:state="目标"
+	else:state="我方" if home else "敌方"
+	ui.txt(pos.x+13,pos.y+45,state,13,status_tint,ui.bold)
 	ui.txt(pos.x+99,pos.y+45,"我 %d"%sa,13,ui.BLUE,ui.bold,2)
-	ui.txt(pos.x+147,pos.y+45,"敌 %d"%sb,13,ui.ALERT,ui.bold,2)
+	ui.txt(pos.x+147,pos.y+45,"敌 %d"%sb if sb>0 else "敌 —",13,ui.ALERT,ui.bold,2)
 
 
 func _init(game):
@@ -147,7 +203,7 @@ func _reset():
 	cursor=0
 
 func _camera():
-	var aim:Vector3=g.land.locked
+	var aim:Vector3=_cursor_point()
 	aim.y=maxf(0.0,g.land.terrain.height_at(aim))+1.9
 	g.cockpit.hide()
 	g.cam.fov=44.0
@@ -194,7 +250,7 @@ func key(code:int):
 	if code>=KEY_KP_1 and code<=KEY_KP_6: code=KEY_1+code-KEY_KP_1
 	if code<KEY_1 or code>KEY_6: return
 	if code<=KEY_3:
-		g.land.command(["infantry","armor","fire"][code-KEY_1],g.land.locked)
+		g.land.command(["infantry","armor","fire"][code-KEY_1],_cursor_point())
 	else: g.order(["escort","recall","ground"][code-KEY_4])
 
 func click(p:Vector2):
@@ -224,9 +280,10 @@ func click(p:Vector2):
 				_mark(g.land.zones[j])
 				return
 		var at:=_ground(p)
+		_observe()
 		var dist:=clampf(85*scale,5.5,13.0)
 		for u in g.land.units:
-			if u.dead or u.kind=="rifle": continue
+			if u.dead or u.kind=="rifle" or (not u.friendly and not _known.has(u.serial)): continue
 			var sep:=map_point(u.pos).distance_to(p)
 			if sep<dist:
 				dist=sep
@@ -320,6 +377,7 @@ func draw(ui):
 			ui.fit(720,760,938,"%s 拖动环视      %s 远近      %s 返回地图      %s 继续飞行"%[ui.key("chart_select"),ui.pair("scroll_up","scroll_down"),ui.pair("inspect","exit_inspect"),ui.key("chart")],17,ui.IVORY,ui.bold,1)
 		return
 	if _terrain==null: _topography()
+	_observe()
 	var mouse:Vector2=ui.get_local_mouse_position()
 	ui.box(0,0,1440,810,Color("071724f9"))
 	ui.txt(44,55,"岛屿作战   /   "+g.ops.title,30,ui.IVORY,ui.bold)
@@ -347,8 +405,16 @@ func draw(ui):
 		var tone:Color=ui.BLUE if land.owners[j]!=g.japanese else ui.ALERT
 		ui.draw_circle(p,land.RADIUS*scale,Color(tone,0.18))
 		ui.ring(p,land.RADIUS*scale,tone,1.6)
+		var urgency:int=land.reports.level(j)
+		if urgency>0:
+			var radius:float=land.RADIUS*scale+6
+			var accent:Color=ui.GOLD if urgency==2 else ui.IVORY
+			if AREA.grow(-radius-2).has_point(p):
+				for k in 4:
+					var angle:=k*PI*0.5+0.23
+					ui.draw_arc(p,radius,angle,angle+1.1,12,accent,3.0 if urgency==2 else 1.5,true)
 	for unit in land.units:
-		if unit.dead: continue
+		if unit.dead or (not unit.friendly and not _known.has(unit.serial)): continue
 		var p:=map_point(unit.pos)
 		if not AREA.grow(-12).has_point(p): continue
 		var col:Color=ui.BLUE if unit.friendly else ui.ALERT
@@ -375,7 +441,7 @@ func draw(ui):
 	var dir:=Vector2.UP.rotated(g.f.heading)
 	ui.draw_colored_polygon(PackedVector2Array([plane+dir*11,plane-dir.rotated(-0.74)*9,plane-dir.rotated(0.74)*9]),ui.IVORY)
 	if not g.ops.done:
-		var p:=map_point(land.locked).clamp(AREA.position+Vector2.ONE*20,AREA.end-Vector2.ONE*20)
+		var p:=map_point(_cursor_point()).clamp(AREA.position+Vector2.ONE*20,AREA.end-Vector2.ONE*20)
 		ui.ring(p,14,ui.IVORY,2.0)
 		for a in 4:
 			var v:=Vector2.RIGHT.rotated(a*PI/2)
@@ -391,7 +457,8 @@ func draw(ui):
 		ui.fit(x+12,667,210,name,15,ui.IVORY,ui.bold)
 		ui.fit(x+12,688,210,field.status(),14,ui.GOOD if field.usable() else (ui.ALERT if field.operational() else ui.GOLD),ui.bold)
 	ui.txt(923,138,"火力与机动",22,ui.IVORY,ui.bold)
-	var at:Vector3=land.locked-land.center
+	ui.fit(1388,137,280,land.reports.summary(),16,ui.GOLD if land.reports.mask else ui.DIM,ui.bold,2)
+	var at:Vector3=_cursor_point()-land.center
 	ui.txt(924,177,"%s  /  东 %+d    北 %+d    海拔 %d m"%["标定点" if land.pending else "当前目标",roundi(at.x),roundi(-at.z),roundi(at.y)],16,ui.GOLD)
 	for i in BUTTONS.size():
 		var rect:=button_rect(i)
@@ -411,12 +478,15 @@ func draw(ui):
 	if g.hints.visible:ui.fit(924,623,221,g.hints.prefix("reset_target")+"重选当前目标",16,ui.GOLD,ui.bold)
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.fit(1272,625,203,g.hints.prefix("inspect")+"近看标定点",16,ui.GOLD,ui.bold,1)
-	ui.fit(924,665,464,land.status_line(),16,ui.IVORY,ui.bold)
+	var index:int=mini(land.phase,land.zones.size()-1)
+	var own:float=land.control[index] if not g.japanese else 1.0-land.control[index]
+	var status_sector:String="我方控制 %d%%    /    %s"%[roundi(100.0*own),land.SECTORS[land.code][index]]
+	ui.fit(924,665,464,status_sector if not g.ops.done else land.objective(),16,ui.IVORY,ui.bold)
 	ui.fit(924,692,464,land.action_text(),15,ui.GOLD)
 	ui.fit(924,719,464,land.rule_text(),15,ui.DIM)
 	ui.fit(924,746,464,"圈内兵力    步兵 1  ·  坦克 3  ·  断履带 1  ·  主炮损毁 0",15,ui.DIM)
 	var status:="在空 %d 架 · 回收 %d 架次"%[g.airborne_allies(),g.wing.recoveries]
 	if g.hints.visible:status+="    /    %s 选令，%s 确认"%[ui.pair("up","down"),ui.key("accept")]
 	ui.fit(924,784,464,status,15,ui.DIM)
-	ui.txt(44,741,"蓝  我方    /    红  敌方    /    菱形  车辆与艇    /    圆环  高炮    /    圆点  步兵    /    数字  圈内兵力",15,ui.DIM)
+	ui.txt(44,741,"蓝  我方    /    红  目视敌军    /    菱形  车辆与艇    /    圆环  高炮    /    圆点  步兵    /    琥珀色虚环  求援",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.fit(44,784,826,g.ops.messages[-1],17,ui.IVORY,ui.bold)

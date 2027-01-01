@@ -144,7 +144,13 @@ func _update_units(rows:Array):
 				if k!="rifle" and not _new and g.fx!=null:g.fx.explode(p,4.8,false,true)
 			continue
 		var flash:=bool((bits>>50)&1)
-		_targets[i]={"p":p,"yaw":aim if flash and k=="rifle" else yaw,"aim":aim,
+		# The host now keeps infantry facing the threat between bursts.
+		# Pose a new shot before creating the tracer, including after a
+		# dropped packet that left the model facing down the old road.
+		if k=="rifle" and flash:
+			u.heading=aim
+			u.model.rotation.y=-aim
+		_targets[i]={"p":p,"yaw":yaw,"aim":aim,
 			"pitch":0.64 if high else 0.095,"aboard":aboard}
 		if flash and not _new:
 			if k=="tank":

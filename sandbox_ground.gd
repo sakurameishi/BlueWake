@@ -4,6 +4,7 @@ extends RefCounted
 const Terrain=preload("res://sandbox_terrain.gd")
 const Plan=preload("res://sandbox_plan.gd")
 const Motor=preload("res://sandbox_motor.gd")
+const Contact=preload("res://ground_contact.gd")
 const Armor=preload("res://armor.gd")
 const Theatre=preload("res://theatre.gd")
 const Layout=preload("res://island_layout.gd")
@@ -52,14 +53,16 @@ class Works:
 			if site.health>0 and site.shape.grow(r).has_point(site.inv*p):return true
 		return false
 
-	func first(a:Vector3,b:Vector3)->Array:
+	func first(a:Vector3,b:Vector3,pad:=0.0)->Array:
 		var nearest:=[]
 		var dist:=INF
 		for x in range(floori(minf(a.x,b.x)/SPACE),floori(maxf(a.x,b.x)/SPACE)+1):
 			for z in range(floori(minf(a.z,b.z)/SPACE),floori(maxf(a.z,b.z)/SPACE)+1):
 				for site in cells.get(Vector2i(x,z),[]):
 					if site.health<=0:continue
-					var hit=site.shape.intersects_segment(site.inv*a,site.inv*b)
+					var shape:AABB=site.shape
+					if pad>0.0:shape=shape.grow(pad)
+					var hit=shape.intersects_segment(site.inv*a,site.inv*b)
 					if hit==null:continue
 					var p:Vector3=site.frame*hit
 					var d:=a.distance_squared_to(p)
@@ -98,6 +101,10 @@ class Unit:
 	var pilot:Dictionary={}
 	var vel:=Vector3.ZERO
 	var escort:=-1
+	var encounter:=Contact.new()
+	var next_scan:=0.0
+	var sweep:=0
+	var locked:=-1
 
 var drivers:={}
 var _claims:=[{},{}]
@@ -125,6 +132,7 @@ var _rng:=RandomNumberGenerator.new()
 var _waves:=[0.0,0.0]
 var _accum:=0.0
 var _replan:=0.0
+var _regroup:=0.0
 var _cells:={}
 var _events:=[]
 var _event_id:=0
@@ -495,14 +503,33 @@ func _reinforce(team:int):
 			_deploy(u,i,allocation[i])
 			allocation[i]+=1
 		u.hp=1.0
+		u.encounter=Contact.new()
+		u.next_scan=0.0
+		u.sweep=0
+		u.locked=-1
+		u.flash=false
+		u.raised=0.0
+		u.vel=Vector3.ZERO
 		if u.kind==1:
 			u.escort=-1
-			u.vel=Vector3.ZERO
 			u.motor=Motor.new(u,u.vehicle)
 			u.motor.pose(self,u)
 		u.cooldown=1.4
 		u.stalled=0
 		strength[team][u.kind]+=1
+
+# Score a short movement and the cover it provides using the live map.
+# Masking the standing silhouette is preferable to just covering the legs.
+func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
+	var pad:=1.4 if tank else 0.4
+	p.y=height(p)
+	var mid:=height(a.lerp(p,0.5))
+	if minf(mid,p.y)<0.26 or maxf(absf(a.y-mid),absf(mid-p.y))>2.6:return -1
+	var rise:=Vector3.UP*(pad+0.33)
+	if not forts.first(a+rise,p+rise,pad).is_empty():return -1
+	if not _visible(p+Vector3.UP*(1.7 if tank else 1.1),enemy):return 2
+	if not _visible(p+Vector3.UP*0.43,enemy):return 1
+	return 0
 
 func _move(u:Unit,dt:float):
 	var dst:=u.anchor
@@ -521,12 +548,45 @@ func _move(u:Unit,dt:float):
 			u.post=leader.post
 			var forward:=Vector3(sin(leader.heading),0,-cos(leader.heading))
 			dst=leader.pos-forward*22+forward.cross(Vector3.UP)*(12 if u.index%2 else -12)
+	# A local manoeuvre never replaces the strategic road leg or its post.
+	var tank:=u.kind==1
+	var c:=u.encounter
+	# Long-range tank sightings can be shared long before the rifle
+	# section reaches effective range. Keep closing under covering fire.
+	var distance_sq:=u.pos.distance_squared_to(c.point)
+	var close:=distance_sq<=(225.0*225.0 if tank else 212.0*212.0)
+	var active:=c.alert(elapsed) and (close or c.stress(elapsed)>0.79 or (c.phase=="evade" and c.until>elapsed))
+	if not active and c.phase!="march":
+		c.resume()
+	if active:
+		var ready:float=maxf(u.motor.reload,u.cooldown) if tank else u.cooldown
+		var guard:bool=u.leg==0 and owners[u.post]==u.team and u.pos.distance_squared_to(zones[u.post])<=RADIUS*RADIUS
+		dst.y=u.pos.y
+		c.decide(elapsed,u.index,u.pos,dst,tank,ready,u.locked>=0,_shelter,guard,tank and u.spec.aa)
+		# A section of tanks leapfrogs its support element into a hostile
+		# objective. Otherwise simultaneous support orders can pin the
+		# entire wave outside the perimeter with no one moving to capture.
+		if tank and not u.spec.aa and u.leg>0 and owners[u.post]!=u.team and c.phase in ["support","hold","follow"]:
+			if u.index%2==floori(elapsed/Contact.BOUND)%2 and distance_sq>38*38:
+				c.phase="advance"
+				c.goal=u.pos.move_toward(dst,9.0)
+				c.until=elapsed+STEP
+		if c.phase!="march":
+			if not tank:
+				var threat:=c.point-u.pos
+				u.aim=atan2(threat.x,-threat.z)
+				u.heading=rotate_toward(u.heading,u.aim,dt*4.7)
+			if c.holding(u.pos):return
+			dst=c.goal
 	var dir:=dst-u.pos
 	dir.y=0
-	if dir.length_squared()<4:return
-	var speed:float=u.spec.speed*u.armor.speed_factor() if u.kind==1 else 5.2
-	if u.leg==0:speed*=0.58
+	if dir.length_squared()<(1.6 if active else 4.0):return
+	var speed:float=u.spec.speed*u.armor.speed_factor() if tank else 5.2
+	if active:speed=minf(speed,6.3 if tank else 4.1)
+	elif u.leg==0:speed*=0.58
 	var heading:=atan2(dir.x,-dir.z)
+	var reverse:=tank and c.phase=="evade" and cos(heading-u.heading)<0.0
+	if reverse:speed=minf(speed,u.spec.speed*0.42)
 	var side:=-1.0 if u.index%2 else 1.0
 	if u.stalled>3.0:
 		heading+=side*1.42
@@ -535,7 +595,7 @@ func _move(u:Unit,dt:float):
 		var angle:=heading+side*delta
 		var p:=u.pos+Vector3(sin(angle),0,-cos(angle))*dt*speed
 		p.y=height(p)
-		if p.y<0.10:continue
+		if p.y<0.10 or absf(p.y-u.pos.y)>speed*dt*0.75+0.28:continue
 		if forts.blocked(p,1.4 if u.kind==1 else 0.4):continue
 		if not drivers.is_empty():
 			var blocked:=false
@@ -549,7 +609,8 @@ func _move(u:Unit,dt:float):
 		if u.stalled>3.0 or p.distance_squared_to(dst)>=u.pos.distance_squared_to(dst)-0.4:
 			u.stalled+=dt
 		else:u.stalled=maxf(0,u.stalled-dt*0.45)
-		u.heading=rotate_toward(u.heading,angle,dt*(2.5 if u.kind==1 else 4.7))
+		if tank or not active:
+			u.heading=rotate_toward(u.heading,angle+(PI if reverse else 0),dt*(2.5 if tank else 4.7))
 		u.pos=p
 		return
 	u.stalled+=dt
@@ -589,12 +650,91 @@ func _near(p:Vector3,r:float)->Array:
 			if _cells.has(key):found.append_array(_cells[key])
 	return found
 
-func _visible(a:Vector3,b:Vector3)->bool:
-	var steps:=ceili(a.distance_to(b)/24)
+func _visible(a:Vector3,b:Vector3,air:=false)->bool:
+	var steps:=ceili(a.distance_to(b)/(24.0 if air else 6.0))
 	for i in range(1,steps):
 		var probe:=a.lerp(b,float(i)/steps)
-		if probe.y<height(probe):return false
+		if probe.y<terrain.height_at(probe):return false
 	return forts.first(a,b).is_empty()
+
+func _eye(u:Unit)->Vector3:
+	return u.pos+Vector3.UP*(u.spec.turret_y*0.73 if u.kind==1 else (1.02 if u.kind==0 else 1.6))
+
+func _contact(index:int)->Unit:
+	if index<0:return null
+	if index<units.size():return units[index]
+	return drivers.get(index-units.size()+1)
+
+# Limit sight tests in dense columns. Scan the best two candidates plus
+# a rotating window, so a row of bunkers cannot permanently hide a flank.
+func _scan(u:Unit):
+	var tank:=u.kind==1
+	var origin:Vector3=u.motor.origin(u) if tank else u.pos+Vector3.UP*1.5
+	var reach:=590.0 if tank else 212.0
+	var options:Array[Vector2]=[]
+	for v:Unit in _near(origin,reach):
+		if v.team==u.team or v.hp<=0 or v.aboard:continue
+		var distance:=origin.distance_to(v.pos)
+		if distance>reach:continue
+		var score:=distance
+		if tank:
+			if u.spec.aa or u.vehicle=="tk94":
+				if v.kind==0:score-=125
+				elif v.kind==1 and v.spec.plates.y>u.spec.pen:score+=470
+			elif v.kind==1:score-=230
+			elif v.kind==2:score-=110
+		elif v.kind==1:
+			# Close armor is an immediate threat, never a rifle target.
+			score+=0.0 if distance<70.0 else 220.0
+		options.append(Vector2(score,v.index))
+	u.locked=-1
+	u.next_scan=elapsed+0.8+0.2*(u.index%3)
+	options.sort()
+	var offset:=u.sweep
+	if options.size()>6:u.sweep=(offset+4)%(options.size()-2)
+	for n in mini(6,options.size()):
+		var i:=n
+		if n>=2 and options.size()>6:i=2+(offset+n-2)%(options.size()-2)
+		var v:=_contact(int(options[i].y))
+		if v==null:continue
+		var p:=_eye(v)
+		if not _visible(origin,p):continue
+		u.encounter.observe(elapsed,p,v.kind==1)
+		u.next_scan=elapsed+0.4+0.2*(u.index%2)
+		if tank or v.kind!=1:u.locked=v.index
+		return
+
+# A stale sighting can steer a search, never a live gun. Refresh at the
+# muzzle after moving, even when this unit is between scheduled scans.
+func _target(u:Unit,origin:Vector3)->Unit:
+	if u.next_scan<=elapsed:_scan(u)
+	if u.locked<0:return null
+	var v:=_contact(u.locked)
+	var reach:=590.0 if u.kind==1 else 212.0
+	if v!=null and v.hp>0 and v.team!=u.team and not v.aboard and origin.distance_squared_to(v.pos)<=reach*reach:
+		var p:=_eye(v)
+		if _visible(origin,p):
+			u.encounter.observe(elapsed,p,v.kind==1)
+			return v
+	u.locked=-1
+	u.next_scan=elapsed+STEP
+	return null
+
+func _lane_clear(u:Unit,a:Vector3,b:Vector3)->bool:
+	var line:=b-a
+	var length_sq:=line.length_squared()
+	if length_sq<0.01:return false
+	for v:Unit in _near((a+b)*0.5,sqrt(length_sq)*0.5+5.0):
+		if v==u or v.team!=u.team or v.aboard or v.hp<=0:continue
+		var along:=(v.pos-a).dot(line)/length_sq
+		if along<=0 or along>=1:continue
+		var offset:=a+line*along-v.pos
+		if offset.y<0 or offset.y>SIZE[v.kind].y:continue
+		offset.y=0
+		if offset.length_squared()<(0.3 if v.kind==0 else 5.3):
+			u.encounter.obstructed(elapsed)
+			return false
+	return true
 
 func _gun(u:Unit,players:Dictionary,combat):
 	var base:=u.pos+Vector3.UP*(2.2 if u.kind==1 else 1.4)
@@ -606,7 +746,7 @@ func _gun(u:Unit,players:Dictionary,combat):
 		if range_m<distance:
 			plane=a.f
 			distance=range_m
-	if plane==null or not _visible(base,plane.p):return
+	if plane==null or not _visible(base,plane.p,true):return
 	var speed:=510.0
 	var t:=distance/speed
 	var width:=7.0+distance*0.021
@@ -637,28 +777,22 @@ func _damage(u:Unit,amount:float):
 func _fire(u:Unit):
 	# Infantry exchanges alone use the lightweight hit model. A rifle
 	# squad cannot destroy an armored vehicle by chipping its hit points.
-	var range_m:=212.0
+	if u.encounter.phase!="march" and u.vel.length_squared()>0.01:return
 	var origin:=u.pos+Vector3.UP*1.5
-	var best:=INF
-	var enemy:Unit
-	for v:Unit in _near(origin,range_m):
-		if v.team==u.team or v.hp<=0 or v.kind==1:continue
-		var distance:=origin.distance_squared_to(v.pos)
-		if distance>range_m*range_m:continue
-		if distance>=best:continue
-		best=distance
-		enemy=v
-	u.cooldown=_rng.randf_range(0.7,1.3)
-	if enemy==null:return
-	var dst:Vector3=enemy.pos+Vector3.UP*(1 if enemy.kind==0 else 1.6)
-	if not _visible(origin,dst):return
+	var enemy:=_target(u,origin)
+	if enemy==null or enemy.kind==1:return
+	var dst:=_eye(enemy)
+	if not _lane_clear(u,origin,dst):return
 	var dir:=dst-origin
 	u.aim=atan2(dir.x,-dir.z)
+	if absf(angle_difference(u.heading,u.aim))>0.24:return
 	u.raised=0.0
 	u.cooldown=_rng.randf_range(1.5,2.6)
 	u.flash=true
 	var probability:=clampf(0.25-dir.length()/960,0.045,0.25)
-	if _rng.randf()<probability:
+	var hit:=_rng.randf()<probability
+	enemy.encounter.incoming(elapsed,1.0 if hit else 0.36)
+	if hit:
 		_damage(enemy,0.56 if enemy.kind==0 else 0.43)
 	if _shots.size()>=18:_shots.pop_front()
 	_shots.append(u.index|(enemy.index<<8))
@@ -714,7 +848,7 @@ func _machine_guns(u:Unit,players:Dictionary,combat):
 				if a.team==u.team or a.f.state!="air":continue
 				var f=a.f
 				var dist:=origin.distance_to(f.p)
-				if dist>680 or dist>=best or f.p.y<origin.y or not _visible(origin,f.p):continue
+				if dist>680 or dist>=best or f.p.y<origin.y or not _visible(origin,f.p,true):continue
 				var point:Vector3=f.p
 				for n in 2:point=f.p+f.vel*(origin.distance_to(point)/s.velocity)
 				lead=point-origin
@@ -735,13 +869,13 @@ func _machine_guns(u:Unit,players:Dictionary,combat):
 		lead.y+=4.905*lead.length_squared()/pow(s.velocity,2)
 		m.guns.aim(i,lead)
 		# Stagger short bursts across the column to bound the number of rounds.
-		if (roundi(elapsed/STEP)+u.index+2*i)%9<3:
+		if (roundi(elapsed/STEP)+u.index+2*i)%9<3 and _lane_clear(u,origin,origin+lead):
 			m.fire_station(self,u,combat,i,true)
 
 func _main_gun(u:Unit,players:Dictionary,combat):
 	var m=u.motor
 	u.cooldown-=STEP
-	if u.cooldown>0 or m.reload>0 or m.fixing:return
+	if m.fixing:return
 	var origin:Vector3=m.origin(u)
 	var dir:=Vector3.ZERO
 	var range_m:=INF
@@ -753,38 +887,23 @@ func _main_gun(u:Unit,players:Dictionary,combat):
 			if seat.team==u.team or seat.f.state!="air":continue
 			var f=seat.f
 			var dist:float=origin.distance_to(f.p)
-			if dist>=range_m or not _visible(origin,f.p):continue
+			if dist>=range_m or not _visible(origin,f.p,true):continue
 			var lead:Vector3=f.p
 			for i in 2:lead=f.p+f.vel*origin.distance_to(lead)/u.spec.velocity
 			dir=lead-origin
 			range_m=dist
 			airborne=true
 	if not airborne:
-		var best:=INF
-		var enemy:Unit
-		for v:Unit in _near(origin,590):
-			if v.team==u.team or v.hp<=0:continue
-			var distance:=origin.distance_to(v.pos)
-			if distance>590:continue
-			var score:=distance
-			if u.spec.aa or u.vehicle=="tk94":
-				if v.kind==0:score-=125
-				elif v.kind==1 and v.spec.plates.y>u.spec.pen:score+=470
-			elif v.kind==1:score-=230
-			elif v.kind==2:score-=110
-			if score>=best:continue
-			var p:Vector3=v.pos+Vector3.UP*(v.spec.turret_y*0.73 if v.kind==1 else 1.02)
-			if not _visible(origin,p):continue
-			enemy=v
-			dir=p-origin+v.vel*distance/u.spec.velocity
-			best=score
+		var enemy:=_target(u,origin)
 		if enemy==null:
-			u.cooldown=0.6
+			if u.encounter.alert(elapsed):m.train(u,u.encounter.point-origin,STEP)
 			return
+		dir=_eye(enemy)-origin+enemy.vel*origin.distance_to(enemy.pos)/u.spec.velocity
 		if ammo==0 and enemy.kind!=1 and m.store.he>0:ammo=1
 	if ammo<2 and m.store[Motor.AMMO[ammo]]==0:ammo=1-ammo
 	dir.y+=4.905*dir.length_squared()/pow(u.spec.velocity,2)
-	if not m.train(u,dir,STEP):return
+	if not m.train(u,dir,STEP) or u.cooldown>0 or m.reload>0:return
+	if not airborne and not _lane_clear(u,origin,origin+dir):return
 	if m.fire(self,u,combat,ammo,true):
 		u.cooldown=0.38 if airborne else (0.62 if u.spec.aa or ammo==2 else 0.0)
 
@@ -820,6 +939,12 @@ func step(d:float,players:Dictionary,combat):
 		if elapsed>=_replan:_plan_orders()
 		_index()
 		for u in units:
+			if u.hp<=0 or u.aboard or u.kind==2 or u.next_scan>elapsed:continue
+			_scan(u)
+		if elapsed+0.00001>=_regroup:
+			Contact.coordinate(elapsed,units,true)
+			_regroup=elapsed+1.0
+		for u in units:
 			u.flash=false
 			if u.hp<=0 or u.aboard:continue
 			if u.kind==1:
@@ -829,7 +954,7 @@ func step(d:float,players:Dictionary,combat):
 				var prior:=u.pos
 				_move(u,STEP)
 				u.vel=(u.pos-prior)/STEP
-			u.cooldown-=STEP
+			u.cooldown=maxf(0,u.cooldown-STEP)
 			if u.cooldown>0:continue
 			if u.kind==2 or u.mg:_gun(u,players,combat)
 			if u.kind!=2 and u.cooldown<=0:_fire(u)
@@ -977,6 +1102,8 @@ func impact(s:Dictionary,start:Vector3,finish:Vector3,combat)->bool:
 				if not forts.first(end.lerp(at,0.05),at).is_empty():amount*=0.19
 			if u.kind==0:amount*=9.8
 			if amount>0:
+				if u.driver==0 and not u.aboard and u.kind!=2:
+					u.encounter.incoming(elapsed,1.15 if direct==u else minf(1.1,amount))
 				if u.kind==1:_armor_hit(u,end,start.direction_to(finish),s,amount,direct==u,combat)
 				else:_damage(u,amount)
 				struck=true
