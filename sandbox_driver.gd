@@ -4,6 +4,10 @@ extends "res://driver.gd"
 const AMMO:=["ap","he","mg"]
 const Wire=preload("res://net_protocol.gd")
 var _hits:=0
+var _belt:=-1
+
+func belt_left()->int:
+	return _belt
 var _main:=false
 var _coax:=false
 var _brake:=false
@@ -34,9 +38,17 @@ func enter(unit,row:Dictionary):
 
 func apply(row:Dictionary):
 	speed=row.speed*0.01
+	_belt=int(row.get("belt",-1))
 	for key in store:store[key]=int(row.store[AMMO.find(key)])
 	supply=row.supply*0.001
 	exchange_ready=row.ready
+	if row.has("depot"):
+		_base=Wire.vec(row.depot)
+		posts=int(row.get("posts",0))
+		unsafe=int(row.get("unsafe",0))
+		in_service=int(row.get("in_service",0))
+		if depots==null:_install_depots()
+		depots.update(self)
 	cooldown=row.cycle*0.001
 	if int(row.hit)>_hits:
 		_hits=int(row.hit)

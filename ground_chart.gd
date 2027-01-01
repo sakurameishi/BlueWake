@@ -469,6 +469,23 @@ func draw(ui):
 	for j in land.zones.size():
 		var pos:=map_point(land.zones[j])
 		if AREA.has_point(pos):_label(ui,j,pos)
+	if g.armor!=null and is_instance_valid(g.armor.depots):
+		var stations=g.armor.depots
+		ui.fit(921,57,264,"整备   /   "+stations.description(g.armor),16,stations.ACTIVE,ui.bold)
+		ui.fit(921,84,264,"绿  可用     橙  敌情     灰  断供",15,ui.DIM)
+		for site in stations.points:
+			if not site.base and (land.neutral(site.id) or land.owners[site.id]!=land.driver.us):continue
+			var pos:=map_point(site.center)
+			var goal:bool=site.id==stations.nearest
+			if not goal and not AREA.has_point(pos):continue
+			pos=pos.clamp(AREA.position+Vector2.ONE*26,AREA.end-Vector2.ONE*26)
+			if goal:
+				var src:=map_point(land.driver.pos).clamp(AREA.position+Vector2.ONE*15,AREA.end-Vector2.ONE*15)
+				if src.distance_to(pos)>25:ui.draw_dashed_line(src,pos,stations.ACTIVE,1.8,6.)
+				if AREA.grow(-site.radius*scale).has_point(pos):ui.ring(pos,site.radius*scale,Color(stations.ACTIVE,.7),1.6)
+			var pin:=pos+Vector2(-15,-15) if site.base else pos+Vector2(15,15)
+			stations.symbol(ui,pin,site.id,10. if goal else 8.)
+			if site.base:ui.txt(pin.x-12,pin.y+5,"基地",14,ui.IVORY,ui.bold,2,true)
 	var plane:=map_point(g.f.p).clamp(AREA.position+Vector2(17,17),AREA.end-Vector2(17,17))
 	var dir:=Vector2.UP.rotated(g.f.heading)
 	ui.draw_colored_polygon(PackedVector2Array([plane+dir*11,plane-dir.rotated(-0.74)*9,plane-dir.rotated(0.74)*9]),ui.IVORY)

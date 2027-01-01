@@ -73,6 +73,9 @@ func radius()->float:
 	if not east:return RADIUS
 	return 58.0 if code=="berlin" else 90.0
 
+# Keep the original assembly area when subsequent lives spawn forward.
+var rear_depot:=Vector3.INF
+
 func neutral(i:int)->bool:
 	return _neutral.has(i)
 

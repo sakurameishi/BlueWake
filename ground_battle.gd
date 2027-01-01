@@ -179,6 +179,7 @@ func _armour_hit(u,p:Vector3,kind:String,team:int,damage:float,direct:bool,shot:
 	var yaw:float=u.mount.rotation.y
 	var result:Dictionary=u.impact(p,dir,distance,source,ammo,shot.get("caliber",0.0))
 	if u==driver and g.armor!=null:
+		g.armor.supply=0.0
 		g.armor.hit_bearing=atan2(-dir.x,dir.z)
 		g.armor._touch=0.55
 	if team==0 and direct and shot.has("vehicle") and not u.friendly and result.has("entry"):
@@ -403,7 +404,7 @@ func _weapon(u,ammo_type:String)->Dictionary:
 		"secondary":secondary
 	}
 
-func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
+func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false,remaining:=-1):
 	var a:Vector3=weapon.get("muzzle",u.barrel())
 	var caliber:float=weapon.caliber
 	var speed:float=weapon.speed
@@ -432,7 +433,7 @@ func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
 		if team==0:u.mg_cooldown=weapon.gap
 	else:
 		u.recoil=1.0 if caliber>=35.0 else 0.19
-		u.reload=u.spec.reload*(u.piece.reload_factor() if u.piece!=null else u.armor.reload_factor())
+		u.reload=u.spec.reload*u.piece.reload_factor() if u.piece!=null else u.armor.shot_delay(remaining)
 	if caliber>=35:g.fx.smoke(a,1.3,false,true)
 	var volume:=0.94 if team==0 else 0.54
 	if weapon.secondary:volume*=0.76 if caliber>10 else 0.55
@@ -525,7 +526,7 @@ func _support_guns(u,d:float):
 		fire_station(u,i,1 if u.friendly else 2)
 	guns.pose(u.model,u.mg_mount!=null)
 
-func fire_driver(ammo_type:String)->bool:
+func fire_driver(ammo_type:String,remaining:=-1)->bool:
 	var u=driver
 	if u==null or u.dead or u.armor==null or u.armor.dead or u.repairing:return false
 	if ammo_type not in ["he","ap","mg"]:return false
@@ -537,7 +538,7 @@ func fire_driver(ammo_type:String)->bool:
 		u.auxiliaries.step(0.0,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,u.gun_axis())
 		return fire_station(u,0,0)
 	if u.reload>0 or u.armor.parts.breech<=0:return false
-	_vehicle_shot(u,weapon,u.gun_axis().normalized(),0)
+	_vehicle_shot(u,weapon,u.gun_axis().normalized(),0,false,remaining)
 	ground_rounds[0]+=1
 	return true
 
@@ -589,7 +590,7 @@ func _fire(u,d:float)->bool:
 			weapon.direction=dir.normalized()
 			weapon.distance=a.distance_to(strike[0])
 			_incoming.append([clock+weapon.distance/speed,strike,"gun" if tank else "rifle",team,weapon])
-		if tank:u.reload=u.spec.reload*(u.piece.reload_factor() if fixed else u.armor.reload_factor())
+		if tank:u.reload=u.spec.reload*u.piece.reload_factor() if fixed else u.armor.shot_delay()
 	elif tank:
 		var time:=r/speed
 		dir.y+=4.905*time*(time+1.0/60.0)

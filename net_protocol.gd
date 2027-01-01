@@ -163,6 +163,15 @@ static func _valid_seat(a:Dictionary,side:int)->bool:
 	var ammo:=Armor.loadout(c.type)
 	if ammo.has("ap")== (int(c.shell)==2):return false
 	if c.store[0]>ammo.get("ap",0) or c.store[1]>ammo.get("he",0) or c.store[2]>ammo.get("mg",0):return false
+	# Optional protocol 6 extensions. Legacy servers omit these values.
+	# An empty belt with reserve rounds is valid while fitting fresh boxes.
+	if c.has("belt"):
+		if c.type!="m16" or not integer(c.belt,0,mini(Armor.QUAD_CAPACITY,int(c.store[2]))):return false
+		if int(c.belt)%4!=0:return false
+	if c.has("depot") and not _point(c.depot):return false
+	if c.has("posts") and not integer(c.posts,0,65535):return false
+	if c.has("unsafe") and not integer(c.unsafe,0,65535):return false
+	if c.has("in_service") and not integer(c.in_service,0,4):return false
 	return _valid_guns(c) and _valid_replay(c.get("report"))
 
 static func _rotation(row)->bool:

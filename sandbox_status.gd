@@ -93,6 +93,23 @@ func _diagram(u):
 		if urgency>0:
 			u.ring(p,14.0,u.GOLD if urgency==2 else u.IVORY,2.6 if urgency==2 else 1.4)
 
+	if n.g.armor!=null and is_instance_valid(n.g.armor.depots):
+		var stations=n.g.armor.depots
+		for site in stations.points:
+			if not site.base and n.ground.owners[site.id]!=n.team:continue
+			var point:Vector2
+			if site.base:
+				var nearest:=0
+				for j in _nodes.size():
+					if site.center.distance_to(n.ground.zones[j])<site.center.distance_to(n.ground.zones[nearest]):nearest=j
+				var dir:Vector3=site.center-n.ground.zones[nearest]
+				point=(_nodes[nearest]+Vector2(dir.x,dir.z).normalized()*26).clamp(Vector2(598,201),Vector2(842,396))
+				u.txt(point.x,point.y+5,"基",14,stations.ACTIVE if site.status==1 else u.GOLD,u.bold,1,true)
+			else:
+				point=_nodes[site.id]+Vector2(11,-11)
+				stations.symbol(u,point,site.id,7.)
+		u.fit(242,516,944,"补给维修     "+stations.description(n.g.armor)+"          绿  可用     橙  敌情     灰  断供     基  后方基地",15,stations.ACTIVE,u.bold)
+
 func board(u,ended:bool):
 	var p:Dictionary=n.plan
 	var state:Dictionary=n.state

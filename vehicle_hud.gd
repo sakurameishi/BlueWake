@@ -52,7 +52,10 @@ func manual(panel):
 		ui.txt(152,241+i*37,row[0],17,SUB)
 		ui.fit(590,241+i*37,239,keys.hint(row[1])+("  /  "+keys.hint(row[2]) if row[2]!="" else ""),17,AMBER,ui.bold,2)
 	ui.txt(632,239,"炮手须知",23,TEXT,ui.bold)
-	var lines=["鼠标或右摇杆转动炮塔，小圆环跟随实际炮口。","炮镜中央为炮轴。水平短线表示弹道下坠，数字为百米。","转弯、坡地和炮塔损伤都会影响射界。","穿甲弹对付装甲，榴弹压制步兵和工事。","机枪可打低空飞机与暴露目标，掩体会阻挡射线。","停车按住维修键。灭火需 3 秒，抢修需 6 秒。","乘员无法复活。弹药架殉爆或乘员不足将失去车辆。","回到集结区或己方有补给的据点，停火停稳 7 秒补弹。"]
+	var lines=["鼠标或右摇杆转动炮塔，小圆环跟随实际炮口。","炮镜中央为炮轴。水平短线表示弹道下坠，数字为百米。","转弯、坡地和炮塔损伤都会影响射界。","穿甲弹对付装甲，榴弹压制步兵和工事。","机枪可打低空飞机与暴露目标，掩体会阻挡射线。","停车按住维修键。灭火需 3 秒，抢修需 6 秒。","野外不能补员。弹药架殉爆或乘员不足将失去车辆。","跟随绿扳手，安全停稳停火 7 秒，补弹、维修、补员。"]
+	if v.u.vehicle=="m16":
+		lines[3]="每枪 200 发，四枪合计 800 发。打空后自动换箱。"
+		lines[4]="装填手伤亡会延长换箱时间，带内射速不变。"
 	if _has_stations():
 		lines[0]="联射时，主武器键开炮，机枪键同时操纵射界内的机枪。"
 		lines[1]="切到单个枪位后，两键均发射所选机枪。再循环可返回联射。"
@@ -351,8 +354,30 @@ func _stations(x:int):
 		ui.box(at+10,753,97*clampf(amount,0,1),2,col)
 		ui.fit(at+10,775,97,_station_state(s),14,col)
 
+func _quad_ammo(left:int):
+	var changing:bool=left==0 and v.store.mg>0 and v.u.reload>0
+	var tone:Color=RED if v.store.mg==0 else AMBER
+	ui.box(565,708,310,75,INK)
+	ui.box(565,708,310,3,tone)
+	_round_icon(Vector2(589,746),"mg",tone)
+	ui.txt(615,733,"四联装  ·  带内",15,tone,ui.bold)
+	ui.txt(752,733,"总余弹",15,SUB,ui.bold)
+	ui.txt(615,761,"%d / %d"%[left,Armor.QUAD_CAPACITY],20,TEXT if left else tone,ui.digits)
+	ui.txt(752,761,"%d / %d"%[v.store.mg,Armor.TYPES.m16.ammo],18,TEXT if v.store.mg else RED,ui.digits)
+	ui.box(615,770,246,4,LINE)
+	ui.box(615,770,246*(_reload_ratio() if changing else float(left)/Armor.QUAD_CAPACITY),4,tone)
+	if changing:
+		ui.txt(720,692,"更换弹箱   %.1f s"%v.u.reload,18,AMBER,ui.bold,1,true)
+	elif v.store.mg==0:
+		ui.txt(720,692,"弹药用尽",18,RED,ui.bold,1,true)
+	if v.u.armor.parts.breech<=0:
+		ui.txt(720,658,"炮闩损坏",17,RED,ui.bold,1,true)
+
 func _ammo():
 	var u=v.u
+	if u.vehicle=="m16" and v.belt_left()>=0:
+		_quad_ammo(v.belt_left())
+		return
 	var stations:=_has_stations()
 	var slots:Array=["ap","he"] if stations else v.store.keys()
 	var first:int=720-(slots.size()*124+v.guns.stations.size()*121+8)/2 if stations else 720-slots.size()*70
@@ -462,6 +487,35 @@ func _contacts():
 		if other.armor!=null and other.spec.aa:kind="aa"
 		_marks.append([other.pos,kind,other.friendly])
 
+func _depot_route(mid:Vector2):
+	var stations=v.depots
+	if not is_instance_valid(stations):return
+	var id:int=stations.nearest
+	var tint:Color=stations.ACTIVE if id>=0 else AMBER
+	ui.plaque(1175,472,235,58,INK)
+	ui.fit(1188,494,176,"补给维修站",16,tint,ui.bold)
+	ui.fit(1188,518,210,stations.description(v),15,TEXT,ui.regular)
+	if id>=0:
+		var offset:=_map_offset(stations.points[id].center)
+		var target:=mid+_edge(offset,93.)
+		if offset.length()>stations.points[id].radius*MAP_SCALE:
+			ui.draw_dashed_line(mid,target,Color(tint,.78),1.7,5)
+			var nose:=offset.normalized().rotated(-_view_heading())
+			var pin:=Vector2(1387,490)
+			ui.draw_colored_polygon(PackedVector2Array([pin+nose*10,pin-nose*6+nose.orthogonal()*6,pin-nose*3,pin-nose*6-nose.orthogonal()*6]),tint)
+		else:stations.symbol(ui,Vector2(1387,490),id,9)
+	for site in stations.points:
+		if not site.base and not _own(site.id):continue
+		var raw:=_map_offset(site.center)
+		if site.id!=id and maxf(absf(raw.x),absf(raw.y))>94:continue
+		var at:=mid+_edge(raw,94.)
+		if raw.length()<76:
+			var color:Color=stations.ACTIVE if site.status==1 else (AMBER if site.status==2 else SUB)
+			ui.ring(at,site.radius*MAP_SCALE,Color(color,.75),1.4)
+		if raw.length()<17 or (not site.base and raw.length()<102):
+			at+=Vector2(-14 if raw.x>0 else 14,-14 if raw.y>0 else 14)
+		stations.symbol(ui,at,site.id,9 if site.id==id else 7)
+
 func _map():
 	var mid:=MAP.get_center()
 	var u=v.u
@@ -520,6 +574,7 @@ func _map():
 		ui.draw_line(p-front*6,p+front*6,BLUE,2.5,true)
 		ui.draw_line(p+front-right*7,p+front+right*7,BLUE,2.2,true)
 		ui.draw_line(p-front*4-right*3,p-front*4+right*3,BLUE,1.8,true)
+	_depot_route(mid)
 	var hull:=Vector2.UP.rotated(u.heading)
 	var gun:=Vector2.UP.rotated(_gun_heading())
 	ui.draw_circle(mid,10,INK)
@@ -594,19 +649,32 @@ func _feedback():
 		c=RED
 	elif v.u.repairing:
 		info="抢修中  %d%%"%roundi(a.repair*100)
+	elif v.in_service==2:
+		info="敌军接近   /   整备中断"
+		c=AMBER
+	elif _sandbox() and v.exchange_ready:
+		info="整备完成   /   "+g.keys.hint("swap_vehicle")+" 安全换乘"
+		c=GREEN
+	elif v.supply>0:
+		info=("补弹 · 维修 · 补员" if is_instance_valid(v.depots) else "补充弹药")+"     %.1f / 7 秒"%v.supply
+		c=GREEN
+	elif v.alert_time>0:info=v.alert
+	elif v.in_service==1:
+		if v._touch>0:info="车辆受击   /   整备中断"
+		elif absf(v.speed)>.1 or absf(v.turn)>.025:info="整备区   /   停稳 7 秒自动整备"
+		else:info="整备区   /   等待武器就绪"
 	elif a.needs_repair():
 		info="部件受损   /   停车按住 %s 抢修"%g.keys.hint("fix")
 		c=AMBER
-	elif v.alert_time>0:info=v.alert
-	elif _sandbox() and v.exchange_ready:
-		info="已到补给区   /   "+g.keys.hint("swap_vehicle")+" 安全换乘"
-		c=GREEN
-	elif v.supply>0.1:info="补充弹药   %.1f s"%maxf(0,7.0-v.supply)
+	elif v.in_service==4 and is_instance_valid(v.depots) and v.depots.here>=0 and v.depots.here<Armor.BASE_ID and _own(v.depots.here):
+		info="补给线中断   /   该站停用"
+		c=AMBER
 	elif g.f.message_time>0:info=g.f.message
 	if info!="":
 		ui.box(503,132,434,39,INK)
 		ui.fit(720,158,413,info,17,c,ui.bold,1)
 		if v.u.repairing:ui.box(503,169,434*a.repair,3,AMBER)
+		elif v.supply>0 and not v.exchange_ready:ui.box(503,169,434*v.supply/Armor.SERVICE_TIME,3,GREEN)
 	if g.war.hit_time>0 and v.replay_age>1.65:ui.fit(720,521,590,g.war.last_hit,18,AMBER,ui.bold,1,true)
 	if g.ops.radio_left>0 and not g.ops.messages.is_empty() and not v.scope:
 		ui.fit(720,567,644,g.ops.messages.back(),16,TEXT,ui.regular,1,true)

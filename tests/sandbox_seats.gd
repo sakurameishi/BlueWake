@@ -128,6 +128,41 @@ func respawn():
 	check(sea.players[1].f.state=="deck" and not pick(sea,1,2),"sea pilots unchanged")
 	frame(sea)
 
+func optional_vehicle_data(data:Dictionary):
+	var seat:Dictionary=data.planes[2]
+	var car:Dictionary=seat.car
+	check(car.has("belt") and car.belt==Armor.quad_loaded(int(car.store[2]),false),"M16 belt survives fragmented frame")
+	check(car.has("depot") and car.has("posts") and car.has("unsafe") and car.has("in_service"),"supply state survives fragmented frame")
+	check(not data.planes[0].car.has("belt"),"tank without a quad has no belt field")
+	var old:=data.duplicate(true)
+	for row in old.planes:
+		if row.has("car"):
+			for key in ["belt","depot","posts","unsafe","in_service"]:row.car.erase(key)
+	var legacy:=Wire.decode(Wire.world(old))
+	check(Wire.valid_world(legacy,data.tick,"sandbox"),"protocol 6 frame without belt or supply extensions")
+	for pair in [["belt",0],["belt",800],["depot",[-515,0,37]],["posts",0],["posts",65535],
+			["unsafe",0],["unsafe",1<<9],["unsafe",65535],["in_service",0],["in_service",4]]:
+		var partial:Dictionary=legacy.planes[2].duplicate(true)
+		partial.car[pair[0]]=pair[1]
+		if pair[0]=="belt":
+			partial.car.store[2]=2400
+			partial.car.cycle=roundi(Armor.QUAD_CHANGE*1000)
+			partial.car.reload=partial.car.cycle if pair[1]==0 else 0
+		check(Wire._valid_seat(partial,0),"optional vehicle field "+str(pair))
+	for pair in [["belt",804],["belt",-4],["belt",2],["belt",null],["depot",[0,0]],["depot",[0,"0",0]],
+			["posts",-1],["posts",65536],["posts",1.5],["unsafe",-1],["unsafe",65536],["unsafe",2.5],
+			["in_service",-1],["in_service",5],["in_service",true]]:
+		var bad:=seat.duplicate(true)
+		bad.car[pair[0]]=pair[1]
+		check(not Wire._valid_seat(bad,0),"invalid vehicle field "+str(pair))
+	var shortage:=seat.duplicate(true)
+	shortage.car.store[2]=4
+	shortage.car.belt=8
+	check(not Wire._valid_seat(shortage,0),"belt cannot exceed remaining rounds")
+	var tank:Dictionary=data.planes[0].duplicate(true)
+	tank.car.belt=0
+	check(not Wire._valid_seat(tank,0),"no belt extension on non-M16 seats")
+
 func controls_and_wire():
 	var p:=Plan.defaults()
 	for side in p.teams:
@@ -151,6 +186,7 @@ func controls_and_wire():
 	check(r.control(3,Wire.read(Wire.small(cmd))),"driver command over wire")
 	r.step(DT)
 	check(r.ground.driver_state(3).store[2]==3196,"quad consumes four rounds")
+	check(r.ground.driver_state(3).get("belt")==796,"quad consumes loaded belt first")
 	for i in 30:
 		pick(r,3,-1)
 		r.step(DT)
@@ -168,6 +204,7 @@ func controls_and_wire():
 	fragments.reverse()
 	for part in fragments:decoded=receiver.receive(part,0,-1,"sandbox")
 	check(not decoded.is_empty() and decoded.planes[7].car.type=="ta_se","reassemble all seat rows")
+	if not decoded.is_empty():optional_vehicle_data(decoded)
 	for change in [["type","ta_se"],["crew",999],["dead",true],["parts",[0]],["supply",-1],["store",[100000,0,0]],["shell",7],["report",{"id":"missing"}]]:
 		var altered:=data.duplicate(true)
 		altered.planes[0].car[change[0]]=change[1]

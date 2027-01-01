@@ -93,6 +93,8 @@ func run():
 	var rear:=false
 	var replica:=false
 	var local_station:=false
+	var depot_sync:=false
+	var progress:=false
 	while Time.get_ticks_msec()<until:
 		await process_frame
 		host.poll()
@@ -160,6 +162,9 @@ func run():
 				if switched:g.bay.select_plane(2)
 				g.bay.launch()
 			if seen[0] and seen[1] and g.armor!=null:
+				if is_instance_valid(g.armor.depots) and g.armor.depots.points.size()==10:
+					depot_sync=depot_sync or (g.armor.depots.nearest>=0 and g.armor.in_service==1)
+					progress=progress or (g.armor.supply>0.2 and g.armor.supply<6.99)
 				if drive_time<0:drive_time=int(host.state.time)
 				var age:int=int(host.state.time)-drive_time
 				var drive:bool=age>=150 and age<1200
@@ -209,6 +214,7 @@ func run():
 	check(linked,"coax, bow and roof guns during main gun reload")
 	check(roof and local_station,"G selects elevated roof gun and sends the pose and shots to the guest")
 	check(rear and replica,"remote Japanese rear gun fires from its own pivot and updates the host")
+	check(depot_sync and progress,"station guidance and server-authoritative progress")
 	check(switched and restored,"safe resupply and J exchange to torpedo aircraft without loss")
 	check(releases>0,"guest departure releases driver")
 	print("ENET VEHICLES frames=",frames," travel=",travel," turret=",rotation," fired=",fired," exchange=",restored)

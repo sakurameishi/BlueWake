@@ -148,6 +148,7 @@ var _event_id:=0
 var _shots:=[]
 var _shot_id:=0
 var _supply:=[[],[]]
+var _depots:=[Vector3.INF,Vector3.INF]
 var _changed:=true
 var _snapshot:=[]
 var _packed_units:=PackedByteArray()
@@ -217,6 +218,24 @@ func _nearest_post(p:Vector3)->int:
 			result=i
 	return result
 
+# Use the beachhead and the far defensive sector for the duration of a
+# match. A later spawn near a contested post must not move the rear base.
+func _rear_site(side:int,spawn:Vector3)->Vector3:
+	var center:Vector3=_beach.pos+_beach.dir*65
+	if side==1:
+		center=zones.back()
+		var dir:Vector3=center-_beach.pos
+		dir.y=0
+		center+=dir.normalized()*108
+	elif Armor.near_depot(spawn,center,25):return spawn
+	for j in 160:
+		var p:=center+Vector3(cos(j*2.4),0,sin(j*2.4))*sqrt(j)*8
+		p.y=height(p)
+		if p.y<.45 or _strip(p,9)>=0 or forts.blocked(p,4):continue
+		if absf(height(p+Vector3.RIGHT*4)-p.y)>1.8 or absf(height(p+Vector3.BACK*4)-p.y)>1.8:continue
+		return p
+	return spawn
+
 func deploy_driver(a:Dictionary,vehicle:String)->bool:
 	if terrain==null or a.id<1 or a.id>8 or a.team not in [0,1] or vehicle not in Armor.ROSTERS[a.team]:return false
 	var side:int=a.team
@@ -278,9 +297,11 @@ func deploy_driver(a:Dictionary,vehicle:String)->bool:
 	u.heading=atan2(forward.x,-forward.z)
 	u.aim=u.heading
 	u.motor=Motor.new(u,vehicle)
-	u.motor.base=spawn
+	if _depots[side]==Vector3.INF:_depots[side]=_rear_site(side,spawn)
+	u.motor.base=_depots[side]
 	u.motor.pose(self,u)
 	drivers[a.id]=u
+	u.motor.locate(self,u)
 	a.attacker=0
 	return true
 
@@ -292,12 +313,16 @@ func driver_state(id:int)->Dictionary:
 	var u:Unit=drivers[id]
 	return u.motor.state(u)
 
+func threatened(at:Vector3,team:int)->bool:
+	for enemy in _near(at,Armor.DANGER_RADIUS,1-team):
+		if enemy.hp>0 and not enemy.aboard and Armor.near_depot(at,enemy.pos,Armor.DANGER_RADIUS):return true
+	return false
+
 func can_supply(u:Unit,base:Vector3)->bool:
-	var post:=_nearest_post(u.pos)
-	if u.pos.distance_squared_to(base)>900 and (u.pos.distance_squared_to(zones[post])>72*72 or post not in _supplied(u.team)):return false
-	for enemy in _near(u.pos,110):
-		if enemy.team!=u.team and enemy.hp>0 and u.pos.distance_squared_to(enemy.pos)<110*110:return false
-	return true
+	var mask:=0
+	for i in _supplied(u.team):mask|=1<<i
+	if Armor.depot_status(u.pos,base,zones,mask,0)!=1:return false
+	return not threatened(u.pos,u.team)
 
 func height(p:Vector3)->float:
 	return 0.0 if terrain==null else maxf(0.0,terrain.height_at(p))

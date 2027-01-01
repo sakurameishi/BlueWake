@@ -106,6 +106,10 @@ const NAMES:={
 }
 const CREW_ROLES:=["driver","gunner","loader","commander","radio"]
 const TRACK_HEIGHT:=0.52
+const QUAD_CAPACITY:=4*200
+const QUAD_CHANGE:=5.0
+# Only campaign AI lacks an inventory. Its feed still runs out between bursts.
+var _ai_belt:=QUAD_CAPACITY
 const FACES:=["正面","侧面","后部","顶部"]
 var id:String
 var parts:={"left":1.0,"right":1.0,"engine":1.0,"turret":1.0,"breech":1.0,"ammo":1.0}
@@ -245,10 +249,57 @@ func speed_factor()->float:
 	if dead or minf(parts.left,parts.right)<=0.0:return 0.0
 	return parts.engine*(0.54 if crew.driver==0 else 1.0)*minf(parts.left,parts.right)
 
-func reload_factor()->float:
+func _loaders()->float:
 	var handling:=1.65 if crew.get("loader",1)==0 else 1.0
 	if crew.get("assistant",1)==0:handling*=1.35
-	return handling*(1.45 if crew.gunner==0 else 1.0)
+	return handling
+
+func reload_factor()->float:
+	# The M16's timer is the cycling interval of four belt-fed guns.
+	# Neither ammunition handlers nor a replacement gunner cycle the bolts.
+	if id=="m16":return 1.0
+	return _loaders()*(1.45 if crew.gunner==0 else 1.0)
+
+# A single inventory includes the rounds in the boxes. Every feed begins
+# full, changes only on empty, and is replenished as a unit at the depot.
+static func quad_loaded(total:int,changing:bool)->int:
+	if total<=0 or changing:return 0
+	return (total-1)%QUAD_CAPACITY+1
+
+func shot_delay(remaining:=-1)->float:
+	if id!="m16":return _spec.reload*reload_factor()
+	if remaining<0:
+		_ai_belt-=4
+		if _ai_belt>0:return _spec.reload
+		_ai_belt=QUAD_CAPACITY
+	elif remaining==0 or remaining%QUAD_CAPACITY!=0:
+		return _spec.reload
+	return QUAD_CHANGE*_loaders()
+
+const BASE_RADIUS:=30.0
+const POST_RADIUS:=72.0
+const DANGER_RADIUS:=110.0
+const SERVICE_TIME:=7.0
+const BASE_ID:=9
+
+static func near_depot(p:Vector3,center:Vector3,r:float)->bool:
+	return Vector2(p.x-center.x,p.z-center.z).length_squared()<=r*r
+
+# A disconnected or captured post cannot rearm a vehicle. A threatened
+# position remains on the map so the driver can choose another station.
+static func depot_status(p:Vector3,base:Vector3,zones:Array,mask:int,unsafe:int)->int:
+	if near_depot(p,base,BASE_RADIUS):return 2 if unsafe&(1<<BASE_ID) else 1
+	for i in zones.size():
+		if not near_depot(p,zones[i],POST_RADIUS):continue
+		if (mask&(1<<i))==0:return 4
+		return 2 if unsafe&(1<<i) else 1
+	return 0
+
+func depot_repair():
+	if dead or fire>0:return
+	for key in parts:parts[key]=1.0
+	for key in crew:crew[key]=1
+	repair=0.0
 
 func step(d:float,repairing:=false)->bool:
 	if dead:return false

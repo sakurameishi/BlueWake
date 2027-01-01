@@ -26,7 +26,11 @@ var bearing:=0.0
 var report:Dictionary={}
 var _pivot:Vector3
 var _axis:Vector3
-var _idle:=0.0
+var posts:=0
+var unsafe:=0
+var in_service:=0
+var _survey_due:=0.0
+var _last_hit:=0.
 
 func _init(u,vehicle:String):
 	u.vehicle=vehicle
@@ -75,12 +79,15 @@ func state(u)->Dictionary:
 	for k in u.armor.crew:
 		if u.armor.crew[k]:mask|=bit
 		bit<<=1
-	return {"type":u.vehicle,"p":_cm(u.pos),"h":roundi(u.heading*10000),"t":roundi(turret*10000),
+	var row:={"type":u.vehicle,"p":_cm(u.pos),"depot":_cm(base),"posts":posts,"unsafe":unsafe,"in_service":in_service,"h":roundi(u.heading*10000),"t":roundi(turret*10000),
 		"b":roundi(barrel*10000),"speed":roundi(speed*100),"dead":u.hp<=0,"parts":parts,"crew":mask,
 		"fire":roundi(u.armor.fire*1000),"repair":roundi(u.armor.repair*1000),"fix":fixing,
 		"store":[store.get("ap",0),store.get("he",0),store.get("mg",0)],"shell":shell,
 		"reload":roundi(reload*1000),"cycle":roundi(cycle*1000),"supply":roundi(supply*1000),
 		"guns":gun_state(),"station":gun_mode,"ready":ready,"shots":shots,"hit":hits,"bearing":roundi(bearing*10000),"report":report}
+
+	if u.vehicle=="m16":row.belt=Armor.quad_loaded(store.mg,row.reload>0 and cycle>=Armor.QUAD_CHANGE)
+	return row
 
 func replay(v,r:Dictionary):
 	var fragments:=[]
@@ -94,9 +101,11 @@ func replay(v,r:Dictionary):
 func interrupt():
 	ready=false
 	supply=0.0
+	if in_service==3:in_service=1
 
 func struck(u,dir:Vector3,owner:int,damage:bool):
 	hits+=1
+	_last_hit=.55
 	bearing=atan2(-dir.x,dir.z)
 	interrupt()
 	if damage and u.driver>0:u.pilot.attacker=owner
@@ -216,7 +225,7 @@ func fire(world,u,combat,ammo:int,ai:=false)->bool:
 		var dir:Vector3=(-frame.z-offset/240+frame.x*world._rng.randf_range(-spread,spread)+frame.y*world._rng.randf_range(-spread,spread)).normalized()
 		_round(world,u,combat,axis,port,dir,speed_m,caliber,name)
 	store[name]-=cost
-	cycle=u.spec.reload*u.armor.reload_factor()
+	cycle=u.armor.shot_delay(store[name])
 	reload=cycle
 	shots+=1
 	u.flash=true
@@ -224,27 +233,36 @@ func fire(world,u,combat,ammo:int,ai:=false)->bool:
 	if not ai:combat._event("heavy" if caliber>=35 else "gun",muzzle,u.driver)
 	return true
 
+func locate(world,u):
+	posts=0
+	unsafe=0
+	for i in world._supplied(u.team):
+		posts|=1<<i
+		if world.threatened(world.zones[i],u.team):unsafe|=1<<i
+	if world.threatened(base,u.team):unsafe|=1<<Armor.BASE_ID
+	_survey_due=.4
+
 func _supply(world,u,d:float):
+	_survey_due-=d
+	_last_hit=maxf(0,_last_hit-d)
+	if _survey_due<=0 or (not ready and supply+d>=Armor.SERVICE_TIME):locate(world,u)
+	in_service=Armor.depot_status(u.pos,base,world.zones,posts,unsafe)
+	if in_service==1 and not world.can_supply(u,base):
+		in_service=2 if world.threatened(u.pos,u.team) else 4
 	var busy:=false
 	for s in guns.stations:
 		if s.wait>0 or (s.ready and s.reload>0):busy=true
-	if fixing or absf(speed)>0.1 or absf(turn)>0.025 or reload>0 or busy or u.armor.fire>0:
+	if in_service!=1 or _last_hit>0 or fixing or absf(speed)>0.1 or absf(turn)>0.025 or reload>0 or busy or u.armor.fire>0 or u.armor.dead or u.hp<=0:
 		interrupt()
-		_idle=0.0
 		return
-	_idle-=d
-	if _idle<=0.0 or ready or supply+d>=7:
-		if not world.can_supply(u,base):
-			interrupt()
-			_idle=0.0
-			return
-		_idle=0.2
-	supply=minf(7.0,supply+d)
-	if supply>=6.99999 and not ready:
+	supply=minf(Armor.SERVICE_TIME,supply+d)
+	if supply>=Armor.SERVICE_TIME-.00001 and not ready:
 		store=Armor.loadout(u.vehicle)
+		u.armor.depot_repair()
 		guns.refill()
 		ready=true
-		supply=7.0
+		supply=Armor.SERVICE_TIME
+	if ready:in_service=3
 
 func tick(world,u,d:float,combat):
 	var a:Dictionary=u.pilot

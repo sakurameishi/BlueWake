@@ -31,6 +31,12 @@ var alert_time:=0.0
 var _alert_cd:=0.0
 var _ray_time:=0.0
 var _base:Vector3
+var depots
+var posts:=0
+var unsafe:=0
+var in_service:=0
+var _survey_due:=0.0
+var _safety_time:=0.0
 var _throttle:=0.0
 var _touch:=0.0
 var hit_bearing:=0.0
@@ -109,7 +115,10 @@ func deploy(id:String):
 	u.reload=0.0
 	u.mg_cooldown=0.0
 	_previous_parts=u.armor.parts.duplicate()
-	_base=u.pos
+	if l.rear_depot==Vector3.INF:
+		# A pilot may first choose armour after the front has advanced.
+		l.rear_depot=u.pos if l.clock<=15 or l.east else _rear_position(beach_start(us))
+	_base=l.rear_depot
 	store=Armor.loadout(id)
 	shell="ap" if store.has("ap") else "mg"
 	g.f.state="ground"
@@ -130,6 +139,8 @@ func deploy(id:String):
 	g.war.hit_time=0
 	l.last_armor.clear()
 	_sync()
+	_install_depots()
+	_service_area(.0,true)
 	if not g.combat:
 		g.combat=true
 		if not l.east:
@@ -306,29 +317,73 @@ func move(d:float,throttle:float,steer:float,braking:bool,repair:bool):
 	_supply(d)
 	_sync()
 
-func _supply_zone()->bool:
-	if _base.distance_squared_to(u.pos)<30*30:return true
-	for i in l.zones.size():
-		if l.owners[i]==u.us and l.front.supplied[int(u.us)].has(i) and u.pos.distance_squared_to(l.zones[i])<72*72:return true
+func beach_start(us:bool)->Vector3:
+	var b:Dictionary=l.front.beaches[1]
+	return b.edge+b.inland*(56.0 if us else 244.0)
+
+func _rear_position(where:Vector3)->Vector3:
+	for j in 90:
+		var point:=where+Vector3(cos(j*2.4),0,sin(j*2.4))*sqrt(j)*7
+		point.y=l.terrain.height_at(point)
+		if point.y>.4 and l.front._open(point,"tank"):return point
+	return u.pos
+
+func _install_depots():
+	depots=preload("res://vehicle_depots.gd").new()
+	g.world.add_child(depots)
+	depots.setup(self)
+
+func _threat(at:Vector3)->bool:
+	for other in l._near(at,Armor.DANGER_RADIUS):
+		if other.dead or other.us==u.us or other.kind=="landing":continue
+		if Armor.near_depot(at,other.pos,Armor.DANGER_RADIUS):return true
 	return false
 
+func _service_area(d:float,force:=false):
+	_survey_due-=d
+	_safety_time-=d
+	var mask:=0
+	for i in l.front.supplied[int(u.us)]:
+		if l.owners[i]==u.us and not l.neutral(i):mask|=1<<i
+	if force or _survey_due<=0 or posts!=mask:
+		posts=mask
+		unsafe=0
+		_survey_due=.5
+		for i in l.zones.size():
+			if posts&(1<<i) and _threat(l.zones[i]):unsafe|=1<<i
+		if _threat(_base):unsafe|=1<<Armor.BASE_ID
+	in_service=Armor.depot_status(u.pos,_base,l.zones,posts,unsafe)
+	if in_service==1:
+		if _safety_time<=0 or force or supply+d>=Armor.SERVICE_TIME:
+			_safety_time=.12
+			if _threat(u.pos):
+				in_service=2
+				_safety_time=0
+	if depots!=null:depots.update(self)
+
+func _supply_zone()->bool:
+	_service_area(0,true)
+	return in_service==1
+
 func _supply(d:float):
-	if absf(speed)>0.1 or u.repairing or u.reload>0 or u.mg_cooldown>0 or _shots==0:
+	_service_area(d)
+	if in_service!=1 or u.dead or u.armor.dead or u.armor.fire>0 or _touch>0 or absf(speed)>.1 or absf(turn)>.025 or u.repairing or u.reload>0 or u.mg_cooldown>0:
 		supply=0
 		return
-	if supply==0:
-		if g.frames%20!=0 or not _supply_zone():return
-		supply=0.001
+	if _shots==0 and not u.armor.needs_repair() and u.armor.parts.ammo>=1.0 and u.armor.alive_crew()==u.spec.crew and store==Armor.loadout(u.vehicle):
+		supply=0
+		in_service=3
+		return
 	supply+=d
-	if supply>=7.0:
-		if not _supply_zone():
-			supply=0
-			return
+	if supply>=Armor.SERVICE_TIME-.00001:
 		store=Armor.loadout(u.vehicle)
+		u.armor.depot_repair()
+		u.sync_armor()
 		guns.refill()
 		_shots=0
 		supply=0
-		message("弹药补充完毕")
+		in_service=3
+		message("整备完成  /  弹药、车辆和乘员已补齐")
 
 func aim(d:float):
 	if gun_mode>0:steer_sight(Vector2.ZERO)
@@ -338,6 +393,10 @@ func aim(d:float):
 		u.train(_turret_aim,d)
 	guns.step(d,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,-basis.z)
 	guns.pose(u.model)
+
+func belt_left()->int:
+	if u.vehicle!="m16":return -1
+	return Armor.quad_loaded(store.mg,u.reload>0 and cooldown>=Armor.QUAD_CHANGE)
 
 func shoot(ammo:String)->bool:
 	if not store.has(ammo) or u.dead or u.repairing:return false
@@ -355,7 +414,8 @@ func shoot(ammo:String)->bool:
 	if store[ammo]<cost:
 		message("弹药用尽  /  在己方补给区停车补弹")
 		return false
-	if not l.fire_driver(ammo):return false
+	if not l.fire_driver(ammo,store[ammo]-cost):return false
+	supply=0.0
 	store[ammo]-=cost
 	_shots+=1
 	if ammo==shell:
