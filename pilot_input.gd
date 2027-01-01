@@ -187,7 +187,7 @@ func _chart(act:String,ev,inspecting:bool):
 		elif act=="reset_target":g.chart.key(KEY_R)
 		elif act in ["up","down"]:
 			menu_active=true
-			cursor=posmod(cursor+(-1 if act=="up" else 1),6 if g.land!=null else 5)
+			cursor=posmod(cursor+(-1 if act=="up" else 1),g.chart.button_count() if g.land!=null else 5)
 		elif act=="accept":g.chart.key(KEY_1+cursor)
 		elif act in ["prev_target","next_target"]:
 			var direction:=-1 if act=="prev_target" else 1

@@ -28,7 +28,10 @@ func _choose(a,g,team:int):
 		if u.dead or u.friendly==(team==1) or u.kind=="landing": continue
 		# Automatic flights suppress air defences first. A pilot can call
 		# a dedicated strike on the map to go after the armoured column.
-		if team==1 and a.automatic and u.kind!="aa" and not u.mg_ready():continue
+		if team==1 and a.automatic and not g.land.east and u.kind!="aa" and not u.mg_ready():continue
+		# Leave the player and both assembly areas room to deploy. The
+		# column itself is the target, even if a neutral point borders HQ.
+		if g.land.east and (u==g.land.driver or u.post in [0,8]):continue
 		var distance:float=u.pos.distance_to(center)
 		if distance>485.0: continue
 		var cost:float=distance*0.5+a.pos.distance_to(u.pos)*0.08

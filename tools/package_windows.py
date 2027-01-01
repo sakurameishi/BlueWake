@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.22.0-test.1")
+    cli.add_argument("--version", default="0.23.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -81,6 +81,10 @@ def main():
         write_txt(source / "飞行手册.txt", manual)
         shutil.copyfile(PROJECT / "battle.ini", source / "battle.ini")
         files = ["battle.ini", "BlueWake.exe", "BlueWake.pck", "Godot-LICENSE.txt", "先读我.txt", "飞行手册.txt"]
+        for guide, leaf in [("east-maps.md", "东线地图考据.txt"), ("east-air.md", "东线飞行员手册.txt"),
+                            ("east-armor.md", "东线装甲手册.txt")]:
+            write_txt(source / leaf, (docs / guide).read_text(encoding="utf-8"))
+            files.append(leaf)
         with zipfile.ZipFile(work / name, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             for item in files:
                 z.write(source / item, f"BlueWake/{item}")
@@ -99,7 +103,10 @@ def main():
         if "res://main.tscn" not in report:
             raise RuntimeError("Packaged game did not load its main scene")
         print("Boot OK", flush=True)
-        suites = [("tank_guns", "TANK GUNS "), ("mounted_fire", "MOUNTED FIRE "),
+        suites = [("east_campaign", "EAST CAMPAIGN "), ("east_models", "EAST MODELS "),
+                  ("east_armor", "EAST ARMOR "), ("east_front", "EAST FRONT "),
+                  ("east_flight", "EAST FLIGHT "), ("east_air_ai", "EAST AIR AI "),
+                  ("tank_guns", "TANK GUNS "), ("mounted_fire", "MOUNTED FIRE "),
                   ("tank_gun_hud", "TANK GUN HUD "), ("sandbox_guns", "SANDBOX GUNS "),
                   ("armor", "ARMOR "), ("ground_armor", "GROUND ARMOR "), ("ground_contact", "GROUND CONTACT "),
                   ("frame_pacing", "FRAME PACING "), ("driver", "DRIVER "),

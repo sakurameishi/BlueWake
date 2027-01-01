@@ -10,12 +10,12 @@ const LINE:=Color("d2ded74c")
 const DARK:=Color("101e23")
 const INFO:={
 	20:["出击","SORTIE"],21:["训练","TRAINING"],22:["设置","SETTINGS"],
-	23:["海空作战","NAVAL OPERATIONS"],24:["岛屿战役","ISLAND CAMPAIGN"],
+	23:["海空作战","NAVAL OPERATIONS"],24:["岛屿战役","ISLAND CAMPAIGN"],32:["东线陆战","EASTERN FRONT   /   APR 1945"],
 	31:["沙盒编辑器","SANDBOX"],6:["退出游戏","EXIT"],11:["联机对战","4 × 4"],8:["操纵设置",""],
 	25:["声音",""],26:["画质",""],27:["返回",""],29:["确认退出",""]
 }
-const CODES:={0:"strike",1:"defend",2:"escort",3:"recon",4:"fleet",5:"training",9:"iwo",10:"okinawa",12:"school"}
-const TYPES:={0:"对舰攻击",1:"舰队防空",2:"编队护航",3:"武装侦察",4:"舰队掩护",5:"进场挂索",9:"1945.02",10:"1945.04",12:"高空机动"}
+const CODES:={0:"strike",1:"defend",2:"escort",3:"recon",4:"fleet",5:"training",9:"iwo",10:"okinawa",13:"seelow",14:"berlin",12:"school"}
+const TYPES:={0:"对舰攻击",1:"舰队防空",2:"编队护航",3:"武装侦察",4:"舰队掩护",5:"进场挂索",9:"1945.02",10:"1945.04",13:"04.16 – 19",14:"04.28 – 05.02",12:"高空机动"}
 const KEYS:={0:"mission1",1:"mission2",2:"mission3",3:"mission4",4:"mission5",5:"training",9:"mission6",10:"mission7",12:"school",11:"online",8:"settings",25:"sound",26:"quality",27:"back",7:"side",28:"accept",29:"accept"}
 var g
 var u
@@ -265,7 +265,7 @@ func _list():
 		else:u.line(85,r.end.y+5,r.end.x-4,r.end.y+5,LINE)
 		var label:=_label(id)
 		var right:String=TYPES.get(id,"")
-		if page==20:right={23:"5 项任务",24:"2 场战役",11:"4 对 4",31:"单人 / 联机"}[id]
+		if page==20:right={23:"5 项任务",24:"2 场战役",32:"苏军 / 德军",11:"4 对 4",31:"单人 / 联机"}[id]
 		if id==25:right="关闭" if g.sound.muted else "开启"
 		if id==26:right="轻量" if g.low_spec else "标准"
 		u.txt(106,y+8,label,23,c,u.bold)
@@ -282,13 +282,23 @@ func _side():
 	if _hot(7):u.draw_rect(r,c,false,2)
 	var o:=Vector2(114,center.y)
 	u.draw_circle(o,15,CREAM,true,-1,true)
-	if g.japanese:u.draw_circle(o,9,Color("b03934"),true,-1,true)
+	var east:bool=CODES.get(g.hangar.selected,"") in Ops.EAST
+	if east and g.japanese:
+		u.draw_circle(o,14,Color("303939"),true,-1,true)
+		for angle in [0.0,PI*0.5]:
+			var arm:=Vector2.UP.rotated(angle)*11
+			u.draw_line(o-arm,o+arm,CREAM,6)
+		for angle in [0.0,PI*0.5]:
+			var arm:=Vector2.UP.rotated(angle)*11
+			u.draw_line(o-arm,o+arm,DARK,3)
+	elif g.japanese:u.draw_circle(o,9,Color("b03934"),true,-1,true)
 	else:
-		u.draw_circle(o,14,Color("1e3956"),true,-1,true)
+		u.draw_circle(o,14,Color("9c4335" if east else "1e3956"),true,-1,true)
 		var star:=PackedVector2Array()
 		for i in 10:star.append(o+Vector2.UP.rotated(i*PI/5.0)*(13 if i%2==0 else 5.6))
 		u.draw_colored_polygon(star,CREAM)
-	u.txt(145,center.y+8,("日军" if g.japanese else "美军")+"  /  "+g.carrier_name(),22,c,u.bold)
+	var side:String=("德军  /  防御" if g.japanese else "苏军  /  进攻") if east else ("日军" if g.japanese else "美军")+"  /  "+g.carrier_name()
+	u.txt(145,center.y+8,side,22,c,u.bold)
 	u.txt(400,center.y+6,"切换阵营",16,c,u.regular,2)
 	_shortcut(r.end.x-18,center.y,7,c)
 
@@ -300,7 +310,10 @@ func _brief():
 	var description:String=Ops.BRIEF.get(code,"练习筋斗、轴滚与桶滚")
 	var detail:String=Ops.BONUS.get(code,"可观看演示，再自行操纵")
 	var sub:="飞行训练" if training else ("岛屿战役" if land else "海空作战")
-	if land and g.japanese:
+	if code in Ops.EAST:
+		sub="东线陆战   /   1945.04"
+		if g.japanese:description="固守国会大厦，反击国王广场与桥头" if code=="berlin" else "守住高地，阻止苏军沿一号公路西进"
+	elif land and g.japanese:
 		description="掩护守军反扑，夺回机场与高地"
 	elif code=="okinawa":
 		description="支援西岸登陆，夺取双机场与首里"
@@ -312,6 +325,9 @@ func _brief():
 	u.fit(84,410,473,description,24,CREAM,u.bold)
 	if land:
 		detail="阻止美军连续控制全部九区 90 秒" if g.japanese else "占领全部九区，连续守住 90 秒"
+		if code in Ops.EAST:
+			detail="苏军须控制 4 个要点，含国会大厦，持续 90 秒" if code=="berlin" else "苏军须控制 3 个要点，持续 90 秒"
+			if g.japanese:detail="守到时限，阻止苏军控制 4 个要点含国会大厦 90 秒" if code=="berlin" else "守到时限，阻止苏军连续控制 3 个要点 90 秒"
 		u.fit(85,450,468,detail,18,CREAM,u.regular)
 		u.fit(85,481,468,"额外目标    "+Ops.BONUS[code],17,PALE,u.regular)
 	else:

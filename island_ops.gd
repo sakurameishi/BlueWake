@@ -6,6 +6,8 @@ const Models=preload("res://ground_models.gd")
 const Layout=preload("res://island_layout.gd")
 const Theatre=preload("res://theatre.gd")
 const Front=preload("res://island_front.gd")
+const East=preload("res://east_layout.gd")
+const EastFront=preload("res://east_front.gd")
 const SECTORS={
 	"iwo":["折钵山口","东南滩头","一号机场","采石场","二号机场","382高地","西山脊","三号机场","北端岬角"],
 	"okinawa":["读谷村","西岸滩头","读谷机场","比谢川渡口","嘉手纳机场","内陆高地","嘉数岭","浦添高地","首里"]}
@@ -58,21 +60,52 @@ var _last_tick:={}
 var front
 var reports:=preload("res://ground_reports.gd").new()
 var _second_echelon:=false
+var _neutral:={}
+
+func sector_names()->Array:
+	return East.names(code) if east else SECTORS[code]
+
+func key_posts()->Array:
+	if not east:return range(zones.size())
+	return [2,3,4,5,6,7] if code=="berlin" else [2,3,4,5,6]
+
+func radius()->float:
+	if not east:return RADIUS
+	return 58.0 if code=="berlin" else 90.0
+
+func neutral(i:int)->bool:
+	return _neutral.has(i)
+
+func controlled(us:bool)->int:
+	var total:=0
+	for i in key_posts():
+		if not neutral(i) and owners[i]==us:total+=1
+	return total
+
+func order_name(i:int)->String:
+	if not east or i<0 or i>=orders.size():return ""
+	return front.order_name(i)
 
 func deploy(game,scenario:String):
 	g=game
 	code=scenario
+	east=code in ["seelow","berlin"]
 	expanded=not g.low_spec
 	mg_rng.seed=88419 if code=="iwo" else 88420
 	rng.seed=19450219 if code=="iwo" else 19450401
+	if east:
+		rng.seed=19450416 if code=="seelow" else 19450430
+		mg_rng.seed=rng.seed+101
 	terrain=Terrain.new()
 	add_child(terrain)
 	terrain.build(code,center)
 	models=Models.new()
+	models.east=east
 	forts=Forts.new()
 	add_child(forts)
 	forts.setup(g,terrain)
-	for coord:Vector2 in Theatre.posts(code):
+	var posts:Array=East.posts(code) if east else Theatre.posts(code)
+	for coord:Vector2 in posts:
 		zones.append(point(coord.x,coord.y))
 		owners.append(false)
 		control.append(0.0)
@@ -84,6 +117,21 @@ func deploy(game,scenario:String):
 		rally_until.append(-1.0)
 		post_flips.append(0)
 		last_change.append(-500.0)
+	if east:
+		phase=2
+		_neutral={2:true,3:true}
+		for i in zones.size():
+			owners[i]=i<=1
+			control[i]=0.5 if neutral(i) else float(owners[i])
+			results[i]="held" if not neutral(i) and owners[i]!=g.japanese else ""
+		forts.eastern(self)
+		front=EastFront.new(self)
+		front.deploy()
+		_index_units()
+		_count_forces()
+		locked=goal()
+		g.ops.radio("前线  /  "+rule_text())
+		return
 	Layout.new().build(self)
 	var cruiser:=Theatre.cruiser(code)
 	support=g.add_ship("cruiser",true,center+Vector3(cruiser.x,0,cruiser.y),0.0)
@@ -155,9 +203,10 @@ func _landings(d:float):
 			front.land_unit(beach,"rifle",j,5.0,passenger.position.x,passenger.has_node("AAMount"))
 
 func sector()->String:
-	return SECTORS[code][mini(phase,zones.size()-1)]
+	return sector_names()[mini(phase,zones.size()-1)]
 
 func goal()->Vector3:
+	if east:return zones[mini(phase,zones.size()-1)]
 	if phase>=zones.size():return g.home.pos
 	var at:=zones[phase]
 	var best:=INF
@@ -174,6 +223,7 @@ func goal()->Vector3:
 	return choice
 
 func objective()->String:
+	if east:return front.objective()
 	var taken:=owners.count(true)
 	if phase>=zones.size():
 		if hold_time>=SECURE:return "全岛已被美军占领"
@@ -185,9 +235,11 @@ func objective()->String:
 	return "%s%s  ·  %d/%d  %02d:%02d"%[action,sector(),zones.size()-taken if g.japanese else taken,zones.size(),t/60,t%60]
 
 func rule_text()->String:
+	if east:return front.rule_text()
 	return "守到 32 分钟，阻止美军占稳全岛 90 秒。" if g.japanese else "32 分钟内占领全部九区，连续守住 90 秒。"
 
 func action_text()->String:
+	if east:return front.action_text()
 	if phase>=zones.size():return objective()
 	if support_until[phase]>clock:return "敌援受阻，掩护步坦巩固阵地。"
 	if (strength_jp if g.japanese else strength_us)[phase]==0:return "圈内缺兵，派步兵和坦克夺回据点。"
@@ -214,6 +266,12 @@ func _support_hit(at:Vector3):
 	if phase>=zones.size():return
 	var i:=_nearest(at)
 	if zones[i].distance_squared_to(at)>FRONT*FRONT:return
+	if east:
+		# A local breach helps only units that actually move into the point.
+		if support_until[i]<=clock:g.ops.radio(sector_names()[i]+"  /  缺口已打开，步坦掩护跟进。")
+		support_until[i]=clock+40.0
+		front.next=minf(front.next,clock+2)
+		return
 	if support_until[i]<=clock:g.ops.radio(SECTORS[code][i]+"  /  命中确认，预备队向前推进。")
 	# More reserves arrive in the latter half of the battle. Once the pilot
 	# opens a position, these troops can sustain the garrison for longer.
@@ -244,6 +302,7 @@ func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->Stri
 	return note
 
 func command(kind:String,at:Vector3)->bool:
+	if east:return front.command(kind,at)
 	if phase>=zones.size() or not kind in STAFF:return false
 	var y:float=terrain.height_at(at)
 	if y<0.24 and kind!="fire":
@@ -287,6 +346,17 @@ func _salvos(d:float):
 		order.time-=d
 		if order.time>0: continue
 		barrages.erase(order)
+		if east:
+			# Off-map batteries. Simulate the descending arc and intersect
+			# real roofs, walls, tree cover and terrain before applying damage.
+			var aim:Vector3=order.p
+			var start:Vector3=aim+order.offset
+			var duration:float=2.65
+			var fall:Vector3=(aim-start)/duration+Vector3.UP*(4.905*(duration+1.0/60.0))
+			var round_=g.war.spawn("shell",start,fall,1,duration+1.0)
+			round_.designated=true
+			g.sound.at("medium",start)
+			continue
 		if support.sinking or support.parts.guns<=0: continue
 		var goal_pos:Vector3=order.p
 		var ports:Array=support.model.salvo_origins(support.local(goal_pos))
@@ -303,11 +373,12 @@ func _salvos(d:float):
 func _count_forces():
 	strength_us.fill(0)
 	strength_jp.fill(0)
+	var range_sq:=radius()*radius()
 	for u in units:
 		if u.dead or u.kind not in ["tank","rifle"] or (u.kind=="tank" and u.turret<=0):continue
 		var i:int=u.post
-		if i<0 or u.pos.distance_squared_to(zones[i])>RADIUS*RADIUS:i=_nearest(u.pos)
-		if u.pos.distance_squared_to(zones[i])>RADIUS*RADIUS:continue
+		if i<0 or u.pos.distance_squared_to(zones[i])>range_sq:i=_nearest(u.pos)
+		if u.pos.distance_squared_to(zones[i])>range_sq:continue
 		var n:=3 if u.kind=="tank" and u.tracks>0 else 1
 		if u.us:strength_us[i]+=n
 		else:strength_jp[i]+=n
@@ -320,13 +391,18 @@ func _count_forces():
 
 func _finish(us_won:bool):
 	phase=zones.size()
-	locked=g.home.pos
+	locked=zones[-1] if east else g.home.pos
 	pending=false
 	if us_won!=g.japanese:g.ops.complete()
+	elif east:g.f.fail("苏军已稳固突破口" if us_won else "时间耗尽，未完成突破")
 	else:g.f.fail("全岛失守" if us_won else "时间耗尽，未能控制全岛")
 
 func _progress(d:float):
 	if phase>=zones.size() or g.f.mission_failed:return
+	if east:
+		_count_forces()
+		front.progress(d)
+		return
 	if not _second_echelon and clock>=900.0:
 		_second_echelon=true
 		g.ops.radio("后备部队抵达  /  打击敌军，掩护增援接防。")
@@ -357,6 +433,10 @@ func _drive(u,d:float):
 	front.drive(u,d)
 
 func _dispatch():
+	if east:
+		front.dispatch()
+		_next_call=clock+33.0
+		return
 	var request:=-INF
 	var priority:=phase
 	for i in zones.size():
@@ -469,7 +549,7 @@ func step(d:float):
 	tick+=1
 	if clock>=_next_cleanup:_cleanup()
 	_index_units()
-	_landings(delta)
+	if not east:_landings(delta)
 	if clock>=front.next:front.regroup()
 	if clock>=_next_teams:
 		# Team reports are local to one side of one sector. Keep every
@@ -493,7 +573,7 @@ func step(d:float):
 		if clock>=_next_call:_dispatch()
 		if not pending:locked=goal()
 		reports.update(self)
-		if _next_call-clock>6.0:reports.callout(g,clock,SECTORS[code])
+		if _next_call-clock>6.0:reports.callout(g,clock,sector_names())
 
 func _step_group(group:Array,cycle:int,delta:float):
 	for u in group:
@@ -526,5 +606,5 @@ func _step_group(group:Array,cycle:int,delta:float):
 			if u.armor!=null and u.spec.aa:
 				if not _mobile_aa(u,dt):_fire(u,dt)
 			elif not watching or u.kind=="tank":_fire(u,dt)
-			if near and u.armor!=null:_support_guns(u,dt)
+			if u.armor!=null and (near or (east and u.vehicle in ["is2","isu152","stug3"])):_support_guns(u,dt)
 		u.pose(terrain,dt)

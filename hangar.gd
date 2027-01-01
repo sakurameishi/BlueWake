@@ -7,6 +7,7 @@ const TRAIN := 21
 const SETTINGS := 22
 const SEA := 23
 const ISLANDS := 24
+const EAST := 32
 const SOUND := 25
 const QUALITY := 26
 const BACK := 27
@@ -17,15 +18,16 @@ const SANDBOX := 31
 const MISSIONS := [0,1,2,3,4,9,10]
 const PAGES := {
 	HOME:[DEPLOY,TRAIN,SETTINGS,6],
-	DEPLOY:[SEA,ISLANDS,11,SANDBOX,BACK],
+	DEPLOY:[SEA,ISLANDS,EAST,11,SANDBOX,BACK],
 	TRAIN:[5,12,BACK],
 	SETTINGS:[8,SOUND,QUALITY,BACK],
 	SEA:[0,1,2,3,4,BACK],
 	ISLANDS:[9,10,BACK],
+	EAST:[13,14,BACK],
 	BRIEF:[START,7,BACK],
 	6:[BACK,QUIT]
 }
-const PARENTS := {DEPLOY:HOME,TRAIN:HOME,SETTINGS:HOME,6:HOME,SEA:DEPLOY,ISLANDS:DEPLOY}
+const PARENTS := {DEPLOY:HOME,TRAIN:HOME,SETTINGS:HOME,6:HOME,SEA:DEPLOY,ISLANDS:DEPLOY,EAST:DEPLOY}
 var g
 var page := HOME
 var selected := -1
@@ -68,7 +70,8 @@ func toggle_side():
 	selected=old_selection
 	_before_brief=source
 	show_page(previous,focus)
-	if page!=BRIEF:notify(("日军  /  " if g.japanese else "美军  /  ")+g.carrier_name())
+	if page==EAST:notify("德军  /  防御" if g.japanese else "苏军  /  进攻")
+	elif page!=BRIEF:notify(("日军  /  " if g.japanese else "美军  /  ")+g.carrier_name())
 
 func back():
 	if page==BRIEF:
@@ -80,7 +83,7 @@ func activate(id:int):
 	if g.mode!="hangar" or id not in slots():return
 	g.pilot.cursor=id
 	match id:
-		DEPLOY,TRAIN,SETTINGS,SEA,ISLANDS,6:show_page(id)
+		DEPLOY,TRAIN,SETTINGS,SEA,ISLANDS,EAST,6:show_page(id)
 		BACK:back()
 		SANDBOX:g.editor.open()
 		START:g.choose(selected)

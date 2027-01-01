@@ -22,6 +22,7 @@ var _replay_serial:=0
 var _next_serial:=0
 var center:=Vector3(4250,0,-5450)
 var code:String
+var east:=false
 var rng:=RandomNumberGenerator.new()
 var clock:=0.0
 var broken:=0
@@ -111,6 +112,7 @@ func point(x:float,z:float)->Vector3:
 
 func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false,vehicle:=""):
 	var u:=Unit.new()
+	if east and kind=="tank" and vehicle.is_empty():vehicle="t3485" if us else "pz4"
 	if kind=="tank" and vehicle.is_empty():vehicle="sherman" if us else "chi_ha"
 	u.setup(self,models,kind,us,us!=g.japanese,p,angle,_next_serial,mg,vehicle)
 	_next_serial+=1
@@ -123,7 +125,7 @@ func spawn(kind:String,us:bool,p:Vector3,angle:float,mg:=false,vehicle:=""):
 	return u
 
 func _outside(a:Vector3,b:Vector3)->bool:
-	return minf(a.y,b.y)>330.0 or minf(a.x,b.x)>center.x+3850 or maxf(a.x,b.x)<center.x-3850 or minf(a.z,b.z)>center.z+3850 or maxf(a.z,b.z)<center.z-5390
+	return minf(a.y,b.y)>330.0 or (not east and (minf(a.x,b.x)>center.x+3850 or maxf(a.x,b.x)<center.x-3850 or minf(a.z,b.z)>center.z+3850 or maxf(a.z,b.z)<center.z-5390))
 
 func trace(a:Vector3,b:Vector3,pad:=0.0,with_units:=true,ignore_serial:=-1)->Array:
 	if _outside(a,b): return []
@@ -170,7 +172,8 @@ func _armour_hit(u,p:Vector3,kind:String,team:int,damage:float,direct:bool,shot:
 		distance=damage
 		dir=(u.aim_point()-p).normalized()
 	elif source=="tank":
-		source="chi_ha" if u.us else "sherman"
+		if east:source="pz4" if u.us else "t3485"
+		else:source="chi_ha" if u.us else "sherman"
 	var yaw:float=u.mount.rotation.y
 	var result:Dictionary=u.impact(p,dir,distance,source,ammo,shot.get("caliber",0.0))
 	if u==driver and g.armor!=null:
@@ -348,7 +351,14 @@ func _scan(u):
 		candidate=nearby[nearest]
 	else:
 		ranked.sort()
-		for pair in ranked:
+		# City blocks can screen an entire enemy company. Keep the closest
+		# threats and rotate the remaining sight tests through the formation.
+		var budget:=mini(ranked.size(),10 if infantry else 16) if east else ranked.size()
+		for j in budget:
+			var k:=j
+			if ranked.size()>budget and j>=5:
+				k=5+posmod(j-5+(u.serial+floori(clock))*(budget-5),ranked.size()-5)
+			var pair:=ranked[k]
 			if int(pair.y)==nearest:continue
 			var other=nearby[int(pair.y)]
 			if _screened(a,other.aim_point()):continue
@@ -429,19 +439,62 @@ func fire_station(u,i:int,team:int)->bool:
 	ground_rounds[team]+=1
 	return true
 
+# The eastern roof gun is the actual secondary station. Air and ground
+# targets draw from one belt and require the same surviving crew member.
+func _roof_track(u):
+	if not east or "roof" not in Stations.ROSTER[u.vehicle] or u.suppressed>0:return null
+	var nearest:=390.0*390.0
+	var choice=null
+	for a in (g.planes if u.friendly else g.allies+[g.f]):
+		if a==g.f:
+			if a.state!="air":continue
+		elif a.gone or a.dead or (not u.friendly and a.staged):continue
+		var p:Vector3=a.p if a==g.f else a.pos
+		var altitude:float=p.y-u.pos.y
+		if altitude<10 or altitude>264:continue
+		var sq:float=p.distance_squared_to(u.pos)
+		if sq>=nearest:continue
+		nearest=sq
+		choice=a
+	return choice
+
+func _roof_burst(u,guns,i:int,aircraft):
+	var s:Dictionary=guns.stations[i]
+	var point:Vector3=aircraft.p if aircraft==g.f else aircraft.pos
+	var time:float=s.origin.distance_to(point)/s.velocity
+	var lead:Vector3=point+aircraft.vel*time+Vector3.UP*(4.905*time*(time+1.0/60.0))
+	guns.aim(i,lead-s.origin)
+	if not s.on or not s.ready or s.wait>0 or s.reload>0:return
+	if fmod(clock+0.31*u.serial,2.65)>0.61:return
+	if not trace(s.origin,lead,0.045,true,u.serial).is_empty():return
+	for other in (g.allies+[g.f] if u.friendly else g.planes):
+		if other==g.f:
+			if other.state!="air":continue
+		elif other.gone or other.dead or (u.friendly and other.staged):continue
+		var friend:Vector3=other.p if other==g.f else other.pos
+		if Geometry3D.get_closest_point_to_segment(friend,s.origin,lead).distance_squared_to(friend)<16*16:return
+	var team:=1 if u.friendly else 2
+	if fire_station(u,i,team):mg_rounds[team]+=1
+
 func _support_guns(u,d:float):
 	if not Stations.ROSTER.has(u.vehicle):return
 	var enemy=u.target
-	if enemy==null or enemy.dead or enemy.us==u.us or enemy.kind not in ["rifle","aa"]:return
-	if u.pos.distance_squared_to(enemy.pos)>280.0*280.0:return
+	var valid:bool=enemy!=null and not enemy.dead and enemy.us!=u.us and enemy.kind in ["rifle","aa"]
+	if valid and u.pos.distance_squared_to(enemy.pos)>280.0*280.0:valid=false
+	var aircraft=_roof_track(u)
+	if not valid and aircraft==null:return
 	if u.auxiliaries==null:u.auxiliaries=Stations.new(u.vehicle)
 	var guns=u.auxiliaries
-	var point:Vector3=enemy.aim_point()
+	var point:Vector3=enemy.aim_point() if valid else u.aim_point()+u.gun_axis()
 	guns.step(d,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,point-u.aim_point())
 	var active:bool=u.suppressed<=0 and fmod(clock+u.serial*0.61,2.9)<0.56
 	for i in guns.stations.size():
 		var s:Dictionary=guns.stations[i]
 		if s.key=="roof" and u.mg_mount!=null:continue
+		if s.key=="roof" and aircraft!=null:
+			_roof_burst(u,guns,i,aircraft)
+			continue
+		if not valid:continue
 		var flight:float=s.origin.distance_to(point)/s.velocity
 		var lead:Vector3=point+enemy.vel*flight+Vector3.UP*(4.905*flight*(flight+1.0/60.0))
 		guns.aim(i,lead-s.origin)
@@ -687,6 +740,11 @@ func _anti_air(u,d:float):
 
 func _traversable(u,p:Vector3)->bool:
 	if p.y<0.26 or absf(p.y-u.pos.y)>1.35: return false
+	if east:
+		if terrain.blocked(p):return false
+		if u.kind=="tank":
+			var edge:Vector3=Vector3(cos(u.heading),0,sin(u.heading))*u.spec.size.x*0.45
+			if terrain.blocked(p+edge) or terrain.blocked(p-edge):return false
 	if driver!=null and u!=driver and not driver.dead:
 		# Keep advancing squads and the next tank from marching through the
 		# player's hull. Units already inside this margin may move out.
@@ -694,6 +752,7 @@ func _traversable(u,p:Vector3)->bool:
 		var gap:=p.distance_squared_to(driver.pos)
 		if gap<radius*radius and gap<u.pos.distance_squared_to(driver.pos):return false
 	var clearance:=1.15 if u.kind=="tank" else 0.33
+	if east and u.kind=="tank":clearance=u.spec.size.x*0.49
 	var above:=Vector3.UP*(clearance+0.33)
 	return forts.trace(u.pos+above,p+above,clearance).is_empty()
 

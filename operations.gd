@@ -1,9 +1,12 @@
 extends RefCounted
 # Player objectives and intelligence are kept separate from flight / damage.
 const IDS := ["strike","defend","escort","recon","fleet"]
-const LAND := ["iwo","okinawa"]
-const NAMES := {"iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
+const EAST := ["seelow","berlin"]
+const LAND := ["iwo","okinawa","seelow","berlin"]
+const NAMES := {"seelow":"泽洛高地","berlin":"柏林 · 国会大厦","iwo":"硫磺岛","okinawa":"冲绳岛","strike":"破晓行动","defend":"长空警戒","escort":"同翼远征","recon":"海雾寻踪","fleet":"舰队决战","training":"着舰训练"}
 const BRIEF := {
+	"seelow":"沿一号公路从奥得低地向西突破泽洛高地",
+	"berlin":"夺取毛奇桥南岸，穿过国王广场攻占国会大厦",
 	"iwo":"掩护东南滩头，夺取两座机场并向北推进",
 	"okinawa":"支援西岸登陆，争夺读谷和嘉手纳机场，突破首里防线",
 	"strike":"突破三支编队，击沉来援航母",
@@ -14,6 +17,8 @@ const BRIEF := {
 	"training":"修正航迹，挂住阻拦索并停稳"
 }
 const HINT := {
+	"seelow":"利用堤岸和洼地掩护步兵，沿公路坡道推进。",
+	"berlin":"经毛奇桥渡河，派步兵掩护街口与装甲侧翼。",
 	"iwo":"优先打掉滩头高炮和反击装甲，掩护步兵推进。",
 	"okinawa":"房屋和石墙会阻挡射击。炸开缺口，改变地面交火。",
 	"strike":"击沉航母后拦截反击，可派机接力轰炸。",
@@ -23,7 +28,7 @@ const HINT := {
 	"fleet":"可直袭每支编队的旗舰。先命中或下令，舰炮将协同攻击。",
 	"training":"沿引导门手动着舰，或开启自动着陆。"
 }
-const BONUS := {"iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"六架轰炸机全部撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"全程手动着舰"}
+const BONUS := {"seelow":"亲自命中地面目标","berlin":"亲自命中地面目标","iwo":"亲自命中地面目标","okinawa":"亲自命中地面目标","strike":"亲自击落敌机","defend":"拦截至少四架攻击机","escort":"六架轰炸机全部撤离","recon":"亲自率先发现敌航母","fleet":"保住己方战列舰","training":"全程手动着舰"}
 var g
 var id:String
 var title:String
@@ -143,6 +148,7 @@ func deploy():
 func visible_target(unit)->bool:
 	if unit==null: return false
 	if unit==g.land: return not done
+	if id in EAST and unit==g.home:return true
 	if unit in g.ships:
 		if id=="recon" and unit==_relief_ship:return false
 		return not unit.sinking and (unit.friendly or contact)
@@ -289,6 +295,10 @@ func _relief():
 func complete():
 	if done: return
 	done=true
+	if id in EAST:
+		g.navigate=false
+		radio("前线  /  "+("阵地坚守至战斗结束" if g.japanese else "突破目标已经稳固"))
+		return
 	g.navigate=true
 	g.selected=g.home
 	g.f.notify("任务已完成  /  可返回" + g.carrier_name() + "练习着舰",6)
@@ -413,6 +423,7 @@ func tick(d:float):
 	radio_left=maxf(0,radio_left-d)
 	if id=="training" or not g.combat: return
 	run_time+=d
+	if id in EAST:return
 	if g.home.parts.deck<0.52 and not deck_alert:
 		deck_alert=true
 		radio("损管组  /  飞行甲板受创，急需空中掩护。")

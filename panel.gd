@@ -222,7 +222,7 @@ func manual():
 		fit(611,665,668,"教练按默认 80%% 键盘灵敏度演示。实战中按 %s 切换驾驶。"%key("mode"),16,DIM)
 		return
 	fit(611,630,668,g.land.rule_text()+" 炸毁掩体可打开射界。" if g.land!=null else "鱼雷在 7–65 米高度平投，速度低于 414 km/h。入水后航行 170 米解保。",16,DIM)
-	fit(611,665,668,key("chart")+(" 打开陆战图，指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else " 打开作战图，派遣巡逻、护航、侦察、打击或召回。"),16,DIM)
+	fit(611,665,668,key("chart")+(" 打开东线作战图，指挥步坦协同，呼叫炮击。" if g.ops.id in g.ops.EAST else (" 打开陆战图，指挥步兵、坦克、舰炮、护航、召回或空袭。" if g.land!=null else " 打开作战图，派遣巡逻、护航、侦察、打击或召回。")),16,DIM)
 
 func result():
 	var win:bool=g.mode in ["clear","victory"]
@@ -259,9 +259,10 @@ func result():
 		elif not g.practice and not g.f.mission_failed: txt(720,332,"出击次数已耗尽",16,ALERT,regular,1)
 	line(423,357,1017,357,GRID)
 	for i in 5:
-		var val=([g.f.aces,g.land.hits,g.land.knocked_out,g.land.broken,int(g.seconds)] if g.land!=null else [g.f.aces,g.wing.kills,g.war.sinks,g.f.recoveries,int(g.seconds)])[i]
+		var east:bool=g.ops.id in g.ops.EAST and g.armor!=null
+		var val=([g.land.flips if east else g.f.aces,g.land.hits,g.land.knocked_out,g.land.broken,int(g.seconds)] if g.land!=null else [g.f.aces,g.wing.kills,g.war.sinks,g.f.recoveries,int(g.seconds)])[i]
 		txt(476+i*122,411,str(val),30,IVORY,digits,1)
-		txt(476+i*122,441,(["个人击落","对地命中","合计歼敌","摧毁构件","用时 / 秒"] if g.land!=null else ["个人击落","友机击落","合计击沉","着舰","用时 / 秒"])[i],15,DIM,regular,1)
+		txt(476+i*122,441,(["据点易手" if east else "个人击落","对地命中","合计歼敌","摧毁构件","用时 / 秒"] if g.land!=null else ["个人击落","友机击落","合计击沉","着舰","用时 / 秒"])[i],15,DIM,regular,1)
 	if offer:
 		button(0,"直接结算",key("accept"))
 		button(1,"继续返舰",key("restart"))
@@ -284,6 +285,12 @@ func radar():
 	var n:=mid+Vector2.UP.rotated(-f.heading)*109
 	txt(n.x,n.y+5,"N",15,IVORY,digits,1,true)
 	var op_range:=2600 if g.navigate or g.practice else 6300
+	if g.land!=null and g.land.east and g.field!=null:
+		var rel:Vector3=g.field.center-f.p
+		var center:=mid+(Vector2(rel.x,rel.z).rotated(-f.heading)*90/op_range).limit_length(90)
+		var strip:=Vector2.UP.rotated(g.field.heading-f.heading)
+		draw_line(center-strip*7,center+strip*7,GOOD,3)
+		if g.navigate:ring(center,10,GOLD,1.4)
 	for obj in g.ships+g.planes:
 		var is_ship:bool=obj in g.ships
 		if not g.ops.visible_target(obj): continue
@@ -363,7 +370,7 @@ func parts_panel():
 	txt(193,top+99,"升降  %+.1f" % f.vel.y,16,IVORY)
 	box(50,top+113,264,4,GRID)
 	box(50,top+113,264*f.power,4,GOLD)
-	for i in 3:
+	for i in (2 if f.east else 3):
 		var n:float = [f.gear,f.flaps,f.hook][i]
 		var c:=GOOD if n>0.96 else (DIM if n<0.03 else GOLD)
 		var part_name:String=["轮","襟翼","钩"][i]+(" ↓" if n>0.96 else (" ↑" if n<0.03 else " ·"))
@@ -424,8 +431,8 @@ func stores():
 	var opt=g.cockpit.sight
 	var selected:int=opt.selected(g)
 	var x:=32
-	plaque(x,STORES_TOP,301,64)
-	for i in 4:
+	plaque(x,STORES_TOP,229 if g.f.east else 301,64)
+	for i in (3 if g.f.east else 4):
 		var k:String=opt.MODES[i]
 		var count:int=g.f.ammo[k]
 		var capacity:int=g.ammo_max[k]
@@ -463,7 +470,7 @@ func status_panel():
 	fit(53,85,302,objective,17,IVORY,bold)
 	var score:="击落 %02d   合计击沉 %02d"%[f.aces,w.sinks]
 	if g.land!=null:
-		var secured:String="我方 %d/9"%g.land.owners.count(not g.japanese)
+		var secured:String="我方 %d/%d"%[g.land.controlled(not g.japanese),g.land.key_posts().size()]
 		score=secured+"   歼敌 %02d   易手 %d"%[g.land.knocked_out,g.land.flips]
 	var shortcut:String=g.hints.key("pause" if g.practice else "chart")
 	if not shortcut.is_empty():
@@ -474,7 +481,7 @@ func status_panel():
 		if g.land!=null:
 			var cd:int=ceili(g.land.fire_cd)
 			var alt:float=f.p.y-maxf(0,g.land.terrain.height_at(f.p))
-			txt(53,152,("舰炮  就绪" if cd==0 else "舰炮  %d s"%cd)+"   /   离地 %d m   /   友机 %d"%[roundi(alt),g.airborne_allies()],15,BLUE,bold)
+			txt(53,152,(("炮兵" if g.land.east else "舰炮")+("  就绪" if cd==0 else "  %d s"%cd))+"   /   离地 %d m   /   友机 %d"%[roundi(alt),g.airborne_allies()],15,BLUE,bold)
 		else: txt(53,152,"在空 %d   /   待命战斗机 %d   攻击机 %d" % [g.airborne_allies(),g.wing.fighters,g.wing.bombers],15,BLUE,bold)
 		if g.ops.radio_left>0 and not g.ops.messages.is_empty():
 			var msg:String=g.ops.messages[-1]
@@ -488,7 +495,10 @@ func status_panel():
 		var base_color:=GOOD if g.field.usable() else (GOLD if not g.field.operational() else ALERT)
 		plaque(32,220,337,32)
 		box(32,220,3,32,base_color)
-		fit(48,242,306,g.field.label+"   /   "+g.field.status(),15,base_color,bold)
+		var location:String=g.field.label+"   /   "+g.field.status()
+		if g.land!=null and g.land.east:
+			location=g.field.label+"   /   "+distance_text(f.p.distance_to(g.field.center))+"   "+g.hints.prefix("nav")+"返场"
+		fit(48,242,306,location,15,base_color,bold)
 	if g.field!=null and o==g.home and f.runway:
 		plaque(1100,28,305,84)
 		txt(1117,56,g.field.label,17,BLUE,bold)
@@ -571,6 +581,7 @@ func track(point:Vector3,color:Color,title:String,range_m:float,mode:int):
 
 func markers():
 	var f=g.f
+	if g.land!=null and g.land.east and g.navigate:track(g.field.center,BLUE,g.field.label,f.p.distance_to(g.field.center),2)
 	var torpedo:bool=g.cockpit.sight.selected(g)==3
 	if g.land!=null and not g.ops.done and not g.navigate:
 		var at:Vector3=g.land.locked
@@ -908,7 +919,7 @@ func instruments():
 		"deck":
 			takeoff()
 			if f.brakes and not g.practice:
-				var label:String=g.hints.prefix("airframe")+preload("res://flight.gd").VARIANTS[f.variant]
+				var label:String=g.hints.prefix("airframe")+(g.EastBase.NAMES[int(g.japanese)][f.variant] if g.ops.id in g.ops.EAST else preload("res://flight.gd").VARIANTS[f.variant])
 				var load_name:String=("" if g.airfield_rules() else g.hints.prefix("loadout"))+g.loadout_name()
 				fit(720,524 if g.view==1 else 624,740,label+"     /     "+load_name,17,IVORY,bold,1,true)
 			if not g.hints.visible:return

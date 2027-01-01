@@ -64,7 +64,7 @@ func page(expected:int,focus:int):
 		for other in regions:
 			check(not rect.intersects(other),"disjoint targets "+str(id))
 		regions.append(rect)
-	for id in [0,1,2,3,4,5,6,7,8,9,10,11,12,20,21,22,23,24,25,26,27,28,29,31]:
+	for id in [0,1,2,3,4,5,6,7,8,9,10,11,12,20,21,22,23,24,25,26,27,28,29,31,32,13,14]:
 		if id not in visible:
 			check(not g.ui.button_rect(id).has_area(),"no hidden target "+str(id))
 	g.ui.queue_redraw()

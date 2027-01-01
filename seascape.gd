@@ -118,7 +118,17 @@ func build() -> void:
 	add_child(ocean)
 	_islands()
 
+func landscape(id:String):
+	var east:=id in ["seelow","berlin"]
+	ocean.visible=not east
+	get_node("Outlying islands").visible=not east
+	weather.fog_density=(0.00115 if id=="berlin" else 0.00060) if east else 0.000056
+	weather.fog_light_color=Color("bcb8aa" if east else "bed0da")
+	weather.fog_sky_affect=0.35 if east else 0.0
+	weather.ambient_light_color=Color("d7d4cf" if east else "b0c9e0")
+
 func tick(t: float, camera_pos: Vector3) -> void:
+	if not ocean.visible:return
 	# Sampling the waves in world space keeps them attached to the sea as
 	# the high-resolution centre of the mesh follows the camera.
 	ocean.position = Vector3(camera_pos.x, 0.0, camera_pos.z)

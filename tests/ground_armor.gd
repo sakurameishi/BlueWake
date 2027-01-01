@@ -168,7 +168,10 @@ func run():
 		var fleet:={}
 		for u in l.units:
 			if u.kind=="tank":fleet[u.vehicle]=true
-		for id in Types:check(fleet.has(id),code+" deploys "+id)
+		for roster in preload("res://armor.gd").ROSTERS:
+			for id in roster:check(fleet.has(id),code+" deploys "+id)
+		for roster in preload("res://armor.gd").EAST_ROSTERS:
+			for id in roster:check(not fleet.has(id),code+" excludes "+id)
 		range_trials()
 		g.restart(false,false,code)
 		l=g.land

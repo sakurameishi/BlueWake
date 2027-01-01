@@ -46,14 +46,25 @@ func _init(game):
 
 func deploy(id:String):
 	var us:bool=not g.japanese
-	var beach:Dictionary=l.front.beaches[1]
-	var advance:Vector3=beach.inland
-	var where:Vector3=beach.edge+advance*(56 if us else 244)
-	var toward:Vector3=advance if us else -advance
-	var post:int=beach.i
+	var where:Vector3
+	var toward:Vector3
+	var post:int
+	if l.east:
+		var start:=preload("res://east_layout.gd").spawn(l.code,int(g.japanese))
+		where=l.point(start.x,start.y)
+		post=0 if us else 8
+		toward=l.zones[1 if us else 7]-where
+		toward.y=0
+		toward=toward.normalized()
+	else:
+		var beach:Dictionary=l.front.beaches[1]
+		var advance:Vector3=beach.inland
+		where=beach.edge+advance*(56 if us else 244)
+		toward=advance if us else -advance
+		post=beach.i
 	# Follow the supplied front on later lives instead of appearing on a
 	# captured beach. Keep away from the runway, water, buildings and traffic.
-	if l.clock>15:
+	if l.clock>15 and not l.east:
 		var best:=-INF
 		for i in l.zones.size():
 			if l.owners[i]!=us or not l.front.supplied[int(us)].has(i):continue
@@ -112,7 +123,7 @@ func deploy(id:String):
 	g.view=0
 	g.cockpit.hide()
 	g.cockpit.sight.sleep()
-	g.aircraft.hide()
+	if g.aircraft!=null:g.aircraft.hide()
 	g.guns_safe=true
 	g.selected=l
 	g.war.last_hit=""
@@ -121,9 +132,10 @@ func deploy(id:String):
 	_sync()
 	if not g.combat:
 		g.combat=true
-		g.raids.start(g)
-		g.launch_support()
-		g.wing.enable_rotation()
+		if not l.east:
+			g.raids.start(g)
+			g.launch_support()
+			g.wing.enable_rotation()
 	g.ops.radio("前线  /  "+u.label+" 已抵达集结区")
 	observe()
 
@@ -211,7 +223,11 @@ func steer_sight(delta:Vector2):
 	yaw=wrapf(yaw+delta.x,-PI,PI)
 	pitch=clampf(pitch-delta.y*(-1 if g.controls.invert_y else 1),-0.39,1.495 if u.spec.aa or gun_mode>0 else 0.66)
 	var station:=selected_station()
-	if station.is_empty():return
+	if station.is_empty():
+		if u.vehicle in ["stug3","isu152"]:
+			var stop:=Armor.traverse(u.vehicle)
+			yaw=u.heading+clampf(wrapf(yaw-u.heading,-PI,PI),-stop,stop)
+		return
 	# Keep the reticle within the selected station's travel, including on
 	# uneven terrain. Otherwise a long drag against the stop leaves a large
 	# dead zone in the opposite direction, most obvious through a gunsight.
@@ -238,12 +254,13 @@ func _clear(at:Vector3,forward:Vector3)->bool:
 	var wide:float=u.spec.size.x*0.42
 	var nose:Vector3=at+forward*half
 	if l.terrain.height_at(nose)<-0.4:return false
+	if l.east and (l.terrain.blocked(nose) or l.terrain.blocked(at)):return false
 	var lift:=Vector3.UP*0.63
 	var lateral:=forward.cross(Vector3.UP)*wide
 	for k in [-1,0,1]:
 		var check_at:Vector3=nose+lateral*k
 		var y:float=l.terrain.height_at(check_at)
-		if absf(y-p.y)>half*0.68+0.4:return false
+		if absf(y-p.y)>half*0.68+0.4 or (l.east and l.terrain.blocked(check_at)):return false
 		check_at.y=y
 		if not l.forts.trace(at+lift+lateral*k,check_at+lift,0.29).is_empty():return false
 	for other in l._near(at,9):
@@ -254,7 +271,7 @@ func _clear(at:Vector3,forward:Vector3)->bool:
 
 func move(d:float,throttle:float,steer:float,braking:bool,repair:bool):
 	var parts:Dictionary=u.armor.parts
-	var heavy:bool=u.vehicle=="pershing"
+	var heavy:bool=u.vehicle in ["pershing","is2","isu152"]
 	var top:float=u.spec.speed
 	var scale:float=u.armor.speed_factor()
 	var grade:float=-u.model.basis.z.y*signf(throttle)
@@ -270,6 +287,7 @@ func move(d:float,throttle:float,steer:float,braking:bool,repair:bool):
 	if parts.engine<=0 or repair or braking:rotate=0.0
 	turn=move_toward(turn,rotate,d*3.55)
 	u.heading=wrapf(u.heading+turn*d,-PI,PI)
+	if u.vehicle in ["stug3","isu152"] and gun_mode==0:yaw=wrapf(yaw+turn*d,-PI,PI)
 	var forward:=Vector3(sin(u.heading),0,-cos(u.heading))
 	var at:Vector3=u.pos+forward*(speed*d)
 	at.y=l.terrain.height_at(at)
@@ -422,7 +440,7 @@ func step(d:float):
 
 func look(d:float):
 	g.cockpit.hide()
-	g.aircraft.hide()
+	if g.aircraft!=null:g.aircraft.hide()
 	var cam:Camera3D=g.cam
 	cam.near=0.38
 	var axis_v:=sight_axis()

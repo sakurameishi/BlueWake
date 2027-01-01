@@ -22,7 +22,7 @@ func _initialize():
 		var g:=Guns.new(id)
 		var a:=Armor.new(id)
 		g.step(1.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.0,Vector3.FORWARD)
-		check(g.fire(0) and g.stations[0].ammo==899,id+" first gun")
+		check(g.fire(0) and g.stations[0].ammo==g.stations[0].capacity-1,id+" first gun")
 		mounts(id,g,a)
 		belts(id,g,a)
 		cases(id,g,a)
@@ -70,7 +70,7 @@ func mounts(id:String,g,a):
 			if s.key=="coax":
 				var gun:=a1.get_node("Turret/Gun") as Node3D
 				check(absf(node.rotation.x-gun.rotation.x)<0.0001,label+" follows cannon elevation")
-	if spec.us:
+	if "roof" in Guns.ROSTER[id] or (spec.us and not spec.has("arc")):
 		check(a0.find_children("AAMount","Node3D",true,false).size()==1,id+" only one pintle")
 		var pintle:=a0.get_node("Turret/AAMount") as Node3D
 		pintle.rotation.y=0.76
@@ -113,10 +113,8 @@ func belts(id:String,g,a):
 func cases(id:String,g,a):
 	a.parts.breech=0.0
 	g.step(3.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.0,Vector3.FORWARD)
-	if g.stations.size()==3:
-		check(g.fire(0) and g.fire(1) and g.fire(2),id+" independent of breech and one another")
-	else:
-		check(g.fire(0) and not g.fire(1),id+" back gun inhibited forward")
+	for i in g.stations.size():
+		check(g.fire(i)==(g.stations[i].key!="rear"),id+" independent of breech and one another, no rear fire forward")
 	for i in g.stations.size():
 		var s:Dictionary=g.stations[i]
 		var label:String=id+" "+s.key
@@ -144,15 +142,15 @@ func cases(id:String,g,a):
 			g.step(3.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.0,-dir+Vector3.UP*0.1)
 			check(not s.on and s.dir.dot(dir)>0.99999,label+" centres on opposite hemisphere")
 		if s.key=="roof":
-			var tube:Vector3=g.stations[0].mount
+			var tube:Vector3=Guns.gun_axis(id) if Armor.traverse(id)<PI else g.stations[0].mount
 			tube.x=0
-			tube.y-=0.033
+			if Armor.traverse(id)==PI:tube.y-=0.033
 			var point:=tube+Vector3.FORWARD.rotated(Vector3.RIGHT,0.42)*2.16
 			g.step(3.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.42,point-s.mount)
 			check(not s.on and not g.fire(i),label+" blocks raised cannon")
 			g.step(3.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.0,point-s.mount)
 			check(s.on and g.fire(i),label+" unmasked when cannon lowers")
-		if s.key=="rear":
+		if s.key=="rear" and id!="is2":
 			g.step(3.0,a,Vector3.ZERO,Basis.IDENTITY,0.0,0.0,Vector3.BACK.rotated(Vector3.RIGHT,0.19))
 			check(not s.on and not g.fire(i),label+" masks engine deck")
 	a.dead=true

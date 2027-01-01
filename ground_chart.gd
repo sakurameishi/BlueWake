@@ -3,6 +3,11 @@ extends RefCounted
 # cover, ground movement and naval gunfire. No terrain data is copied back.
 const BUTTONS:=["步兵机动","坦克机动","呼叫舰炮","派遣护航","召回友机","呼叫空袭"]
 const NOTES:=["前线步兵向集结点推进","前线坦克向集结点机动","三发覆盖 · 注意误伤","双机跟随本机","返航 · 暂停轮换 65 秒","双机搜索争夺区内的敌军"]
+const East=preload("res://east_layout.gd")
+const MapInk=preload("res://east_ink.gd")
+const ORDERS:=["cover","capture","flank","fire"]
+const COMMANDS:=["步兵掩护","步坦夺点","侧翼迂回","炮兵支援"]
+const TASKS:=["就近占据掩体，压制敌军","配合装甲向指定据点推进","绕向侧面，牵制守军","四发覆盖 · 注意误伤"]
 const Theater=preload("res://theatre.gd")
 const Survey=preload("res://iwo_survey.gd")
 const AREA:=Rect2(43,114,836,593)
@@ -61,7 +66,7 @@ func _confirm(eye:Vector3,u):
 	_known[u.serial]=u.aim_point()
 	if u.kind not in ["tank","rifle"] or u.turret<=0:return
 	var i:int=g.land._nearest(u.pos)
-	if u.pos.distance_squared_to(g.land.zones[i])<=g.land.RADIUS*g.land.RADIUS:
+	if u.pos.distance_squared_to(g.land.zones[i])<=g.land.radius()*g.land.radius():
 		_reported_strength[i]+=3 if u.kind=="tank" and u.tracks>0 else 1
 
 func _cursor_point()->Vector3:
@@ -124,9 +129,9 @@ func _recenter():
 func _label(ui,i:int,p:Vector2):
 	var land=g.land
 	var home:bool=land.owners[i]!=g.japanese
-	var tone:Color=ui.BLUE if home else ui.ALERT
+	var tone:Color=ui.DIM if land.neutral(i) else (ui.BLUE if home else ui.ALERT)
 	var active:bool=land.phase==i and not g.ops.done
-	var chosen:bool=land.pending and land.locked.distance_to(land.zones[i])<land.RADIUS
+	var chosen:bool=land.pending and land.locked.distance_to(land.zones[i])<land.radius()
 	var sa:int=land.strength_jp[i] if g.japanese else land.strength_us[i]
 	var sb:int=_reported_strength[i]
 	var frame:Color=ui.GOLD if active or chosen else tone
@@ -143,19 +148,21 @@ func _label(ui,i:int,p:Vector2):
 	var box:=Rect2(pos,size)
 	_cards[i]=box
 	var joint:=p.clamp(pos,pos+size)
-	if joint.distance_to(p)>16:ui.draw_line(p.direction_to(joint)*minf(land.RADIUS*scale,joint.distance_to(p))+p,joint,Color(frame,0.8),1.2)
+	if joint.distance_to(p)>16:ui.draw_line(p.direction_to(joint)*minf(land.radius()*scale,joint.distance_to(p))+p,joint,Color(frame,0.8),1.2)
 	ui.draw_rect(box,Color("081c2aea"))
 	ui.draw_rect(box,Color(frame,0.67),false,1.3)
 	ui.box(pos.x,pos.y,4,size.y,tone)
-	ui.fit(pos.x+10,pos.y+19,140,"%02d   %s"%[i+1,land.SECTORS[land.code][i]],15,frame,ui.bold)
+	ui.fit(pos.x+10,pos.y+19,140,"%02d   %s"%[i+1,land.sector_names()[i]],15,frame,ui.bold)
 	var own:float=land.control[i] if not g.japanese else 1.0-land.control[i]
 	ui.box(pos.x+10,pos.y+26,137,3,ui.ALERT)
 	ui.box(pos.x+10,pos.y+26,137*clampf(own,0,1),3,ui.BLUE)
-	var state:String=land.reports.label(i)
+	var state:String=land.order_name(i) if land.east else ""
+	if state.is_empty():state=land.reports.label(i)
 	var status_tint:=frame
 	if not state.is_empty():
 		status_tint=ui.GOLD if land.reports.level(i)==2 else ui.IVORY
 		ui.box(pos.x+8,pos.y+31,38,18,Color(status_tint,0.17))
+	elif land.neutral(i):state="争夺"
 	elif active:state="目标"
 	else:state="我方" if home else "敌方"
 	ui.txt(pos.x+13,pos.y+45,state,13,status_tint,ui.bold)
@@ -169,7 +176,15 @@ func _init(game):
 		OVERVIEW=0.060
 		scale=OVERVIEW
 	_overview_origin=Vector2(461,421 if g.ops.id=="okinawa" else 410)
+	if g.ops.id in g.ops.EAST:
+		var limits:=East.bounds(g.ops.id)
+		OVERVIEW=minf(490.0/limits.size.x,533.0/limits.size.y)
+		scale=OVERVIEW
+		_overview_origin=AREA.get_center()-limits.get_center()*scale
 	_origin=_overview_origin
+
+func button_count()->int:
+	return ORDERS.size() if g.land.east else BUTTONS.size()
 
 func map_point(p:Vector3)->Vector2:
 	return _origin+Vector2(p.x-g.land.center.x,p.z-g.land.center.z)*scale
@@ -249,6 +264,9 @@ func key(code:int):
 		return
 	if code>=KEY_KP_1 and code<=KEY_KP_6: code=KEY_1+code-KEY_KP_1
 	if code<KEY_1 or code>KEY_6: return
+	if g.land.east:
+		if code-KEY_1<button_count():g.land.command(ORDERS[code-KEY_1],_cursor_point())
+		return
 	if code<=KEY_3:
 		g.land.command(["infantry","armor","fire"][code-KEY_1],_cursor_point())
 	else: g.order(["escort","recall","ground"][code-KEY_4])
@@ -260,7 +278,7 @@ func click(p:Vector2):
 	if CLOSE.has_point(p):
 		g.close_chart()
 		return
-	for i in BUTTONS.size():
+	for i in button_count():
 		if button_rect(i).has_point(p):
 			key(KEY_1+i)
 			return
@@ -319,6 +337,8 @@ func _topography():
 			if int(h/15)!=int(west/15) or int(h/15)!=int(up/15):color=color.darkened(0.20)
 			img.set_pixel(x,y,color)
 			west=h
+	if g.land.east:
+		MapInk.draw(img,g.land,(_origin-AREA.position)*0.5,scale*0.5)
 	_terrain=ImageTexture.create_from_image(img)
 
 # Clip navigation aids and roads to the chart, including when the player
@@ -340,7 +360,7 @@ func _segment(ui,a:Vector2,b:Vector2,color:Color,width:float):
 
 func _infrastructure(ui):
 	var code:String=g.land.code
-	for road in Theater.lines(code):
+	for road in (East.roads(code) if g.land.east else Theater.lines(code)):
 		for k in range(1,road.size()):
 			_segment(ui,_origin+road[k-1]*scale,_origin+road[k]*scale,Color("edcf9eaa"),maxf(1.1,scale*6.5))
 	if code=="iwo":
@@ -358,6 +378,7 @@ func _infrastructure(ui):
 		var b:=map_point(field.world(Vector3.BACK*field.half_length))
 		_segment(ui,a,b,Color("111c23"),maxf(4,2*field.half_width*scale))
 		_segment(ui,a,b,ui.GOLD if not field.operational() else (ui.GOOD if field.usable() else ui.ALERT),1.65)
+	if g.land.east:return
 	for beach in Theater.beaches(code):
 		var end:Vector2=_origin+beach[0]*scale
 		var dir:Vector2=beach[1]
@@ -374,24 +395,24 @@ func draw(ui):
 		ui.txt(60,89,"已破坏 %d 处构件     弹坑 %d 处"%[land.broken,land.scars],15,ui.IVORY)
 		if g.hints.visible:
 			ui.plaque(231,727,978,51)
-			ui.fit(720,760,938,"%s 拖动环视      %s 远近      %s 返回地图      %s 继续飞行"%[ui.key("chart_select"),ui.pair("scroll_up","scroll_down"),ui.pair("inspect","exit_inspect"),ui.key("chart")],17,ui.IVORY,ui.bold,1)
+			ui.fit(720,760,938,"%s 拖动环视      %s 远近      %s 返回地图      %s 继续作战"%[ui.key("chart_select"),ui.pair("scroll_up","scroll_down"),ui.pair("inspect","exit_inspect"),ui.key("chart")],17,ui.IVORY,ui.bold,1)
 		return
 	if _terrain==null: _topography()
 	_observe()
 	var mouse:Vector2=ui.get_local_mouse_position()
 	ui.box(0,0,1440,810,Color("071724f9"))
-	ui.txt(44,55,"岛屿作战   /   "+g.ops.title,30,ui.IVORY,ui.bold)
-	ui.fit(45,88,656,("阵地防御" if g.japanese else "登陆支援")+"     ·     "+g.ops.objective(),17,ui.GOLD,ui.bold)
+	ui.txt(44,55,("东线陆战   /   " if land.east else "岛屿作战   /   ")+g.ops.title,30,ui.IVORY,ui.bold)
+	ui.fit(45,88,656,(("德军防御" if g.japanese else "苏军进攻") if land.east else ("阵地防御" if g.japanese else "登陆支援"))+"     ·     "+g.ops.objective(),17,ui.GOLD,ui.bold)
 	ui.txt(879,85,("滚轮缩放    /    " if g.hints.visible else "")+"北 ↑   指挥暂停",15,ui.DIM,ui.regular,2)
 	ui.draw_rect(CLOSE,ui.GOLD if CLOSE.has_point(mouse) else ui.GRID)
-	ui.fit(1298,69,167,g.hints.prefix("chart")+"返回飞行",18,ui.INK if CLOSE.has_point(mouse) else ui.IVORY,ui.bold,1)
+	ui.fit(1298,69,167,g.hints.prefix("chart")+("返回战车" if g.armor!=null else "返回飞行"),18,ui.INK if CLOSE.has_point(mouse) else ui.IVORY,ui.bold,1)
 	ui.draw_rect(AREA,Color("13364a"))
 	ui.draw_texture_rect(_terrain,AREA,false)
 	_infrastructure(ui)
 	for strike in land.marks:
 		if AREA.grow(-8).has_point(map_point(strike[0])):ui.draw_circle(map_point(strike[0]),maxf(1.0,strike[1]*scale),Color("2d251fbf"))
 	for o in land.forts.sites:
-		if o.kind in ["tree","obstacle","sandbags","stores"]: continue
+		if o.kind in ["tree","obstacle","sandbags","stores","tenement","ruin","landmark","poplar","farm"]: continue
 		var p:=map_point(o.pos)
 		if not AREA.grow(-4).has_point(p):continue
 		var w:=3.2 if o.kind=="hangar" else 2.0
@@ -401,13 +422,13 @@ func draw(ui):
 	if scale==OVERVIEW:_arrange_labels()
 	for j in land.zones.size():
 		var p:=map_point(land.zones[j])
-		if not AREA.grow(-land.RADIUS*scale).has_point(p):continue
-		var tone:Color=ui.BLUE if land.owners[j]!=g.japanese else ui.ALERT
-		ui.draw_circle(p,land.RADIUS*scale,Color(tone,0.18))
-		ui.ring(p,land.RADIUS*scale,tone,1.6)
+		if not AREA.grow(-land.radius()*scale).has_point(p):continue
+		var tone:Color=ui.DIM if land.neutral(j) else (ui.BLUE if land.owners[j]!=g.japanese else ui.ALERT)
+		ui.draw_circle(p,land.radius()*scale,Color(tone,0.18))
+		ui.ring(p,land.radius()*scale,tone,1.6)
 		var urgency:int=land.reports.level(j)
 		if urgency>0:
-			var radius:float=land.RADIUS*scale+6
+			var radius:float=land.radius()*scale+6
 			var accent:Color=ui.GOLD if urgency==2 else ui.IVORY
 			if AREA.grow(-radius-2).has_point(p):
 				for k in 4:
@@ -430,6 +451,7 @@ func draw(ui):
 			var end:=p+Vector2(sin(unit.heading),-cos(unit.heading))*10
 			ui.draw_line(p,end,col,1.7)
 	for key_ in land.destinations:
+		if land.east:break
 		var dest:=map_point(land.destinations[key_])
 		if not AREA.grow(-29).has_point(dest):continue
 		ui.ring(dest,12,ui.BLUE,1.7)
@@ -446,10 +468,16 @@ func draw(ui):
 		for a in 4:
 			var v:=Vector2.RIGHT.rotated(a*PI/2)
 			ui.draw_line(p+v*9,p+v*19,ui.IVORY,2.0)
-	var meters:=1000 if scale==OVERVIEW else (500 if scale<0.25 else 200)
+	var meters:=100 if scale>1.0 else (200 if scale>0.4 else (500 if scale>0.1 else 1000))
 	ui.line(68,675,68+meters*scale,675,ui.IVORY,3)
 	ui.txt(68,664,"%d m"%meters,14,ui.IVORY)
-	for i in g.fields.size():
+	if land.east and g.armor==null and g.home!=null:
+		var rel:Vector3=g.home.center-g.f.p
+		var bearing:=posmod(roundi(rad_to_deg(atan2(rel.x,-rel.z))),360)
+		ui.box(520,646,343,54,Color("081c2aeb"))
+		ui.fit(533,667,316,g.home.label+"    /    战区外 · 压缩航程",15,ui.IVORY,ui.bold)
+		ui.fit(533,688,316,"方位 %03d°   ·   %.1f km   ·   跑道 %03d°"%[bearing,Vector2(rel.x,rel.z).length()/1000.0,posmod(roundi(rad_to_deg(g.home.heading)),360)],14,ui.GOLD,ui.bold)
+	for i in (0 if land.east else g.fields.size()):
 		var field=g.fields[i]
 		var x:int=393+i*238
 		var name:String="%s  %03d°"%[field.label,posmod(roundi(rad_to_deg(field.heading)),360)]
@@ -460,7 +488,7 @@ func draw(ui):
 	ui.fit(1388,137,280,land.reports.summary(),16,ui.GOLD if land.reports.mask else ui.DIM,ui.bold,2)
 	var at:Vector3=_cursor_point()-land.center
 	ui.txt(924,177,"%s  /  东 %+d    北 %+d    海拔 %d m"%["标定点" if land.pending else "当前目标",roundi(at.x),roundi(-at.z),roundi(at.y)],16,ui.GOLD)
-	for i in BUTTONS.size():
+	for i in button_count():
 		var rect:=button_rect(i)
 		var hover:bool=g.pilot.cursor==i if g.pilot.menu_active else rect.has_point(mouse)
 		ui.draw_rect(rect,Color("345061") if hover else Color("163144"))
@@ -471,22 +499,32 @@ func draw(ui):
 			var extent:=clampi(ceili(ui.digits.get_string_size(cap,HORIZONTAL_ALIGNMENT_LEFT,-1,15).x),24,88)
 			ui.fit(left,rect.position.y+37,extent,cap,19,ui.GOLD,ui.digits)
 			left+=extent+16
-		ui.txt(left,rect.position.y+37,BUTTONS[i],18,ui.IVORY,ui.bold)
-		var text:String=NOTES[i]
-		if i==2 and land.fire_cd>0: text="装填中  %d s"%ceili(land.fire_cd)
+		ui.txt(left,rect.position.y+37,COMMANDS[i] if land.east else BUTTONS[i],18,ui.IVORY,ui.bold)
+		var text:String=TASKS[i] if land.east else NOTES[i]
+		if i==(3 if land.east else 2) and land.fire_cd>0: text="装填中  %d s"%ceili(land.fire_cd)
 		ui.fit(1368,rect.position.y+37,1368-left-138,text,15,ui.DIM,ui.regular,2)
+	if land.east:
+		ui.line(924,485,1388,485,ui.GRID)
+		ui.txt(927,514,"关键据点    /    "+("国会大厦必须在苏军手中" if land.code=="berlin" else "控制至少三处"),16,ui.GOLD,ui.bold)
+		for k in land.key_posts():
+			var color:Color=ui.DIM if land.neutral(k) else (ui.BLUE if land.owners[k]!=g.japanese else ui.ALERT)
+			var x:int=928+77*(k-2)
+			ui.box(x,531,66,41,Color(color,0.15))
+			ui.box(x,568,66,4,color)
+			ui.txt(x+33,558,"%02d"%(k+1),19,color,ui.bold,1)
 	if g.hints.visible:ui.fit(924,623,221,g.hints.prefix("reset_target")+"重选当前目标",16,ui.GOLD,ui.bold)
 	ui.draw_rect(Rect2(1155,598,235,42),Color("263f4c"))
 	ui.fit(1272,625,203,g.hints.prefix("inspect")+"近看标定点",16,ui.GOLD,ui.bold,1)
 	var index:int=mini(land.phase,land.zones.size()-1)
 	var own:float=land.control[index] if not g.japanese else 1.0-land.control[index]
-	var status_sector:String="我方控制 %d%%    /    %s"%[roundi(100.0*own),land.SECTORS[land.code][index]]
+	var status_sector:String="我方控制 %d%%    /    %s"%[roundi(100.0*own),land.sector_names()[index]]
 	ui.fit(924,665,464,status_sector if not g.ops.done else land.objective(),16,ui.IVORY,ui.bold)
 	ui.fit(924,692,464,land.action_text(),15,ui.GOLD)
 	ui.fit(924,719,464,land.rule_text(),15,ui.DIM)
 	ui.fit(924,746,464,"圈内兵力    步兵 1  ·  坦克 3  ·  断履带 1  ·  主炮损毁 0",15,ui.DIM)
 	var status:="在空 %d 架 · 回收 %d 架次"%[g.airborne_allies(),g.wing.recoveries]
+	if land.east:status="我方控制 %d / %d 个要点"%[land.controlled(not g.japanese),land.key_posts().size()]
 	if g.hints.visible:status+="    /    %s 选令，%s 确认"%[ui.pair("up","down"),ui.key("accept")]
 	ui.fit(924,784,464,status,15,ui.DIM)
-	ui.txt(44,741,"蓝  我方    /    红  目视敌军    /    菱形  车辆与艇    /    圆环  高炮    /    圆点  步兵    /    琥珀色虚环  求援",15,ui.DIM)
+	ui.txt(44,741,"蓝  我方    /    红  目视敌军    /    灰  争夺中    /    菱形  车辆    /    圆点  步兵    /    琥珀色虚环  求援",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.fit(44,784,826,g.ops.messages[-1],17,ui.IVORY,ui.bold)

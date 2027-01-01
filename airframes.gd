@@ -31,6 +31,9 @@ var _type: String
 var _player: bool
 var _twin: bool
 var japanese: bool
+var east:=false
+const EasternModel=preload("res://east_plane_model.gd")
+var _east:EasternModel
 var variant := 0  # 0 fighter, 1 dive bomber, 2 torpedo bomber
 var _skin: Color
 var _bottom: Color
@@ -62,8 +65,8 @@ var _last_t := -1.0
 static func _model_key(kind:String, jp:bool, design:int)->String:
 	return kind + ("_jp_" if jp else "_us_") + (str(design)+"_" if design!=0 else "")
 
-static func ready_for_launch(jp:bool, design:int)->bool:
-	return _cache.has(_model_key("player",jp,design)+"airframe")
+static func ready_for_launch(jp:bool, design:int,is_east:=false)->bool:
+	return _cache.has(("east_" if is_east else "")+_model_key("player",jp,design)+"airframe")
 
 func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) -> void:
 	# The role selects the animated parts. The nation selects the airframe.
@@ -72,6 +75,15 @@ func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) ->
 	japanese = swap_sides == _player
 	variant = aircraft_variant if _player and aircraft_variant in [1,2] else 0
 	_type = _model_key(kind, japanese, variant)
+	if east:
+		# Both teams fly the same articulated rigs as the player's aircraft.
+		# The second argument is the actual German flag in the eastern theatre.
+		_player=true
+		_twin=false
+		japanese=swap_sides
+		variant=1 if aircraft_variant==1 or kind=="bomber" else 0
+		_type="east_"+_model_key("player",japanese,variant)
+		_east=EasternModel.new(japanese,variant)
 	_skin = (GREEN if _player or _twin else GREY) if japanese else NAVY
 	if variant != 0:
 		if variant == 1:
@@ -80,7 +92,8 @@ func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) ->
 			_skin = Color("2a524a") if japanese else Color("243e57")
 	_bottom = Color("d0d0bf") if japanese else BELLY
 	_seam = _skin.darkened(0.29)
-	_configure()
+	if east:_east.configure(self)
+	else:_configure()
 	if _player:
 		# The two-panel inboard flap turns around one straight pin. Align
 		# the shared station with that axis so the centre cannot orbit it.
@@ -92,7 +105,10 @@ func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) ->
 		middle.z=datum.z+(datum.y-middle.y)*(1.0-CROSS[5])/CROSS[5]
 		_wing[2]=middle
 	if not _cached("airframe"):
-		if _twin:
+		if east:
+			_east.body(self)
+			_gear_bays()
+		elif _twin:
 			_bomber_body()
 		else:
 			_fighter_body()
@@ -100,9 +116,12 @@ func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) ->
 		for sign_x in [-1.0, 1.0]:
 			_wing_skin(_wing, sign_x, false)
 			_wing_skin(_tail, sign_x, true)
-			_markings(sign_x)
+			if east:_east.markings(self,sign_x)
+			else:_markings(sign_x)
 	_part("airframe")
-	if _twin:
+	if east:
+		_prop(Vector3(0,0,_east.nose),_east.radius)
+	elif _twin:
 		_prop(Vector3(-3.14, 0.1, -3.38), 1.88)
 		_prop(Vector3(3.14, 0.1, -3.38), 1.88)
 	else:
@@ -149,7 +168,7 @@ func pose(t: float, rpm: float, gear: float, hook: float, flaps: float, roll_inp
 		var deflect := 0.36 * roll_input * (1.0 if side == 0 else -1.0)
 		_hinge(_ailerons[side],deflect if health > 0.0 else 1.04)
 		_hinge(_flaps[side],flaps * 0.74 if health > 0.0 else 0.49)
-		if variant == 1:
+		if variant == 1 and not east:
 			# Split flaps in flight. With the gear extended only the lower
 			# leaf moves, preserving lift for the approach.
 			_hinge(_brakes[side],-flaps * (1.0-gear) * 0.92 if health > 0.0 else 0.0)
@@ -292,7 +311,9 @@ func _loft(table: Array, x: float, color: Color, steps: int, camouflage := false
 			var v := Vector2.from_angle(TAU*(k+1)/steps)
 			var tint := color
 			if camouflage:
-				if (u.y+v.y) * 0.5 < -0.51:
+				if east:
+					tint=_east.paint(self,a.x,(u+v)*0.5)
+				elif (u.y+v.y) * 0.5 < -0.51:
 					tint = _bottom
 				elif not japanese and (u.y+v.y) * 0.5 < 0.27:
 					tint = BLUE
@@ -412,7 +433,9 @@ func _wing_skin(table: Array, side: float, tail: bool) -> void:
 		for k in (5 if movable else 6):
 			for layer in [1.0,-1.0]:
 				var tint := _skin if layer > 0 else _bottom
-				if not tail and japanese and k == 0 and j < (4 if _player else table.size()-3):
+				if east:
+					if layer>0:tint=_east.panel(self,j,k,side,tail)
+				elif not tail and japanese and k == 0 and j < (4 if _player else table.size()-3):
 					tint = AMBER
 				elif k == 5 or (_player and j == 2 and k == 3):
 					tint = tint.darkened(0.055)
@@ -452,7 +475,7 @@ func _surfaces() -> void:
 		_flaps.append(_surface("Flap",_wing,s,1,3))
 		_ailerons.append(_surface("Aileron",_wing,s,3,4))
 		_elevators.append(_surface("Elevator",_tail,s,1,2))
-		if variant == 1: _brakes.append(_split_brake(s))
+		if variant == 1 and not east: _brakes.append(_split_brake(s))
 
 func _split_brake(side:float) -> Node3D:
 	var id := "DiveBrakeLeft" if side < 0 else "DiveBrakeRight"
@@ -703,6 +726,7 @@ func _fin(pts: Array, center: Vector2, half_width: float, x := 0.0) -> void:
 const RUDDER_AXIS := Vector3(0,1,0.135)
 
 func _rudder_root() -> Vector3:
+	if east:return _east.hinge
 	return Vector3(0,0.54,4.72 if japanese else 4.75)
 
 func _hinge_z(y: float) -> float:
@@ -727,6 +751,9 @@ func _fin_piece(outline: Array, center: Vector2, moving: bool) -> void:
 			color,Vector3(0,b.x-a.x,a.y-b.y))
 
 func _player_fin(moving: bool) -> void:
+	if east:
+		_east.fin(self,moving)
+		return
 	var shape := _fin_profile()
 	var top := 2.07 if japanese else 2.21
 	var root := _rudder_root()
@@ -781,6 +808,7 @@ func _tail_code(s:float) -> void:
 
 # Shared by the barrel mesh, the attached flash and the projectile origin.
 func gun_port(side: float, j: int) -> Vector3:
+	if east:return _east.port(self,side,j)
 	if not _player:
 		var q := _station(_wing,2.59 if japanese else 2.44)
 		return Vector3(side*q.x,q.w,q.y-0.015)
@@ -866,6 +894,7 @@ func _markings(side: float) -> void:
 func _projection(s: float, p: Vector2, body: bool, rise: float) -> Vector3:
 	if not body:
 		return _on(_wing,s,p.x,p.y,rise)
+	if east:return _east.sidepoint(self,s,p,rise)
 	var z := p.x
 	var rx := 0.579 - (z-2.05)*0.14
 	var ry := 0.698 - (z-2.05)*0.15
@@ -926,7 +955,9 @@ func _wing_code(s:float,offset:float) -> void:
 		_quad(_projection(s,a+u,false,0.018),_projection(s,b+u,false,0.018),_projection(s,b-u,false,0.018),_projection(s,a-u,false,0.018),WHITE,Vector3.UP)
 
 func _prop(p: Vector3,r: float) -> void:
-	if not _cached("spinner"):
+	if east and not _cached("spinner"):
+		_east.spinner(self)
+	elif not _cached("spinner"):
 		_tube(Vector3(0,0,0.22),Vector3(0,0,-0.15),0.21,0.195,STEEL,12)
 		_tube(Vector3(0,0,-0.145),Vector3(0,0,-0.395),0.199,0.083,METAL if japanese else AMBER,12)
 	_part("spinner",p)
@@ -937,7 +968,7 @@ func _prop(p: Vector3,r: float) -> void:
 			var spans := [0.11,0.41,0.80,0.91,0.996,1.0]
 			var widths := [0.034,0.086,0.063,0.052,0.036,0.013]
 			for k in 5:
-				var c := BLACK if k < 3 else AMBER
+				var c := BLACK if k < 3 else (STEEL if east else AMBER)
 				var a: Vector3 = axis*spans[k]*r
 				var b: Vector3 = axis*spans[k+1]*r
 				var u: Vector3 = edge*widths[k]*r
@@ -954,7 +985,7 @@ func _prop(p: Vector3,r: float) -> void:
 			var v := Vector3(cos(b),sin(b),0)*r
 			var strength := 0.047+0.131*pow(maxf(0.0,cos(3*a)),4)
 			_quad(u*0.12,v*0.12,v*0.917,u*0.917,Color(BLACK,strength),Vector3.FORWARD)
-			_quad(u*0.917,v*0.917,v,u,Color(AMBER,strength),Vector3.FORWARD)
+			_quad(u*0.917,v*0.917,v,u,Color(STEEL if east else AMBER,strength),Vector3.FORWARD)
 	var disc := _part("blur",p,true)
 	disc.visible = false
 	_discs.append(disc)
@@ -983,6 +1014,9 @@ func _gear_pose(extension:float, travel:Vector3, rotation_angle:Vector3, hook_ra
 		var main:=i<2
 		var folded:=fold if main else 1.0-smoothstep(0.0,0.96,extension)
 		var rot:=Basis(Vector3.BACK,-side*PI*0.5*fold) if main else Basis(Vector3.RIGHT,1.82*folded)
+		if east and main:
+			if not japanese and variant==1:rot=Basis(Vector3.RIGHT,-PI*0.5*fold)
+			if japanese and variant==0:rot=Basis(Vector3.BACK,side*PI*0.5*fold)
 		leg.basis=rot
 		var axle:Vector3=Flight.AXLES[i]+Vector3.UP*travel[i]
 		var centre:=leg.transform*(axle-leg.position)
@@ -990,6 +1024,12 @@ func _gear_pose(extension:float, travel:Vector3, rotation_angle:Vector3, hook_ra
 		_wheels[i].transform=Transform3D(rot*Basis(Vector3.RIGHT,-rotation_angle[i]),centre)
 		# Cull the fully enclosed tyre, but leave the fairing in place.
 		_wheels[i].visible=folded<1.0
+		if east:
+			leg.visible=folded<1.0
+			_sliders[i].visible=leg.visible
+			if main:
+				_links[2*i].visible=leg.visible
+				_links[2*i+1].visible=leg.visible
 		if main:
 			_doors[i].rotation.z=-side*1.86*opening
 			var upper:=Vector3(0,-0.361,0.081)
@@ -997,6 +1037,7 @@ func _gear_pose(extension:float, travel:Vector3, rotation_angle:Vector3, hook_ra
 			var theta:=asin(clampf((upper.y-lower.y)/(2*LINK_LENGTH),0,1))
 			_links[2*i].transform=Transform3D(rot*Basis(Vector3.RIGHT,theta),leg.transform*upper)
 			_links[2*i+1].transform=Transform3D(rot*Basis(Vector3.RIGHT,-theta),leg.transform*lower)
+	if east:return
 	_hook.rotation.x=hook_radians
 	var end:=_hook.transform*RAM_PIN
 	var length:=RAM_BASE.distance_to(end)
@@ -1116,6 +1157,7 @@ func _main_leg(side:float, tag:String) -> void:
 			_box(Vector3(0.361*side,0.031,z),Vector3(0.541,0.03,0.032),STEEL)
 			_tube(Vector3(0,0.012,z-0.085),Vector3(0,0.012,z+0.085),0.032,0.032,DARK,10)
 	_doors.append(_part(tag+"_leaf",Vector3(side*0.632,-0.616,-1.22)))
+	if east and japanese!=(variant==1):_doors[-1].visible=false
 	for i in 2:
 		var id:="torque_link_"+str(i)
 		if not _cached(id):
@@ -1202,6 +1244,10 @@ func _gear_bays() -> void:
 	# Fixed hanger brackets bear on the lower wing skin and carry the
 	# door pins at either end. The well outlines follow the airfoil.
 	for side:float in [-1,1]:
+		var point:=Vector3(TRUNNION.x*side,TRUNNION.y,TRUNNION.z)
+		_box(point+Vector3.UP*0.042,Vector3(0.275,0.16,0.374),STEEL)
+		_box(TAIL_PIN+Vector3(side*0.094,-0.029,-0.031),Vector3(0.05,0.18,0.234),STEEL)
+		if east and japanese!=(variant==1):continue
 		var pin:=Vector3(0.632*side,-0.616,-1.22)
 		for z:float in [-0.154,0.154]:
 			var mount:=pin+Vector3(0,0.012,z)
@@ -1216,11 +1262,8 @@ func _gear_bays() -> void:
 			_rod(prev,edge,0.015,STEEL,5)
 			if j%3==0: _rod(core,edge,0.009,STEEL,4)
 			prev=edge
-		var point:=Vector3(TRUNNION.x*side,TRUNNION.y,TRUNNION.z)
-		_box(point+Vector3.UP*0.042,Vector3(0.275,0.16,0.374),STEEL)
-		_box(Flight.HOOK_HINGE+Vector3(side*0.092,0.039,0),Vector3(0.05,0.133,0.141),DARK)
-		_box(TAIL_PIN+Vector3(side*0.094,-0.029,-0.031),Vector3(0.05,0.18,0.234),STEEL)
-	_box(RAM_BASE+Vector3.UP*0.023,Vector3(0.128,0.139,0.158),DARK)
+		if not east:_box(Flight.HOOK_HINGE+Vector3(side*0.092,0.039,0),Vector3(0.05,0.133,0.141),DARK)
+	if not east:_box(RAM_BASE+Vector3.UP*0.023,Vector3(0.128,0.139,0.158),DARK)
 
 func _landing_gear() -> void:
 	for i in 3:
@@ -1229,11 +1272,20 @@ func _landing_gear() -> void:
 		var id:String=["wheel_left","wheel_right","tail_wheel"][i]
 		if not _cached(id): _tyre(Flight.RADII[i],i==2)
 		_wheels.append(_part(id))
-	_arresting_hook()
+	if not east:_arresting_hook()
 	_gear_pose(1,Vector3(0.11,0.11,0.065),Vector3.ZERO,Flight.HOOK_UP)
 
+func rocket_port(count:int)->Vector3:
+	var side:=-1.0 if count%2==0 else 1.0
+	if east:
+		var x:=3.82 if count>2 else 4.31
+		var q:=_station(_wing,x)
+		return Vector3(side*x,q.w-0.351,q.y+0.184)
+	return Vector3(side*(3.6+0.44*floor((8-count)/2.0)),-0.6,-1.7)
+
 func _stores() -> void:
-	for i in 4:
+	if east and variant==0:return
+	for i in ((0 if japanese else 2) if east else 4):
 		var x := 3.60 + i*0.44
 		var y := _station(_wing,x).w - 0.308
 		for s in [-1.0,1.0]:
@@ -1242,7 +1294,9 @@ func _stores() -> void:
 				_tube(Vector3(0,0,-0.828),Vector3(0,0,-0.552),0.079,0.079,GREEN)
 				_tube(Vector3(0,0,-0.983),Vector3(0,0,-0.827),0.011,0.079,STEEL)
 				_fins(0.87,0.163,0.14)
-			_cargo.rocket.append(_part("rocket",Vector3(s*x,y,-0.931)))
+			var at:=Vector3(s*x,y,-0.931)
+			if east:at=rocket_port(4-2*i-int(s>0))+Vector3.BACK*0.983
+			_cargo.rocket.append(_part("rocket",at))
 	for count in range(4 if variant != 0 else 2,0,-1):
 		if not _cached("bomb"):
 			_loft([Vector4(-1.062,0,0.024,0.024),Vector4(-0.97,0,0.145,0.145),
@@ -1250,6 +1304,7 @@ func _stores() -> void:
 			_rod(Vector3(0,0,-0.782),Vector3(0,0,-0.712),0.201,AMBER,10)
 			_fins(0.89,0.41,0.213)
 		_cargo.bomb.append(_part("bomb",Flight.bomb_port(count)))
+	if east:return
 	if not _cached("torpedo"):
 		_loft([Vector4(-2.078,0,0.029,0.029),Vector4(-1.964,0,0.208,0.208),
 			Vector4(-1.82,0,0.267,0.267),Vector4(-1.158,0,0.267,0.267)],0,BLACK,12)
@@ -1277,6 +1332,10 @@ func _scars() -> void:
 			for j in 7:
 				var x := 2.19+0.51*j
 				var z := -0.91 + sin(j*2.5)*0.39
+				if east:
+					x=lerpf(1.62,_wing[4].x,0.15*j)
+					var q:=_station(_wing,x)
+					z=lerpf(q.y,q.z,0.31+0.13*sin(2.5*j))
 				var r := 0.101+0.06*sin(1.4*j)
 				_circle(side,Vector2(x,z),r*1.43,STEEL,false,0.065)
 				_circle(side,Vector2(x,z),r,BLACK,false,0.074)
@@ -1286,6 +1345,7 @@ func _scars() -> void:
 		for k in 7:
 			var a := k*0.324+0.48
 			var p := Vector3(cos(a)*0.89,sin(a)*0.89,-2.54)
+			if east:p=_east.scar(self,a)
 			_tube(p,p+Vector3.BACK*(0.48+sin(k*1.23)*0.3),0.141,0.038,BLACK,5)
 	_damage.engine = _part("scorched")
 	_damage.engine.visible = false

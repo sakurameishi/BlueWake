@@ -23,6 +23,7 @@ var _issued:=[0,0]
 
 func _init(land):
 	l=land
+	if l.east:return
 	strips=Theatre.fields(l.code)
 	for f in strips:
 		f.basis=Basis(Vector3.UP,-f.heading)
@@ -54,6 +55,7 @@ func _init(land):
 
 func _open(p:Vector3,kind:String)->bool:
 	if p.y<0.55:return false
+	if l.east and l.terrain.blocked(p):return false
 	for f in strips:
 		var off:Vector3=(p-f.center)*f.basis
 		if absf(off.z)<f.half_length+24 and absf(off.x)<f.half_width+17:return false
@@ -73,12 +75,15 @@ func place(kind:String,us:bool,p:Vector3,direction:Vector3,i:int,mg:=false):
 					break
 			if occupied:continue
 			var side:=int(us)
-			id=ARMOUR[side][_issued[side]%ARMOUR[side].size()]
+			id=vehicle_id(side) if l.east else ARMOUR[side][_issued[side]%ARMOUR[side].size()]
 			_issued[side]+=1
 		var u=l.spawn(kind,us,candidate,atan2(direction.x,-direction.z),mg,id)
 		u.post=i
 		return u
 	return null
+
+func vehicle_id(_side:int)->String:
+	return ""
 
 func land_unit(beach:Dictionary,kind:String,j:int,depth:float,across:float,mg:bool):
 	var dir:Vector3=beach.inland
@@ -213,7 +218,9 @@ func rebuild():
 
 func assign(u,i:int,road:PackedVector3Array,from:=-1,first:=1):
 	u.post=i
-	march[u.serial]={"path":road,"leg":first,"from":from,"offset":float((u.serial*19)%47-23)}
+	var offset:=float((u.serial*19)%47-23)
+	if l.east:offset*=0.18 if l.code=="berlin" else 0.55
+	march[u.serial]={"path":road,"leg":first,"from":from,"offset":offset}
 
 # Match the live collision queries. A low obstruction can screen the legs
 # without preventing rifle fire, a high wall offers full concealment.
@@ -222,6 +229,7 @@ func _shelter(a:Vector3,p:Vector3,enemy:Vector3,tank:bool)->int:
 	var rise:=Vector3.UP*(pad+0.33)
 	p.y=l.terrain.height_at(p)
 	var mid:float=l.terrain.height_at(a.lerp(p,0.5))
+	if l.east and (l.terrain.blocked(p) or l.terrain.blocked(a.lerp(p,0.5))):return -1
 	if minf(mid,p.y)<0.26 or maxf(absf(a.y-mid),absf(mid-p.y))>2.6:return -1
 	if not l.forts.trace(a+rise,p+rise,pad).is_empty():return -1
 	var eye:=p+Vector3.UP*(1.7 if tank else 1.03)
@@ -239,7 +247,9 @@ func drive(u,d:float):
 	if traveling:
 		var path:PackedVector3Array=route.path
 		var j:int=route.leg
-		if j<path.size()-1 and u.pos.distance_squared_to(path[j])<44*44:
+		var threshold:=44.0
+		if l.east:threshold=9.5 if l.code=="berlin" else 21.0
+		if j<path.size()-1 and u.pos.distance_squared_to(path[j])<threshold*threshold:
 			j+=1
 			route.leg=j
 			if route.from>=0:
@@ -249,13 +259,15 @@ func drive(u,d:float):
 			var side:Vector3=(path[j]-path[j-1]).cross(Vector3.UP).normalized()
 			target=path[j]+side*route.offset
 		else:
-			if u.pos.distance_squared_to(target)<165*165:
+			var stop:float=l.radius()*0.89 if l.east else 165.0
+			if u.pos.distance_squared_to(target)<stop*stop:
 				march.erase(u.serial)
 				traveling=false
 	if not traveling:
 		if u.friendly and l.orders[i].has(u.kind):target=l.orders[i][u.kind].at
 		var angle:float=u.serial*2.4
-		target+=Vector3(cos(angle),0,sin(angle))*((59 if tank else 31)+8*(u.serial%5))
+		if l.east:target=l.front.destination(u,i)
+		else:target+=Vector3(cos(angle),0,sin(angle))*((59 if tank else 31)+8*(u.serial%5))
 		for f in strips:
 			var local:Vector3=(target-f.center)*f.basis
 			if absf(local.z)<f.half_length+30 and absf(local.x)<f.half_width+21:
@@ -267,6 +279,7 @@ func drive(u,d:float):
 	if active or c.phase!="march":
 		var acquired:bool=u.target!=null and not u.target.dead
 		var guarding:bool=not traveling and l.owners[i]==u.us and not (u.friendly and l.orders[i].has(u.kind))
+		if l.east:guarding=not traveling and l.front.guarding(u,i)
 		c.decide(l.clock,u.serial,u.pos,target,tank,u.reload,acquired,_shelter,guarding,tank and u.spec.aa)
 		if active:
 			if c.holding(u.pos):
@@ -275,7 +288,9 @@ func drive(u,d:float):
 			target=c.goal
 			target.y=u.pos.y
 	var distance:float=target.distance_squared_to(u.pos)
-	if distance<(1.6 if active else 81.0) or u.tracks<=0:
+	var stop_sq:=1.6 if active else 81.0
+	if l.east and traveling:stop_sq=3.0
+	if distance<stop_sq or u.tracks<=0:
 		u.vel=Vector3.ZERO
 		return
 	var speed:=5.5 if tank else 2.6

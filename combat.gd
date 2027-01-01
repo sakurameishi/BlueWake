@@ -77,7 +77,7 @@ func release_vectors() -> Array:
 	var side:int=-1 if count%2==0 else 1
 	match weapon:
 		"rocket":
-			var point:Vector3=f.p+f.body*Vector3(side*(3.6+0.44*floor((8-count)/2.0)),-0.6,-1.7)
+			var point:Vector3=f.p+f.body*(g.aircraft.rocket_port(count) if f.east else Vector3(side*(3.6+0.44*floor((8-count)/2.0)),-0.6,-1.7))
 			var dir:Vector3=(gun_dir()-f.body.x*side*0.007).normalized()
 			return [point,f.vel+dir*380]
 		"bomb":

@@ -1,6 +1,9 @@
 extends Node3D
 ## Island coordinates are local to the map. All public queries use simulation
 ## coordinates, so the camera's floating origin never moves the collision grid.
+const Base=preload("res://east_base.gd")
+const East=preload("res://east_layout.gd")
+var eastern:=""
 const TERRAIN=preload("res://island.gdshader")
 const SurveyGrid=preload("res://sandbox_terrain.gd")
 const Field=SurveyGrid.Field
@@ -71,12 +74,40 @@ func build(code:String,center:Vector3):
 	position=center
 	_okinawa=code=="okinawa"
 	name="Okinawa" if _okinawa else "Iwo Jima"
-	var survey=SurveyGrid.survey(code)
-	_noise=survey._noise
-	_shoreline=survey._shoreline
-	_grid=survey._grid
-	_biome=survey._biome
-	_fields=survey._fields
+	if code in ["berlin","seelow"]:
+		eastern=code
+		name="Berlin" if code=="berlin" else "Seelow"
+		_grid.resize((NZ+1)*PITCH)
+		_biome.resize(_grid.size())
+		var bounds:=East.bounds(code).grow(360.0)
+		var strip_axis:=[]
+		for side in 2:
+			var c:=Base.center(code,side)
+			var rot:=Basis(Vector3.UP,-Base.direction(code,side))
+			var r:=Vector4(c.x,c.z,rot.x.x,rot.x.z)
+			strip_axis.append(r)
+		for z in NZ+1:
+			for x in NX+1:
+				var w:=Vector2(LEFT+x*CELL,NORTH+z*CELL)
+				var within:=w.clamp(bounds.position,bounds.end)
+				var fade:=smoothstep(0,450,w.distance_to(within))
+				var height:=lerpf(East.height_at(code,within.x,within.y),Base.LEVEL,fade) if fade<1 else Base.LEVEL
+				# Flatten only the composite rear-area airfields. Do not edit
+				# surveyed slopes, roads or navigable cells on the battle map.
+				if not East.bounds(code).has_point(w) and height!=Base.LEVEL:
+					for r:Vector4 in strip_axis:
+						var axis:=Vector2(r.z,r.w)
+						var rel:=w-Vector2(r.x,r.y)
+						var edge:=maxf(absf(rel.dot(axis))-212.0,absf(rel.cross(axis))-Base.HALF-34.0)
+						height=lerpf(Base.LEVEL,height,smoothstep(0,78,edge))
+				_grid[z*PITCH+x]=height
+	else:
+		var survey=SurveyGrid.survey(code)
+		_noise=survey._noise
+		_shoreline=survey._shoreline
+		_grid=survey._grid
+		_biome=survey._biome
+		_fields=survey._fields
 	if _grain==null:
 		var grain:=FastNoiseLite.new()
 		grain.seed=9275
@@ -85,9 +116,16 @@ func build(code:String,center:Vector3):
 		var image:=grain.get_seamless_image(256,256,false,false,0.12)
 		image.generate_mipmaps()
 		_grain=ImageTexture.create_from_image(image)
-	_earth.shader=TERRAIN
+	_earth.shader=TERRAIN if eastern.is_empty() else preload("res://east_ground.gdshader")
 	_earth.set_shader_parameter("grain",_grain)
-	_earth.set_shader_parameter("okinawa",_okinawa)
+	if eastern.is_empty():_earth.set_shader_parameter("okinawa",_okinawa)
+	else:
+		_earth.set_shader_parameter("city",code=="berlin")
+		for side in 2:
+			var c:=Base.center(code,side)
+			var rot:=Basis(Vector3.UP,-Base.direction(code,side))
+			_earth.set_shader_parameter("base"+str(side),Vector4(c.x,c.z,rot.x.x,rot.x.z))
+		_horizon()
 	_stone.vertex_color_use_as_albedo=true
 	_stone.vertex_color_is_srgb=true
 	_stone.roughness=1
@@ -97,7 +135,7 @@ func build(code:String,center:Vector3):
 	_ceilings.resize(_grid.size())
 	_ceilings.fill(SEA_FLOOR)
 	var spec:=Theatre.fields(code)
-	for i in spec.size():
+	for i in _fields.size():
 		var def:=spec[i]
 		var f:=_fields[i]
 		var n:=str(i)
@@ -114,7 +152,32 @@ func build(code:String,center:Vector3):
 	for z in range(0,NZ,TILE):
 		for x in range(0,NX,TILE):
 			_tile(x,z)
-	_coast()
+	if eastern.is_empty():_coast()
+	else:
+		var scene=preload("res://east_scenery.gd").new()
+		add_child(scene)
+		scene.build(code,self)
+
+func _horizon():
+	var quad:=SurfaceTool.new()
+	quad.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var xs:=[LEFT-22000.0,LEFT,LEFT+CELL*NX,LEFT+CELL*NX+22000.0]
+	var zs:=[NORTH-22000.0,NORTH,NORTH+CELL*NZ,NORTH+CELL*NZ+22000.0]
+	for x in 3:
+		for z in 3:
+			if x==1 and z==1:continue
+			for i in [0,1,2,1,3,2]:
+				quad.set_normal(Vector3.UP)
+				quad.set_uv2(Vector2.ZERO)
+				quad.add_vertex(Vector3(xs[x+i%2],Base.LEVEL,zs[z+int(i/2)]))
+	var mesh:=MeshInstance3D.new()
+	mesh.mesh=quad.commit()
+	mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mesh.material_override=_earth
+	add_child(mesh)
+
+func blocked(p:Vector3)->bool:
+	return not eastern.is_empty() and East.blocked(eastern,Vector2(p.x-position.x,p.z-position.z))
 
 func _near_strip(point:Vector2,margin:float)->bool:
 	for f in _fields:
@@ -131,9 +194,11 @@ func _near_strip(point:Vector2,margin:float)->bool:
 # at 4 m per texel, rather than evaluating every road at every fragment.
 func _build_paths(code:String):
 	_paving.resize(2*ATLAS_SIZE.x*ATLAS_SIZE.y)
-	for line:PackedVector2Array in Theatre.lines(code):
-		_draw_path(line,12.0,0)
-	if _okinawa:
+	if eastern.is_empty():
+		for line:PackedVector2Array in Theatre.lines(code):_draw_path(line,12.0,0)
+	if not eastern.is_empty():
+		for line in East.roads(code):_draw_path(line,13.5 if code=="berlin" else 8.5,0)
+	elif _okinawa:
 		_draw_path(PackedVector2Array([Vector2(-2410,2150),Vector2(-1940,2050),Vector2(-1710,1885),Vector2(-1350,1970),Vector2(-910,2030),Vector2(-217,1910),Vector2(540,2030),Vector2(1110,2140)]),11.0,0)
 		_draw_path(PackedVector2Array([Vector2(-780,360),Vector2(-355,110),Vector2(-169,-295),Vector2(-280,-680),Vector2(-185,-1220),Vector2(125,-1780),Vector2(-115,-2450),Vector2(-42,-2870),Vector2(-420,-3180),Vector2(-961,-3030)]),9.0,0)
 	else:
@@ -201,7 +266,12 @@ func _base(x:float,z:float)->float:
 	return _grid[k+PITCH+1]*(u+v-1.0)+_grid[k+PITCH]*(1.0-u)+_grid[k+1]*(1.0-v)
 
 func height_at(p:Vector3)->float:
+	if not eastern.is_empty() and off_grid(p):return Base.LEVEL
 	return _ground((p.x-position.x-LEFT)/CELL,(p.z-position.z-NORTH)/CELL)
+
+func off_grid(p:Vector3)->bool:
+	var q:=p-position
+	return q.x<LEFT or q.z<NORTH or q.x>=LEFT+NX*CELL or q.z>=NORTH+NZ*CELL
 
 func _boundary(coord:float,delta:float)->float:
 	if delta>0.0: return (floorf(coord)+1.0-coord)/delta
@@ -212,6 +282,9 @@ func _boundary(coord:float,delta:float)->float:
 # a fast low shot can hit a ridge when both endpoints are above the ground.
 func trace(a:Vector3,b:Vector3,pad:=0.0)->Array:
 	if minf(a.y,b.y)>SUMMIT+pad: return []
+	if not eastern.is_empty() and (off_grid(a) or off_grid(b)) and b.y<=Base.LEVEL+pad:
+		var at:=a.lerp(b,clampf((a.y-Base.LEVEL-pad)/maxf(0.0001,a.y-b.y),0,1))
+		if off_grid(at):return [at]
 	var x:float=(a.x-position.x-LEFT)/CELL
 	var z:float=(a.z-position.z-NORTH)/CELL
 	var dx:float=(b.x-a.x)/CELL
@@ -308,14 +381,17 @@ func _tile(x:int,z:int):
 				sectors[px+pz*PITCH]=idx
 				_ceilings[px+pz*PITCH]=highest+0.001
 	if sectors.is_empty(): return
+	# The eastern map continues onto a level plain beyond the detailed grid.
+	# Use that elevation for edge normals too, particularly on final approach.
+	var outside:=SEA_FLOOR if eastern.is_empty() else Base.LEVEL
 	for j in range(z,z+n):
 		for i in range(x,x+n):
 			var k:=i+j*PITCH
 			verts.append(Vector3(LEFT+i*CELL,_grid[k],NORTH+j*CELL))
-			var west:=_grid[k-1] if i>0 else SEA_FLOOR
-			var east:=_grid[k+1] if i<NX else SEA_FLOOR
-			var north:=_grid[k-PITCH] if j>0 else SEA_FLOOR
-			var south:=_grid[k+PITCH] if j<NZ else SEA_FLOOR
+			var west:=_grid[k-1] if i>0 else outside
+			var east:=_grid[k+1] if i<NX else outside
+			var north:=_grid[k-PITCH] if j>0 else outside
+			var south:=_grid[k+PITCH] if j<NZ else outside
 			normals.append(Vector3(west-east,2*CELL,north-south).normalized())
 			region.append(_biome[k])
 	var arrays:=[]
@@ -333,8 +409,9 @@ func _tile(x:int,z:int):
 	var tile:={"node":part,"arrays":arrays,"sectors":sectors}
 	_tiles[x+z*PITCH]=tile
 	_reindex(tile)
-	_scatter(x,z)
-	_dress_ground(x,z)
+	if eastern.is_empty():
+		_scatter(x,z)
+		_dress_ground(x,z)
 
 func _reindex(tile:Dictionary):
 	var idx:=PackedInt32Array()

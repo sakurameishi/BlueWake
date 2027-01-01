@@ -103,7 +103,7 @@ func run():
 		print("PLAY ",j," slot ",net.link.slot," state ",g.f.state," gun ",g.f.ammo.gun," tick ",net.link.last_tick)
 		net.leave()
 		check(g.mode=="hangar" and not g.japanese and not net.active and not g.f.runway,"clear and return")
-		check(g.hangar.slots()==[23,24,11,31,27],"return to sortie menu")
+		check(g.hangar.slots()==[23,24,32,11,31,27],"return to sortie menu")
 		await process_frame
 	g.free()
 	print("NET PLAY ",checks-failures," / ",checks)

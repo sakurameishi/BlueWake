@@ -3,7 +3,51 @@ extends RefCounted
 ## Representative silhouettes and gameplay values. Each armor face is a
 ## single coarse plate. These are not physical firing tables.
 const ROSTERS:=[["sherman","pershing","m16"],["chi_ha","ha_go","tk94","ta_se"]]
+# Campaign-only. Network seat numbers still index the Pacific roster.
+const EAST_ROSTERS:=[["t3485","is2","isu152"],["pz4","panther","stug3"]]
 const TYPES:={
+	"t3485":{
+		"label":"T-34-85","class_label":"中型坦克","us":true,"aa":false,
+		"size":Vector3(3.00,2.72,6.10),"turret_y":1.61,"crew":5,"speed":15.2,
+		"caliber":85.0,"velocity":792.0,"reload":7.3,"ammo":56,"pen":126.0,
+		"plates":Vector4(45,45,45,20),"slope":60.0,"mantlet":90.0,
+		"tube":3.36,"arc":180.0
+	},
+	"is2":{
+		"label":"IS-2 1944 型","class_label":"重型坦克","us":true,"aa":false,
+		"size":Vector3(3.07,2.73,6.77),"turret_y":1.61,"crew":4,"speed":10.3,
+		"caliber":122.0,"velocity":780.0,"reload":17.6,"ammo":28,"pen":196.0,
+		"plates":Vector4(100,90,60,30),"slope":60.0,"mantlet":110.0,
+		"tube":4.65,"arc":180.0
+	},
+	"isu152":{
+		"label":"ISU-152","class_label":"重型自行火炮","us":true,"aa":false,
+		"size":Vector3(3.25,2.48,6.77),"turret_y":1.40,"crew":5,"speed":10.0,
+		"caliber":152.0,"velocity":600.0,"reload":22.4,"ammo":20,"pen":154.0,
+		"plates":Vector4(90,75,60,30),"slope":30.0,"mantlet":100.0,
+		"tube":3.57,"arc":5.0
+	},
+	"pz4":{
+		"label":"四号 H 型","class_label":"中型坦克","us":false,"aa":false,
+		"size":Vector3(2.88,2.68,5.92),"turret_y":1.60,"crew":5,"speed":10.6,
+		"caliber":75.0,"velocity":750.0,"reload":5.8,"ammo":87,"pen":121.0,
+		"plates":Vector4(80,30,20,12),"slope":10.0,"mantlet":50.0,
+		"tube":3.02,"arc":180.0
+	},
+	"panther":{
+		"label":"豹式 G 型","class_label":"中型坦克","us":false,"aa":false,
+		"size":Vector3(3.27,2.99,6.87),"turret_y":1.79,"crew":5,"speed":12.8,
+		"caliber":75.0,"velocity":935.0,"reload":6.7,"ammo":82,"pen":172.0,
+		"plates":Vector4(80,50,40,17),"slope":55.0,"mantlet":100.0,
+		"tube":4.40,"arc":180.0
+	},
+	"stug3":{
+		"label":"三号突击炮 G 型","class_label":"突击炮","us":false,"aa":false,
+		"size":Vector3(2.95,2.16,5.40),"turret_y":1.30,"crew":4,"speed":11.1,
+		"caliber":75.0,"velocity":750.0,"reload":6.3,"ammo":54,"pen":121.0,
+		"plates":Vector4(80,30,30,16),"slope":12.0,"mantlet":80.0,
+		"tube":2.54,"arc":10.0
+	},
 	"sherman":{
 		"label":"M4A3 谢尔曼","class_label":"中型坦克","us":true,"aa":false,
 		"size":Vector3(2.62,2.74,5.84),"turret_y":1.68,"crew":5,"speed":11.3,
@@ -71,6 +115,15 @@ var _tracks:Array[AABB]=[]
 var _hull_modules:=[]
 var _turret_modules:=[]
 
+static func traverse(type:String)->float:
+	return deg_to_rad(float(TYPES[type].arc)) if TYPES.has(type) and TYPES[type].has("arc") else PI
+
+# The casemate's front trunnion is far ahead of the fixed crew compartment.
+static func pivot(type:String)->Vector3:
+	var spec:Dictionary=TYPES[type]
+	var z:float={"m16":0.20,"tk94":0.23,"isu152":-0.327,"stug3":-0.30}.get(type,-0.08)
+	return Vector3(0,spec.turret_y,spec.size.z*z)
+
 # Server and client use the same ammo split and contact frame, including on slopes.
 static func loadout(type:String)->Dictionary:
 	var total:int=TYPES[type].ammo
@@ -95,8 +148,8 @@ func _init(type:String):
 	var l:=_size.z
 	var y:float=_spec.turret_y
 	var h:=_size.y-y
-	var z:=0.20 if id=="m16" else (0.23 if id=="tk94" else -0.08)
-	_pivot=Vector3(0,y,l*z)
+	_pivot=pivot(id)
+	var z:=_pivot.z/l
 	_hull=AABB(Vector3(-w*0.383,0.15*y,-l*0.49),Vector3(w*0.766,y*0.85,l*0.98))
 	_turret=AABB(Vector3(-w*0.345,0,-0.18*l),Vector3(0.69*w,h,0.36*l))
 	for x in [-0.5,0.34]:
@@ -110,13 +163,17 @@ func _init(type:String):
 	elif id=="m16":
 		crew.erase("radio")
 		crew.assistant=1
+	elif id=="isu152":
+		crew.erase("radio")
+		crew.assistant=1
 	# Hull stations are fixed. The small TK and the half-track carry their
 	# engine forward of the fighting compartment.
 	var forward:=id in ["tk94","m16"]
 	var engine_x:=-0.17 if id=="tk94" else 0.0
 	var engine_z:=-0.30 if forward else 0.335
 	var driver_z:=-0.085 if id=="m16" else -0.30
-	var driver_x:=0.18 if (id=="tk94" or not _spec.us) else -0.18
+	var driver_x:=0.18 if (id=="tk94" or not _spec.us) and not _spec.has("arc") else -0.18
+	if id=="is2":driver_x=0.0
 	var engine_w:=0.33 if id=="tk94" else 0.62
 	_station(_hull_modules,"engine",Vector3(engine_x*w,y*0.58,engine_z*l),Vector3(engine_w*w,y*0.61,l*0.26))
 	_station(_hull_modules,"driver",Vector3(driver_x*w,y*0.67,driver_z*l),Vector3(0.21*w,0.55*y,0.16*l))
@@ -124,6 +181,17 @@ func _init(type:String):
 		_station(_hull_modules,"commander" if id=="m16" else "radio",Vector3(-driver_x*w,y*0.67,driver_z*l),Vector3(0.21*w,0.51*y,0.16*l))
 	for sign_x in [-1.0,1.0]:
 		_station(_hull_modules,"ammo",Vector3(sign_x*w*0.25,y*0.44,(0.19 if forward else 0.035)*l),Vector3(0.16*w,0.31*y,0.22*l))
+	if traverse(id)<PI:
+		# The housing and crew cannot follow the gun through its narrow arc.
+		_turret=AABB(Vector3(-w*0.345,0,0),Vector3(w*0.69,h,-_pivot.z+l*0.183))
+		_station(_hull_modules,"turret",_pivot+Vector3(0,h*0.44,0.07),Vector3(0.45*w,h*0.56,0.18))
+		_station(_turret_modules,"breech",Vector3(0,0.44*h,0.58),Vector3(0.18*w,0.46*h,1.16))
+		_station(_hull_modules,"gunner",Vector3(-0.17*w,y,-0.17*l),Vector3(0.16*w,1.09,0.14*l))
+		_station(_hull_modules,"commander",Vector3(-0.17*w,y+0.18,0.02*l),Vector3(0.16*w,1.15,0.14*l))
+		_station(_hull_modules,"loader",Vector3(0.16*w,y+0.07,-0.12*l),Vector3(0.16*w,1.08,0.17*l))
+		if crew.has("assistant"):
+			_station(_hull_modules,"assistant",Vector3(0.16*w,y+0.02,0.08*l),Vector3(0.16*w,1.04,0.14*l))
+		return
 	_station(_hull_modules,"turret",Vector3(0,y*0.97,z*l),Vector3(0.60*w,0.12*y,l*0.31))
 	if id=="m16":
 		# The gunner rotates between the four guns. Both ammunition
@@ -156,7 +224,7 @@ func layout(turret_yaw:=0.0)->Array:
 		for station in (_turret_modules if rotating else _hull_modules):
 			var box:AABB=station[1]
 			var key:String=station[0]
-			items.append({"key":key,"label":NAMES[key],
+			items.append({"key":key,"label":"炮架" if key=="turret" and traverse(id)<PI else NAMES[key],
 				"center":_pivot+r*box.get_center() if rotating else box.get_center(),
 				"size":box.size,"yaw":turret_yaw if rotating else 0.0})
 	return items
@@ -211,7 +279,7 @@ func contact(a:Vector3,b:Vector3,pad:float,turret_yaw:=0.0)->Variant:
 		var hit=track.grow(pad).intersects_segment(a,b)
 		if hit!=null and (closest==null or a.distance_squared_to(hit)<a.distance_squared_to(closest)):closest=hit
 	if maxf(a.y,b.y)+pad<_pivot.y:return closest
-	var r:=Basis(Vector3.UP,turret_yaw)
+	var r:=Basis.IDENTITY if traverse(id)<PI else Basis(Vector3.UP,turret_yaw)
 	var inv:=r.transposed()
 	var top=_turret.grow(pad).intersects_segment(inv*(a-_pivot),inv*(b-_pivot))
 	if top!=null:
@@ -230,7 +298,8 @@ func _damage(part:String,amount:float,result:Dictionary):
 		if part=="engine" and parts.engine<=0 and fire<=0:
 			fire=12.0
 			repair=0.0
-	if NAMES[part] not in result.hit_parts:result.hit_parts.append(NAMES[part])
+	var label:String="炮架" if part=="turret" and traverse(id)<PI else NAMES[part]
+	if label not in result.hit_parts:result.hit_parts.append(label)
 	if parts.ammo<=0.0 or alive_crew()<2:dead=true
 
 func _report(result:Dictionary)->Dictionary:
@@ -333,8 +402,9 @@ func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,am
 		res.spall_origin=plate_point
 	var high:=plate_point.y>_pivot.y+0.012
 	var inv:=Basis(Vector3.UP,-turret_yaw)
-	var ray:Vector3=inv*dir if high else dir
-	var face:=_face(inv*(plate_point-_pivot),ray,_turret) if high else _face(plate_point,ray,_hull)
+	var shield:=Basis.IDENTITY if traverse(id)<PI else inv
+	var ray:Vector3=shield*dir if high else dir
+	var face:=_face(shield*(plate_point-_pivot),ray,_turret) if high else _face(plate_point,ray,_hull)
 	var thickness:float=_spec.plates[face]
 	if high and face==0:thickness=_spec.mantlet
 	if high and _spec.aa and face==2:thickness=0.0
@@ -345,7 +415,7 @@ func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,am
 		var slope:=deg_to_rad(_spec.slope)
 		cosine=maxf(0.0,ray.z*cos(slope)-ray.y*sin(slope))
 	res.thickness=thickness/maxf(cosine,0.08)
-	res.face=("炮塔" if high else "车体")+FACES[face]
+	res.face=(("战斗室" if traverse(id)<PI else "炮塔") if high else "车体")+FACES[face]
 	if cosine<0.34 and caliber<thickness*3.0 and ammo_type!="he":
 		res.note="跳弹"
 		return _report(res)

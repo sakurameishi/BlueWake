@@ -161,10 +161,17 @@ func train(point:Vector3,d:float)->bool:
 	var yaw:=atan2(-local.x,-local.z)
 	var flak:bool=kind=="aa" or (armor!=null and spec.aa)
 	var pitch:=clampf(atan2(local.y,Vector2(local.x,local.z).length()),-0.18,1.47 if flak else 0.44)
+	var limit:float=Armor.traverse(vehicle) if armor!=null else PI
+	var outside:=absf(yaw)>limit
+	if outside and tracks>0 and vel.length_squared()<0.01 and armor.parts.engine>0:
+		# Casemate guns can only bring distant targets into arc by pivoting
+		# the hull. A broken track leaves just the gun's mechanical traverse.
+		heading=rotate_toward(heading,atan2(dir.x,-dir.z),0.70*d*armor.speed_factor())
 	if armor==null or armor.parts.turret>0:
-		mount.rotation.y=rotate_toward(mount.rotation.y,yaw,d*(2.62 if flak else 0.85))
+		if limit<PI:mount.rotation.y=move_toward(mount.rotation.y,clampf(yaw,-limit,limit),d*0.52)
+		else:mount.rotation.y=rotate_toward(mount.rotation.y,yaw,d*(2.62 if flak else 0.85))
 	gun.rotation.x=move_toward(gun.rotation.x,pitch,d*1.6)
-	return (armor==null or armor.parts.breech>0) and absf(wrapf(mount.rotation.y-yaw,-PI,PI))<0.11 and absf(gun.rotation.x-pitch)<0.14
+	return not outside and (armor==null or armor.parts.breech>0) and absf(wrapf(mount.rotation.y-yaw,-PI,PI))<0.11 and absf(gun.rotation.x-pitch)<0.14
 
 func pose(terrain,d:float):
 	if kind=="landing":

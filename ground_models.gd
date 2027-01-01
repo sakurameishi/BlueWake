@@ -18,6 +18,7 @@ static var _finish: StandardMaterial3D
 static var _char: StandardMaterial3D
 
 var _us: bool
+var east:=false
 var _paint: Color
 var _shade: Color
 var _parts := []
@@ -31,6 +32,7 @@ var _detail := false
 var _companies:={}
 func build(kind: String, us: bool, mg:=false, vehicle:="", field:Node3D=null) -> Node3D:
 	var key := kind+("_US" if us else "_JP")+("_MG" if mg else "")
+	if east and kind=="rifle":key+="_East"
 	if vehicle!="": key+="_"+vehicle
 	if _finish == null:
 		_finish = StandardMaterial3D.new()
@@ -43,6 +45,7 @@ func build(kind: String, us: bool, mg:=false, vehicle:="", field:Node3D=null) ->
 	if not _cache.has(key):
 		_us = us
 		_paint = Color("68704c") if us else Color("958450")
+		if east and kind=="rifle":_paint=Color("91815c") if us else Color("606c65")
 		_shade = _paint.darkened(0.31)
 		_parts = []
 		match kind:
@@ -109,6 +112,7 @@ func build(kind: String, us: bool, mg:=false, vehicle:="", field:Node3D=null) ->
 			group=preload("res://infantry_draw.gd").new()
 			field.add_child(group)
 			group.configure(_cache[key])
+			if east:group.detail_range=132.0
 			_companies[key]=group
 		group.register(root)
 	if vehicle!="":
@@ -353,6 +357,12 @@ func _track(side: float,offset: float) -> void:
 const TankGuns:=preload("res://tank_guns.gd")
 const VEHICLES:=preload("res://armor.gd").TYPES
 const CHASSIS:={
+	"t3485":{"kick":0.27,"road":5,"paint":Color("667049")},
+	"is2":{"kick":0.40,"road":6,"paint":Color("545f3b")},
+	"isu152":{"kick":0.43,"road":6,"paint":Color("59653f")},
+	"pz4":{"kick":0.24,"road":8,"paint":Color("a39668")},
+	"panther":{"kick":0.27,"road":8,"paint":Color("958459")},
+	"stug3":{"kick":0.24,"road":6,"paint":Color("857d57")},
 	"sherman":{"kick":0.24,"road":6,"paint":Color("69744d")},
 	"pershing":{"kick":0.31,"road":6,"paint":Color("515f43")},
 	"m16":{"kick":0.027,"road":4,"paint":Color("687557")},
@@ -393,6 +403,9 @@ func _spin_wheels(wheels:MultiMeshInstance3D,dist:float) -> void:
 
 func _vehicle(id:String,mg:bool) -> void:
 	var spec:Dictionary=VEHICLES[id]
+	if spec.has("arc"):
+		_east_vehicle(id,spec)
+		return
 	var size:Vector3=spec.size
 	var h:float=spec.turret_y
 	var f:=size.z*0.5
@@ -424,6 +437,199 @@ func _vehicle(id:String,mg:bool) -> void:
 		_box(Vector3(0,pedestal-0.097,0),Vector3(0.217,0.048,0.091),DARK)
 		_part("AAMount",pintle,"Turret")
 		_machine_gun("Turret/AAMount",Vector3.UP*pedestal,true)
+
+# Berlin and the Oder. The two assault guns keep the entire fighting
+# compartment in Body. Their Turret node is just the traversing gun shield.
+func _east_vehicle(id:String,spec:Dictionary):
+	var size:Vector3=spec.size
+	var h:float=spec.turret_y
+	var pivot:=TankGuns.Armor.pivot(id)
+	var fixed:bool=spec.arc<180.0
+	var w:=size.x*0.5
+	var l:=size.z*0.5
+	var top:=h*(0.72 if fixed else 0.63)
+	var belt:float={"t3485":0.5,"is2":0.65,"isu152":0.65,"panther":0.66,"pz4":0.4,"stug3":0.4}[id]
+	_paint=CHASSIS[id].paint
+	_shade=_paint.darkened(0.27)
+	var light:=_paint.lightened(0.086)
+	for side:float in SIDES:_running_gear(id,side,size.x,size.z,belt,top)
+	var vertical:=id in ["pz4","stug3"]
+	var nose:=0.72 if vertical else 0.594
+	var deck:=w*(0.77 if _us else 0.808)
+	_armour([[0.36,w-belt,-l*0.743,l*0.806,0.097],
+		[top*0.757,w-belt*0.9,-l*0.956,l*0.944,0.088,_shade],
+		[top+0.054,w*0.948,-l*(0.76 if vertical else 0.867),l*0.93,0.085,_paint],
+		[h,deck,-l*nose,l*0.831,0.104,_paint]],not _us)
+	if "bow" in TankGuns.ROSTER[id]:
+		_ball_ring(TankGuns.mount(id,"bow"),Vector3.FORWARD.rotated(Vector3.RIGHT,0.15 if vertical else 0.92))
+	if not fixed:
+		var port:=Vector3(-0.56,h*0.817,-l*(0.742 if vertical else 0.756))
+		var slope:=Basis(Vector3.RIGHT,0.10 if vertical else 0.945)
+		_box(port,Vector3(0.521,0.413,0.136),_shade,slope)
+		_box(port+slope*Vector3(0,0.079,-0.082),Vector3(0.30,0.071,0.061),GLASS,slope)
+	for side:float in SIDES:
+		var edge:=side*(w-0.49*belt)
+		_box(Vector3(edge,top+0.051,0),Vector3(belt+0.062,0.059,l*1.912),_paint)
+		_box(Vector3(edge,top-0.051,-l*0.956),Vector3(belt+0.066,0.317,0.058),_paint,Basis(Vector3.RIGHT,0.302))
+		var tow:=Vector3(side*0.748,top*0.81,-l*0.955)
+		_rod(tow-Vector3.RIGHT*0.065,tow+Vector3.RIGHT*0.065,0.107,_shade,10)
+		var light_base:=Vector3(side*0.986,top+0.125,-l*0.738)
+		_rod(light_base,light_base+Vector3.UP*0.137,0.031,_shade)
+		_rod(light_base+Vector3.UP*0.14,light_base+Vector3(0,0.14,-0.109),0.084,_shade,12)
+		_rod(light_base+Vector3(0,0.14,-0.11),light_base+Vector3(0,0.14,-0.117),0.069,EDGE,12)
+		if _us:
+			# External fuel drums, straps, tail pipes and deck grilles.
+			for i in 2:
+				var start:=Vector3(edge,top+0.267,l*0.241+i*1.019)
+				var end:=start+Vector3.BACK*0.969
+				_rod(start,end,0.184,light,14)
+				for t:float in [0.144,0.841]:
+					var cuff:=start.lerp(end,t)
+					_rod(cuff,cuff+Vector3.BACK*0.052,0.194,_shade,14)
+				_drum(end+Vector3(0,0.173,-0.13),0.039,0.039,DARK)
+			var pipe:=Vector3(side*0.634,h*0.80,l*0.84)
+			_rod(pipe,pipe+Vector3.BACK*0.352,0.102,DARK,12)
+			_louvres(Vector3(side*0.547,h,l*0.587),0.792,l*0.319)
+		else:
+			var exhaust:=Vector3(side*0.36,h*0.59,l*0.938)
+			_rod(exhaust,exhaust+Vector3.UP*0.61,0.112,Color("594236"),11)
+			_rod(exhaust+Vector3.UP*0.56,exhaust+Vector3.UP*0.808,0.061,DARK,11)
+			for i in 2:
+				var fan:=Vector3(side*0.654,h,l*(0.448+i*0.226))
+				_drum(fan,0.29,0.026,DARK,14)
+				_detail=true
+				for k in 6:
+					_box(fan+Vector3.UP*0.035,Vector3(0.57,0.022,0.019),_shade,Basis(Vector3.UP,k*PI/6))
+				_detail=false
+			# Segmented side skirts leave the suspension visible.
+			var drop:=0.264 if id=="panther" else 0.612
+			for i in 5:
+				var skirt:=Vector3(side*(w+0.039),top+0.13-drop*0.5,(i-2)*l*0.337)
+				_box(skirt,Vector3(0.028,drop,l*0.327),[_paint,Color("666841"),Color("866449")][(i+int(side>0))%3])
+				_box(skirt+Vector3(-side*0.068,drop*0.393,0),Vector3(0.193,0.071,0.075),_shade)
+		_case(Vector3(edge,top+0.079,-l*0.206),Vector3(belt*0.767,0.224,0.796),_paint)
+		var cable:=Vector3(edge,top+0.143,-l*0.718)
+		_detail=true
+		_rod(cable,cable+Vector3.BACK*1.13,0.026,STEEL)
+		_detail=false
+	# Spare track links carried on the glacis.
+	for j in 7:
+		var at:=Vector3((j-3)*0.147,top*0.77,-l*0.963)
+		_box(at,Vector3(0.14,0.226,0.048),DARK)
+		_detail=true
+		_box(at+Vector3.FORWARD*0.035,Vector3(0.071,0.234,0.039),STEEL)
+		_detail=false
+	var ht:=size.y-h
+	var cap:=ht*0.795
+	var tw:=w*(0.681 if not fixed else 0.834)
+	if fixed:
+		var z:=pivot.z
+		_armour([[h-0.173,tw,z-0.126,l*0.407,0.204],
+			[h+0.184,tw,z-0.069,l*0.383,0.204,_shade],
+			[h+cap,tw*0.905,z+0.233,l*0.295,0.214,_paint]],not _us)
+		_east_roof(id,Vector3(0,h+cap,0),tw,ht-cap)
+		_east_sign(tw,cap,h,0.12)
+	_part("Body")
+	if fixed:
+		_rod(Vector3(0,ht*0.44,0.274),Vector3(0,ht*0.44,-0.251),ht*0.394,_shade,18,ht*0.33)
+	else:
+		_drum(Vector3.ZERO,tw*0.839,0.132,_shade,20)
+		if _us:
+			_cast_shell(tw,0.977 if id=="t3485" else 1.089,1.412,cap)
+			if id=="is2":_ball_ring(TankGuns.mount(id,"rear"),Vector3.BACK)
+			for side:float in SIDES:
+				var handle:=Vector3(side*(tw+0.037),cap*0.674,0.301)
+				_rod(handle,handle+Vector3.BACK*0.517,0.021,STEEL,6)
+				for d:float in [0.0,0.517]:
+					_rod(handle+Vector3.BACK*d,handle+Vector3(-side*0.289,0,d),0.019,STEEL)
+		else:
+			var front:=-1.114 if id=="panther" else -1.004
+			_armour([[0.083,tw*0.926,front,1.137,0.33],
+				[0.245,tw,front,1.201,0.327,_shade],
+				[cap,tw*0.846,front+0.134,1.058,0.311,_paint]],true)
+			if id=="pz4":
+				_case(Vector3(0,0.251,1.244),Vector3(1.438,0.471,0.473),_shade)
+				for side:float in SIDES:
+					_box(Vector3(side*(tw+0.051),cap*0.582,0.404),Vector3(0.037,cap*0.77,1.412),_paint)
+					for z:float in [-0.232,0.897]:_box(Vector3(side*tw,0.332,z),Vector3(0.293,0.045,0.034),_shade)
+		_east_roof(id,Vector3(0,cap,0),tw,ht-cap)
+		_east_sign(tw+(0.095 if id=="pz4" else 0.0),cap,0,0.042)
+	_part("Turret",pivot)
+	_east_gun(id,spec)
+	for key:String in TankGuns.ROSTER[id]:
+		if key!="roof":
+			_tank_mg(id,key)
+			continue
+		var mount:=TankGuns.mount(id,key)
+		var pintle:=Vector3(mount.x,cap,mount.z)
+		var swivel:=Vector3.UP*(mount.y-cap)
+		_drum(Vector3.ZERO,0.062,swivel.y,_shade,10)
+		_drum(Vector3.ZERO,0.127,0.069,_paint,12)
+		if id=="stug3":
+			for s:float in SIDES:_box(swivel+Vector3(s*0.185,0.047,-0.236),Vector3(0.245,0.402,0.031),_paint)
+		_part("AAMount",pintle,"Turret")
+		_machine_gun("Turret/AAMount",swivel,true)
+
+func _east_roof(id:String,at:Vector3,w:float,cap:float):
+	var cup:=at+Vector3(-w*0.407,-0.014,0.317)
+	_lathe(cup,cup+Vector3.UP*cap,[[0,0.311],[0.26,0.314,_shade],[0.31,0.29,GLASS],
+		[0.77,0.29,GLASS],[0.82,0.309,_shade],[1,0.278,_paint]],16,_paint)
+	_drum(at+Vector3(0.379,-0.023,0.162),0.258,0.059,_shade,14)
+	_drum(at+Vector3(0.379,0.031,0.162),0.236,0.022,_paint,14)
+	var antenna:=at+Vector3(0.501,-0.071,0.623)
+	_drum(antenna,0.053,0.213,_shade,8)
+	_rod(antenna+Vector3.UP*0.182,antenna+Vector3(0.017,1.623,0.109),0.012,DARK,6,0.005)
+	if id=="t3485":
+		for s:float in SIDES:_drum(at+Vector3(s*0.207,-0.057,0.784),0.172,0.119,_paint,10)
+	_detail=true
+	for i in 8:
+		var frame:=Basis(Vector3.UP,i*PI*0.25)
+		_box(cup+Vector3.UP*cap*0.534+frame.z*0.292,Vector3(0.089,cap*0.57,0.045),_paint,frame)
+	_box(cup+Vector3.UP*cap,Vector3(0.216,0.037,0.049),DARK)
+	_detail=false
+
+func _east_sign(w:float,h:float,base:float,depth:float):
+	for side:float in SIDES:
+		var p:=Vector3(side*w,base+0.525*h,depth)
+		_box(p-Vector3.RIGHT*side*0.052,Vector3(0.125,h*0.543,h*0.682),_paint)
+		p.x+=side*0.014
+		if _us:
+			var outer:=Vector3.UP*h*0.244
+			for j in 10:
+				var tip:=Vector3.UP.rotated(Vector3.RIGHT*side,TAU*(j+1)/10)*h*(0.102 if j%2==0 else 0.244)
+				_tri(p,p+outer,p+tip,RED)
+				outer=tip
+		else:
+			for i in 2:
+				var frame:=Basis(Vector3.RIGHT,PI*0.5*i)
+				_box(p+Vector3.RIGHT*side*i*0.002,Vector3(0.004,0.46*h,h*0.159),WHITE,frame)
+				_box(p+Vector3.RIGHT*side*(0.006+i*0.002),Vector3(0.004,0.462*h,h*0.084),TYRE,frame)
+
+func _east_gun(id:String,spec:Dictionary):
+	var bore:float=spec.caliber*0.0005
+	var tip:Vector3=Vector3.FORWARD*spec.tube
+	var radius:=0.292 if id in ["is2","isu152","panther"] else 0.239
+	if id in ["panther","t3485","pz4"]:
+		_lathe(Vector3.LEFT*0.501,Vector3.RIGHT*0.501,[[0,radius*0.923],[0.081,radius,_shade],
+			[0.923,radius,_paint],[1,radius*0.923,_shade]],16,_shade)
+	else:
+		_rod(Vector3.BACK*0.084,Vector3.FORWARD*0.471,radius*1.21,_paint,20,radius*0.688)
+	_rod(Vector3.FORWARD*0.183,Vector3.FORWARD*0.583,radius*0.66,_shade,16,bore*2.51)
+	_lathe(Vector3.FORWARD*0.459,tip,[[0,bore*2.51],[0.231,bore*2.296,_paint],[0.244,bore*1.937,DARK],
+		[0.962,bore*1.57,_paint],[1.0,bore*1.603,STEEL],[1.0,bore,EDGE],[0.912,bore,TYRE]],16,TYRE)
+	if id!="t3485":
+		var ring:=bore*2.563
+		var n:=7 if id=="isu152" else 2
+		var length:=0.633 if id=="isu152" else 0.371
+		for i in n+1:
+			var mouth:=tip+Vector3.BACK*(i*length/n)
+			_rod(mouth,mouth+Vector3.BACK*0.037,ring,_shade,16)
+		for s:float in SIDES:
+			_box(tip+Vector3(0,s*ring*0.799,length*0.5),Vector3(ring*1.133,ring*0.383,length),_shade)
+			_box(tip+Vector3(s*ring*0.718,0,length*0.5),Vector3(0.011,ring*0.92,length*0.961),TYRE)
+		_rod(tip,tip+Vector3.FORWARD*0.005,bore,TYRE,16)
+	_part("Gun",TankGuns.gun_axis(id),"Turret")
+	_parts.append(["Muzzle","Turret/Gun",tip,null])
 
 func _ball_ring(ball:Vector3,normal:Vector3):
 	_rod(ball-normal*0.131,ball+normal*0.037,0.179,_shade,14,0.147)
@@ -690,11 +896,15 @@ func _running_gear(id:String,side:float,width:float,length:float,belt:float,top:
 	var n:int=CHASSIS[id].road
 	var spacing:=run*2/n
 	var radius:=minf(spacing*0.449,top*0.345)
+	var interleaved:=id=="panther"
+	if interleaved:radius=minf(spacing*0.675,top*0.39)
+	if id=="t3485":radius=minf(spacing*0.466,top*0.415)
 	for j in n:
 		var z:=(j-(n-1)*0.5)*spacing
 		if id in ["sherman","ha_go","tk94","m16"]: z+=spacing*(0.062 if j%2==0 else -0.062)
-		hubs.append(center+Vector3(0,radius+0.067,z))
-	_wheels("Wheels"+label,side,radius,belt*0.81,hubs)
+		var row:=axle*belt*(0.224 if j%2==0 else -0.224) if interleaved else Vector3.ZERO
+		hubs.append(center+Vector3(0,radius+0.067,z)+row)
+	_wheels("Wheels"+label,side,radius,belt*(0.35 if interleaved else 0.81),hubs)
 	if halftrack:
 		_wheels("Front"+label,side,0.463,0.295,PackedVector3Array([Vector3(0.917*side,0.463,-2.165)]),true)
 	for end:float in SIDES:
@@ -709,9 +919,15 @@ func _running_gear(id:String,side:float,width:float,length:float,belt:float,top:
 			var spoke:=Vector3.UP.rotated(axle,k*PI*0.2)
 			var stud:=p+spoke*end_rad*0.65
 			_rod(stud+axle*0.027,stud+axle*0.033,end_rad*0.151,DARK,7)
-			if (end>0)==(id=="pershing"):
+			if (end>0)==(id in ["pershing","t3485","is2","isu152"]):
 				_box(center_hub+spoke*end_rad,Vector3(belt*0.78,0.078,0.063),STEEL,Basis(axle,k*PI*0.2))
 		_detail=false
+	if id=="t3485" or interleaved:
+		for p in hubs:
+			var anchor:Vector3=p-axle*belt*0.39
+			_rod(anchor,anchor+Vector3(0,0.28,0.24),0.079,_shade,8)
+		_part("Suspension"+label)
+		return
 	for j in range(0,n,2):
 		var bar:=(hubs[j]+hubs[j+1])*0.5
 		var bogie:=Vector3(bar.x,top*0.735,bar.z)
@@ -1059,6 +1275,11 @@ func _rifle(mg:bool) -> void:
 	var web := Color("a39b72") if _us else Color("69432b")
 	var skin := Color("bd8c68")
 	var helmet := Color("60684a") if _us else Color("837341")
+	if east:
+		tunic=_paint
+		cloth=Color("7c704e") if _us else Color("5b6059")
+		web=Color("60523b") if _us else Color("393834")
+		helmet=Color("535d41") if _us else Color("424b46")
 	for side: float in SIDES:
 		var knee := Vector3(side*0.023,-0.425,-0.043)
 		var foot := Vector3(side*0.043,-0.825,0.022)
@@ -1100,7 +1321,16 @@ func _rifle(mg:bool) -> void:
 		_rod(face+Vector3(side*0.102,0.16,-0.049),face+Vector3(side*0.041,0.01,-0.076),0.011,LEATHER,5)
 	_detail = false
 	var brim := face+Vector3(0,0.153,-0.009)
-	if _us:
+	if east and _us:
+		_lathe(brim,brim+Vector3.UP*0.172,[[0,0.151],[0.41,0.14,helmet],[0.78,0.109,helmet],[1,0.051,helmet]],12,helmet)
+		_box(brim+Vector3(0,0.014,-0.129),Vector3(0.195,0.023,0.09),helmet)
+		_rod(Vector3(-0.15,1.39,0.13),Vector3(0.14,1.11,0.21),0.083,Color("837255"),9)
+	elif east:
+		_lathe(brim,brim+Vector3.UP*0.156,[[0,0.174],[0.15,0.147,helmet],[0.72,0.133,helmet],[1,0.073,helmet]],12,helmet)
+		_box(brim+Vector3(0,-0.032,0.095),Vector3(0.25,0.098,0.105),helmet)
+		for s:float in SIDES:_box(brim+Vector3(s*0.136,-0.015,0.024),Vector3(0.047,0.097,0.172),helmet)
+		_rod(Vector3(-0.17,1.093,0.22),Vector3(0.14,1.224,0.22),0.064,helmet,8)
+	elif _us:
 		_lathe(brim,brim+Vector3.UP*0.16,[[0,0.158],[0.22,0.161,helmet],[0.76,0.129,helmet],
 			[0.95,0.087,helmet],[1,0.054,helmet]],12,helmet)
 		_box(brim+Vector3(0,0.011,-0.132),Vector3(0.212,0.027,0.089),helmet)
@@ -1125,12 +1355,22 @@ func _rifle(mg:bool) -> void:
 		return
 	var stock := Vector3(0.138,1.435,-0.38)
 	var muzzle := Vector3(0.138,1.491,-1.259 if _us else -1.396)
+	if east:muzzle.z=-1.003 if _us else -1.313
 	var steel := Color("393734")
 	_box(stock+Vector3(0,0.014,-0.251),Vector3(0.067,0.064,0.698),WOOD)
 	_box(stock+Vector3(0,-0.008,0.154),Vector3(0.078,0.107,0.312),LEATHER,Basis(Vector3.RIGHT,0.14))
 	_rod(Vector3(0.138,1.491,-0.328),muzzle,0.021,steel,7,0.015)
 	_box(stock+Vector3(0,0.044,-0.071),Vector3(0.073,0.047,0.265),steel)
 	_box(stock+Vector3(0,-0.038,-0.098),Vector3(0.055,0.051,0.124),DARK)
+	if east and _us:
+		# PPSh drum magazine and perforated cooling jacket.
+		_rod(stock+Vector3(-0.048,-0.068,-0.139),stock+Vector3(0.048,-0.068,-0.139),0.096,DARK,14)
+		_rod(stock+Vector3(0,0.056,-0.212),muzzle,0.041,STEEL,9)
+		for i in 6:
+			_rod(muzzle+Vector3.BACK*(0.043+i*0.052),muzzle+Vector3.BACK*(0.061+i*0.052),0.043,DARK,8)
+	elif east:
+		_box(stock+Vector3(0,0.013,-0.63),Vector3(0.046,0.061,0.246),WOOD)
+		_rod(stock+Vector3(0,0.043,-0.056),stock+Vector3(0.069,-0.015,-0.059),0.012,STEEL)
 	_detail = true
 	_box(muzzle+Vector3(0,0.022,0.078),Vector3(0.029,0.05,0.035),steel)
 	_box(stock+Vector3(0,0.016,-0.551),Vector3(0.071,0.079,0.045),steel)
@@ -1149,6 +1389,9 @@ func _machine_gun(parent:String,pivot:Vector3,heavy:bool):
 	var tip:=Vector3.FORWARD*(1.316 if heavy else 1.075)
 	var receiver:=Vector3.FORWARD*(0.012 if heavy else 0.37)
 	var steel:=Color("424848")
+	if east and not heavy:
+		if _us:_drum(Vector3(0,0.073,-0.346),0.154,0.062,DARK,14)
+		else:_box(Vector3(-0.107,-0.025,-0.359),Vector3(0.143,0.159,0.163),_shade)
 	_box(receiver,Vector3(0.15 if heavy else 0.096,0.143 if heavy else 0.111,0.483 if heavy else 0.32),DARK)
 	_box(receiver+Vector3.UP*0.072,Vector3(0.118,0.028,0.291),STEEL)
 	var base:=receiver+Vector3.FORWARD*(0.225 if heavy else 0.135)

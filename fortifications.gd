@@ -1,7 +1,8 @@
 extends Node3D
 # Island structures in simulation coordinates. Local -Z is the front.
 # Intact copies share one mesh per design, but never share health or wrecks.
-const LABELS := {"cave":"岩壁坑道口","bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
+const East=preload("res://east_layout.gd")
+const LABELS := {"tenement":"街区住宅","ruin":"残破街楼","barricade":"路障","poplar":"白杨","farm":"农庄","cave":"岩壁坑道口","bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
 	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍",
 	"tower":"机场管制塔","revetment":"防炮掩体",
 	"post":"野战营地","shed":"军用仓舍","airframe":"停放飞机","trench":"交通壕"}
@@ -62,12 +63,18 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	assert(LABELS.has(kind))
 	var key:=kind
 	var variant:=0
+	if kind in ["tenement","ruin","farm","poplar"]:
+		variant=sites.size()%3
+		key+=str(variant)
 	if kind=="tree":
 		variant=sites.size()%4
 		key+=str(variant)
 	if not _catalog.has(key):
 		_parts=[]
 		match kind:
+			"tenement","ruin","farm": _masonry(kind,variant)
+			"poplar": _poplar(variant)
+			"barricade": _roadblock()
 			"bunker": _bunker()
 			"cave": _cave()
 			"house": _house()
@@ -102,6 +109,8 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	match kind:
 		"sandbags","stores","wall","obstacle":reach=1180.0
 		"tree","revetment":reach=1930.0
+		"poplar","barricade":reach=740
+		"tenement","ruin":reach=1170
 		"hangar","tower":reach=5600.0
 		"shed","airframe":reach=3400.0
 	node.visibility_range_end=reach*(0.78 if light else 1.0)
@@ -115,7 +124,7 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 		var part:Dictionary=ref.duplicate()
 		if part.role not in ["roof","truss"]:
 			part.seat=terrain.height_at(frame*part.bounds.get_center())
-			if kind not in ["tree","obstacle"] and _foundation(part,frame):
+			if kind not in ["tree","poplar","obstacle"] and _foundation(part,frame):
 				adapted=true
 				bounds_local=bounds_local.merge(part.bounds)
 		members.append(part)
@@ -123,6 +132,10 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	var outer:AABB=frame*bounds_local
 	var site:={"kind":kind,"label":LABELS[kind],"pos":p,"dead":false,"id":sites.size(),
 		"parts":members,"node":node,"frame":frame,"inv":frame.inverse(),"bounds":outer}
+	_register(site,outer)
+	return site
+
+func _register(site:Dictionary,outer:AABB):
 	sites.append(site)
 	_ceiling=maxf(_ceiling,outer.end.y)
 	var lo:=_cell(outer.position)
@@ -132,7 +145,6 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 			var cell:=Vector2i(x,z)
 			if not _cells.has(cell): _cells[cell]=[]
 			_cells[cell].append(sites.size()-1)
-	return site
 
 func _begin(label:String,hp:float,role:="wall"):
 	_flush()
@@ -689,6 +701,7 @@ func blast(p:Vector3,radius:float,power:float,hit:Array=[])->int:
 		candidates.append(hit[1].id)
 	for i in candidates:
 		var site:Dictionary=sites[i]
+		if site.kind=="landmark":continue
 		var direct:bool=hit.size()==3 and hit[1].id==i
 		if not direct and not site.bounds.grow(radius).has_point(p): continue
 		var local:Vector3=site.inv*p
@@ -711,19 +724,19 @@ func blast(p:Vector3,radius:float,power:float,hit:Array=[])->int:
 			if part.hp<=0:
 				_break(site,part,p,power)
 				broken+=1
-			elif was_intact and part.hp<=0.48*part.max_hp and site.kind!="tree":
+			elif was_intact and part.hp<=0.48*part.max_hp and site.kind not in ["tree","poplar"]:
 				_dirty[i]=true
 		if broken>0:
 			destroyed+=broken+_support(site,p)
 		# Terrain deformation follows the hit, so settle old wrecks next tick.
-		if power>=0.70 and site.kind!="tree" and not _dirty.has(i): _dirty[i]=false
+		if power>=0.70 and site.kind not in ["tree","poplar"] and not _dirty.has(i): _dirty[i]=false
 	return destroyed
 
 func _break(site:Dictionary,part:Dictionary,impact:Vector3,power:float):
 	part.dead=true
 	part.hp=0.0
 	var p:Vector3=site.frame*part.bounds.get_center()
-	if site.kind=="tree":
+	if site.kind in ["tree","poplar"]:
 		var away:Vector3=site.pos-impact
 		away.y=0
 		if away.length_squared()<0.01: away=Vector3.RIGHT.rotated(Vector3.UP,_rng.randf_range(-PI,PI))
@@ -735,7 +748,7 @@ func _break(site:Dictionary,part:Dictionary,impact:Vector3,power:float):
 		_ignite(p,site.id,2.1,31.0)
 	elif site.kind=="stores" and power>0.6:
 		_ignite(p,site.id,0.84,8.0)
-	elif site.kind in ["house","hangar","tower","airframe","post","shed"] and power>=0.7:
+	elif site.kind in ["house","hangar","tower","airframe","post","shed","tenement","ruin","farm"] and power>=0.7:
 		_ignite(p,site.id,1.22 if site.kind=="house" else 1.56,13.0)
 	_scatter(p,impact,site,part,power)
 
@@ -1230,3 +1243,132 @@ func _parked():
 		_rod(Vector3(side*1.65,0.42,-1.49),Vector3(side*1.97,0.42,-1.49),0.44,ASH,10)
 		_detail=true
 		_box(Vector3(side*3.52,1.68,-0.75),Vector3(0.42,0.036,2.03),Color("be9240"),rot)
+
+# The monument shells belong to the scenery mesh. Insert only the surveyed
+# volumes in the same broad phase as walls, so sight and shells agree.
+func eastern(land):
+	for entry in East.solids(land.code):
+		var size:Vector2=entry[1]
+		var h:float=entry[3]
+		var p:Vector3=land.point(entry[0].x,entry[0].y)
+		var frame:=Transform3D(Basis(Vector3.UP,entry[2]),p)
+		var box:=AABB(Vector3(-size.x*0.5,-0.25,-size.y*0.5),Vector3(size.x,h+0.25,size.y))
+		var shell:={"id":0,"label":"石砌主体","role":"stone","dead":false,"hp":INF,"max_hp":INF,
+			"bounds":box,"shapes":[[Transform3D.IDENTITY,box,0.0]]}
+		_register({"kind":"landmark","label":"地标建筑","pos":p,"dead":false,"id":sites.size(),
+			"parts":[shell],"node":null,"frame":frame,"inv":frame.inverse(),"bounds":frame*box},frame*box)
+	var city:bool=land.code=="berlin"
+	var scars:=[[-537,-530],[-527,-473],[-556,-416],[-417,-333],[-356,-298],[-341,-155],[-279,-130],[-233,-87],[-161,6],[-239,63],[-110,49],[-181,-74],[-43,182],[-307,214],[-544,-504]] if city else [[923,-417],[922,-351],[608,-140],[513,-185],[101,-124],[164,-286],[-137,-183],[-344,-516],[-166,-234],[-23,-194],[1584,-479]]
+	for mark in scars:
+		var p:Vector3=land.point(mark[0],mark[1])
+		if not terrain.blocked(p):terrain.crater(p,6.3,1.05)
+	for entry in East.fortifications(land.code):
+		var s:=place(entry[0],land.point(entry[1].x,entry[1].y),entry[2])
+		if s.kind=="ruin" and s.id%28==0 and _burns.size()<4:
+			_ignite(s.pos+s.frame.basis.z*6.6,s.id,1.78,63.0)
+			land._plume(s.pos,true)
+
+func obstructed(p:Vector3,pad:=1.0)->bool:
+	var foot:=Vector3(pad,0.1,pad)
+	for i in _near(p-foot,p+foot):
+		var s:Dictionary=sites[i]
+		if not s.bounds.grow(pad).has_point(p):continue
+		var q:Vector3=s.inv*(p+Vector3.UP*0.58)
+		for part in s.parts:
+			if not part.dead and part.bounds.grow(pad).has_point(q):return true
+	return false
+
+func _roadblock():
+	for i in 3:
+		_begin("碎砖路障",0.54,"wall")
+		var x:=(i-1)*2.0
+		_box(Vector3(x,0.46,0),Vector3(1.99,1.12,1.06),Color("745647"))
+		for j in 8:
+			_box(Vector3(x-0.8+j*0.23,1.06+sin(j)*0.12,0.16*cos(j*4)),Vector3(0.39,0.24,0.74),
+				CLAY.darkened(0.15+0.24*(j%2)),Basis(Vector3.UP,sin(j))*Basis(Vector3.RIGHT,0.35),false)
+		_beam(Vector3(x-0.96,0.22,0.5),Vector3(x+0.91,1.29,0.56),0.14,TEAK)
+		_beam(Vector3(x+0.86,0.14,-0.53),Vector3(x-0.89,1.52,-0.47),0.14,IRON)
+
+func _poplar(variant:int):
+	_begin("树干",0.26,"trunk")
+	var high:=6.6+variant*1.43
+	_piece.crown=Vector3.UP*high
+	_rod(Vector3.DOWN*0.53,Vector3.UP*high,0.19,Color("594d3d"),7)
+	for j in 9:
+		var angle:=j*2.4+variant
+		var size:=1.55-0.058*j
+		var p:=Vector3(cos(angle)*size,high*(0.58+0.062*j),sin(angle)*size)
+		_rod(Vector3.UP*(p.y-2.3),p,0.066,TEAK,4,false)
+		var tone:=Color("63633c").darkened(0.09*(j%3))
+		if variant==2 and j%3!=0:continue
+		var peak:=p+Vector3.UP*size*1.73
+		for n in 5:
+			var a:=p+Vector3.RIGHT.rotated(Vector3.UP,n*TAU/5)*size*0.83
+			var b:=p+Vector3.RIGHT.rotated(Vector3.UP,(n+1)*TAU/5)*size*0.83
+			_tri(a,b,peak,tone.lightened(n%3*0.032))
+			_tri(b,a,p-Vector3.UP*0.9,tone.darkened(0.18))
+
+# Windows and cornices share their own wall panel's damage. A ruined
+# facade starts with missing sections. Each surviving bay has collision.
+func _masonry(kind:String,variant:int):
+	var farm:=kind=="farm"
+	var ruin:=kind=="ruin"
+	var w:=11.0 if farm else 16.0
+	var d:=8.0 if farm else 13.0
+	var levels:=1 if farm else 4
+	var story:=3.45
+	var plaster:Color=[Color("b9a282"),Color("b6aa92"),Color("a68876")][variant]
+	if ruin:plaster=plaster.darkened(0.27)
+	for side in 4:
+		var rot:=Basis(Vector3.UP,PI*0.5*side)
+		var width:=w if side%2==0 else d
+		var depth:=(d if side%2==0 else w)*0.5-0.22
+		var count:=(3 if farm else 4) if side%2==0 else (2 if farm else 3)
+		var dx:=width/count
+		for bay in count:
+			var x:=(bay+0.5)*dx-width*0.5
+			var n:=levels if not ruin else (bay*3+side*2+variant*3+1)%5
+			_begin("临街墙段" if side==0 else "承重墙段",0.92 if not ruin else 0.56)
+			var height:=n*story if n>0 else 0.62
+			var mid:=rot*Vector3(x,0,depth)
+			var tint:=plaster.darkened(0.035*((side+bay)%3))
+			_box(mid+Vector3.UP*(height*0.5-0.12),Vector3(dx,height+0.24,0.44),tint,rot)
+			_box(mid+rot*Vector3(0,0.26,0.05),Vector3(dx,0.66,0.55),tint.darkened(0.43),rot,false)
+			if n<levels:
+				for j in 6:
+					var top:=rot*Vector3((j-2.5)*dx/6,height+0.08,0)
+					_box(mid+top,Vector3(dx/6,0.35+0.58*absf(sin(j+bay)),0.48),Color("724b39"),rot,false)
+			for floor_num in n:
+				var y:=story*floor_num
+				var origin:=mid+rot*Vector3(0,y,0.227)
+				var door:bool=floor_num==0 and bay==1 and side==0
+				var glass:=Color("231f1c") if ruin or door else Color("303337")
+				var base:=0.04 if door else 0.96
+				var span:=1.93 if door else 1.38
+				# Flat dark recesses stay in the inexpensive far mesh.
+				var a:=origin+rot*Vector3(-span*0.5,base,0)
+				var b:=origin+rot*Vector3(span*0.5,base,0)
+				_face(a,b,b+Vector3.UP*(2.86-base),a+Vector3.UP*(2.86-base),glass)
+				_detail=true
+				if not ruin:
+					_box(origin+rot*Vector3(0,(base+2.86)*0.5,0.028),Vector3(0.08,2.86-base,0.07),tint.darkened(0.39),rot)
+					_box(origin+rot*Vector3(0,2.23,0.023),Vector3(span,0.07,0.07),tint.darkened(0.32),rot)
+				_box(origin+rot*Vector3(0,base-0.06,0),Vector3(span+0.31,0.14,0.26),tint.lightened(0.14),rot)
+				_box(origin+rot*Vector3(0,3.04,0),Vector3(span+0.32,0.17,0.19),tint.lightened(0.08),rot)
+				_box(origin+rot*Vector3(0,3.38,0),Vector3(dx,0.12,0.16),tint.darkened(0.11),rot)
+				_detail=false
+	if ruin:return
+	for j in 2:
+		var side:=1.0 if j==0 else -1.0
+		var pitch:=0.45 if farm else 0.26
+		var ridge:=levels*story
+		_begin("斜屋面",0.52,"roof")
+		_box(Vector3(0,ridge+tan(pitch)*d*0.25,d*side*0.25),Vector3(w+0.5,0.27,(d*0.5+0.54)/cos(pitch)),
+			Color("744d40") if farm or variant==0 else Color("535151"),Basis(Vector3.RIGHT,side*pitch))
+		for s in [-1,1]:
+			var corner:=Vector3(s*w*0.5,ridge,0)
+			var a:=corner+Vector3.BACK*d*side*0.5
+			var b:=corner+Vector3.UP*tan(pitch)*d*0.5
+			_tri(corner,a,b,plaster)
+			_tri(corner,b,a,plaster)
+		_box(Vector3(side*w*0.24,ridge+1.22,d*side*0.21),Vector3(0.85,2.45,0.7),Color("725348"))

@@ -58,6 +58,9 @@ func manual(panel):
 		lines[1]="切到单个枪位后，两键均发射所选机枪。再循环可返回联射。"
 		lines[2]="车体枪跟随车头，炮塔后枪向后射击。" if not v.u.us else "同轴枪跟随主炮，车体枪朝前，车顶重机枪能独立对空。"
 		lines.insert(3,"各枪位独立装弹。枪手阵亡后，对应机枪停用。")
+	if g.land.east:
+		lines[2]="固定战斗室射界有限，先转动车身对准目标。" if v.u.vehicle in ["isu152","stug3"] else "同轴枪跟随火炮，独立枪位仅在自身射界内开火。"
+		lines[4]="作战图中选定据点，再下达掩护、夺点、侧击或炮击命令。"
 	for i in lines.size():ui.fit(632,286+i*40,635,lines[i],18,SUB)
 	ui.fit(632,669,620,g.land.rule_text(),17,AMBER,ui.bold)
 	ui.button(0,"继续战斗",keys.hint("back"))
@@ -134,7 +137,7 @@ func _objective():
 	var p:Vector3=l.locked if marked else l.zones[i]
 	var distance:=roundi(p.distance_to(v.u.pos))
 	var angle:=wrapf(atan2(p.x-v.u.pos.x,v.u.pos.z-p.z)-_view_heading(),-PI,PI)
-	var name_:String="地图标定点" if marked else ("%02d   "%[i+1]+SECTORS[l.code][i])
+	var name_:String="地图标定点" if marked else ("%02d   "%[i+1]+(SECTORS[l.code][i] if room else l.sector_names()[i]))
 	var status:String=n._display._objective() if room else l.status_line()
 	var elapsed:int=int(n.state.time/1000.0) if room else int(l.clock)
 	var limit:int=n.plan.minutes*60 if room else int(l.LIMIT)
@@ -375,6 +378,10 @@ func _ammo():
 		ui.box(center-109,688,218,5,INK)
 		ui.box(center-109,688,218*_reload_ratio(),5,AMBER)
 		ui.txt(center,677,"主炮装填   %.1f s"%u.reload,17,TEXT,ui.bold,1,true)
+	if u.vehicle in ["isu152","stug3"] and v.gun_mode==0:
+		var stop:=Armor.traverse(u.vehicle)
+		var at_stop:=absf(wrapf(v.yaw-u.heading,-PI,PI))>stop-0.005
+		ui.txt(720,616,"横向到限   /   转动车体" if at_stop else "固定战斗室   ±%d°"%roundi(rad_to_deg(stop)),16,AMBER if at_stop else SUB,ui.bold,1,true)
 	if u.armor.parts.breech<=0:
 		ui.txt(center,647,"炮闩损坏",17,RED,ui.bold,1,true)
 
@@ -406,10 +413,12 @@ func _relief_image():
 				img.set_pixel(x,y,shade)
 			west=h
 	var origin:=_xz(l.center)-_tile_origin
-	for line in Theatre.lines(l.code):
+	var east:bool=not _sandbox() and l.east
+	if east:preload("res://east_ink.gd").draw(img,l,origin*0.1,0.1)
+	for line in (preload("res://east_layout.gd").roads(l.code) if east else Theatre.lines(l.code)):
 		for j in range(1,line.size()):
 			_map_line(img,origin+line[j-1],origin+line[j],Color("a39575"),0)
-	for runway in Theatre.fields(l.code):
+	for runway in ([] if east else Theatre.fields(l.code)):
 		var mid:=origin+_xz(runway.center)
 		var half:Vector2=Vector2.UP.rotated(runway.heading)*runway.half_length
 		_map_line(img,mid-half,mid+half,Color("242f30"),3)
@@ -479,7 +488,7 @@ func _map():
 		var offset:=_map_offset(l.zones[i])
 		if maxf(absf(offset.x),absf(offset.y))>92:continue
 		var loc:=mid+offset
-		var col:=BLUE if _own(i) else RED
+		var col:=SUB if not _sandbox() and l.neutral(i) else (BLUE if _own(i) else RED)
 		ui.draw_circle(loc,12,INK)
 		ui.ring(loc,12,col,1.7)
 		ui.txt(loc.x,loc.y+5,str(i+1),14,col,ui.digits,1)

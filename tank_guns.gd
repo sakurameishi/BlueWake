@@ -3,6 +3,8 @@ extends RefCounted
 ## is relative to the hull for the bow and to the turret otherwise.
 const Armor=preload("res://armor.gd")
 const ROSTER:={
+	"t3485":["coax","bow"],"is2":["coax","rear","roof"],"isu152":["roof"],
+	"pz4":["coax","bow"],"panther":["coax","bow"],"stug3":["roof"],
 	"sherman":["coax","bow","roof"], "pershing":["coax","bow","roof"],
 	"ha_go":["bow","rear"], "chi_ha":["bow","rear"]
 }
@@ -18,12 +20,14 @@ var _turret:=0.0
 var _tube:=0.0
 var _barrel:=0.0
 var _delta:=0.0
+var _fixed_house:=false
 
 func _init(id:String):
 	if not ROSTER.has(id):return
 	_spec=Armor.TYPES[id]
-	_tube=4.181 if id=="pershing" else 2.516
-	_pivot=Vector3(0,_spec.turret_y,-0.08*_spec.size.z)
+	_tube=_spec.get("tube",4.181 if id=="pershing" else 2.516)
+	_pivot=Armor.pivot(id)
+	_fixed_house=Armor.traverse(id)<PI
 	for key:String in ROSTER[id]:
 		var heavy:=key=="roof"
 		var us:bool=_spec.us
@@ -40,6 +44,18 @@ func _init(id:String):
 			"yaw":base,"pitch":0.0,"zero":base,"arc":arc*(PI/180.0),
 			"_yaw":base,"_pitch":0.0,"mount":mount(id,key),
 			"origin":Vector3.ZERO,"muzzle":Vector3.ZERO,"dir":Vector3.FORWARD})
+		if _spec.has("arc"):
+			var s:=stations[-1]
+			if not us:
+				s.merge({"label":"车顶机枪" if heavy else LABELS[key],"caliber":7.92,
+					"velocity":755.0,"size":50 if heavy else 150,"gap":0.075,
+					"cycle":3.5,"capacity":600 if heavy else 1200},true)
+			elif heavy:
+				s.merge({"size":50,"capacity":250,"gap":0.105,"velocity":850.0},true)
+			else:
+				s.merge({"size":63,"velocity":840.0,"gap":0.1,"capacity":945},true)
+				if key=="rear":s.operator="commander"
+			if _fixed_house:s.operator="loader"
 	refill()
 	update_frame(Vector3.ZERO,Basis.IDENTITY,0.0)
 
@@ -49,6 +65,18 @@ static func mount(id:String,key:String)->Vector3:
 	var spec:Dictionary=Armor.TYPES[id]
 	var h:float=spec.turret_y
 	var ht:float=spec.size.y-h
+	if spec.has("arc"):
+		if key=="roof":
+			if id=="is2":return Vector3(-0.49,ht+0.27,0.20)
+			return Vector3(0.44,ht+0.19,-Armor.pivot(id).z-0.31)
+		if key=="rear":return Vector3(0.0,ht*0.43,1.405)
+		if key=="bow":
+			var f:float=spec.size.z*0.5
+			var z:float={"t3485":-0.741,"pz4":-0.723,"panther":-0.751}[id]
+			return Vector3(0.57,h*0.812,f*z)
+		if key=="coax":
+			var axis:=gun_axis(id)
+			return Vector3(-0.35 if id=="is2" else 0.33,axis.y+0.033,axis.z)
 	var height:=ht*0.781
 	var w:float=spec.size.x*(0.325 if id=="ha_go" else 0.348)
 	match key:
@@ -67,6 +95,12 @@ static func mount(id:String,key:String)->Vector3:
 			if id=="ha_go":return Vector3(-0.172,height*0.54,w*0.913)
 			return Vector3(-0.283,height*0.54,w*1.042)
 	return Vector3.ZERO
+
+static func gun_axis(id:String)->Vector3:
+	var spec:Dictionary=Armor.TYPES[id]
+	var depth:float={"is2":-1.05,"t3485":-0.95,"panther":-1.08,"pz4":-0.98,
+		"isu152":0.0,"stug3":0.0}[id]
+	return Vector3(0,(spec.size.y-spec.turret_y)*0.44,depth)
 
 func refill():
 	for s in stations:
@@ -95,7 +129,7 @@ func update_frame(at:Vector3,hull:Basis,turret:float):
 func _transform(s:Dictionary):
 	var fixed:bool=s.key=="bow"
 	var base:=_hull if fixed else _hull*Basis(Vector3.UP,_turret)
-	s.origin=_at+base*s.mount if fixed else _at+_hull*_pivot+base*s.mount
+	s.origin=_at+base*s.mount if fixed else _at+_hull*_pivot+(_hull if _fixed_house else base)*s.mount
 	s.dir=-(base*Basis(Vector3.UP,s.yaw)*Basis(Vector3.RIGHT,s.pitch)).z
 	s.muzzle=s.origin+s.dir*LENGTH[s.key]
 
@@ -106,6 +140,9 @@ func pose(model:Node3D,skip_roof:=false):
 		var node:=model.get_node_or_null(PATHS[s.key]) as Node3D
 		if node==null:continue
 		if s.key=="roof":
+			if _fixed_house:
+				var offset:Vector3=Basis(Vector3.UP,-_turret)*(s.mount-Vector3.UP*node.position.y)
+				node.get_parent().position=offset
 			node.get_parent().rotation.y=s.yaw
 			node.rotation.x=s.pitch
 		else:node.basis=Basis(Vector3.UP,s.yaw)*Basis(Vector3.RIGHT,s.pitch)
@@ -159,11 +196,12 @@ func _clear(s:Dictionary)->bool:
 	var dir:=-(Basis(Vector3.UP,s.yaw)*Basis(Vector3.RIGHT,s.pitch)).z
 	if s.key=="roof":
 		if _barrel<0.015 or s.pitch>=_barrel:return true
-		var root:Vector3=stations[0].mount
+		var root:Vector3=Vector3(0,(_spec.size.y-_spec.turret_y)*0.44,0) if _fixed_house else stations[0].mount
 		root.x=0.0
-		root.y-=0.033
+		if not _fixed_house:root.y-=0.033
 		var tip:=root-Basis(Vector3.RIGHT,_barrel).z*_tube
-		var pair:=Geometry3D.get_closest_points_between_segments(s.mount,s.mount+dir*7,root,tip)
+		var socket:Vector3=Basis(Vector3.UP,-_turret)*s.mount if _fixed_house else s.mount
+		var pair:=Geometry3D.get_closest_points_between_segments(socket,socket+dir*7,root,tip)
 		return pair[0].distance_squared_to(pair[1])>0.135*0.135
 	if dir.y>=-0.01:return true
 	var first:Vector3=s.mount

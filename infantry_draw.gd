@@ -23,6 +23,7 @@ var _body:MultiMesh
 var _gun:MultiMesh
 var _distant:MultiMesh
 var _capacity:=0
+var detail_range:=375.0
 
 func configure(entries:Array):
 	for entry in entries:
@@ -70,7 +71,7 @@ func draw_people(eye:Vector3):
 		var frame:=actor.transform
 		var dist:=frame.origin.distance_squared_to(eye)
 		if dist>1180.0*1180.0 or not actor.visible:continue
-		if dist>375.0*375.0:
+		if dist>detail_range*detail_range:
 			_distant.set_instance_transform(far_count,frame)
 			far_count+=1
 			continue

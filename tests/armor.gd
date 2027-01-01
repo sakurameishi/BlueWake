@@ -27,7 +27,10 @@ func _initialize():
 		var p=a.contact(ray,end,0.0)
 		expect(p!=null and p.z<0,key+" hull")
 		var result:Dictionary=a.strike(p,Vector3.BACK,200,"pershing","ap")
-		expect(result.penetrated and not result.fragments.is_empty() and result.exit.z>p.z,key+" AP with spall")
+		if key=="is2":
+			expect(not result.penetrated and result.thickness>result.penetration,key+" upper plate stops AP")
+		else:
+			expect(result.penetrated and not result.fragments.is_empty() and result.exit.z>p.z,key+" AP with spall")
 		var high:=Vector3(0,size.y+0.1,0)
 		expect(a.contact(ray+high,end+high,0.0)==null,key+" overhead miss")
 		var side:=Vector3(size.x*0.45,spec.turret_y+0.4,0)

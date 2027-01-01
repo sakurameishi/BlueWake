@@ -2,6 +2,7 @@ extends RefCounted
 # One contested strip shared by the two teams. It is separate from the
 # carrier so that deck traffic, missions and the pilot keep their identities.
 const Flight=preload("res://flight.gd")
+var fixed_base:=false
 var index:int
 var heading:float
 var basis:Basis
@@ -51,7 +52,8 @@ func _init(game,spec:Dictionary):
 	hangars=spec.hangars
 	pos=center-Vector3.UP*Flight.DECK_Y
 	_strip.pos=pos
-	label=g.land.SECTORS[g.land.code][index]
+	fixed_base=spec.has("base_label")
+	label=spec.base_label if fixed_base else g.land.SECTORS[g.land.code][index]
 	us=g.land.owners[index]
 	secure=CONSOLIDATE
 
@@ -63,12 +65,14 @@ func usable()->bool:
 
 func status()->String:
 	var owner:="美军" if us else "日军"
+	if fixed_base:owner="苏军" if us else "德军"
 	if repairs>0:return "%s · %s抢修 %ds"%[owner,damage,ceili(repairs)]
 	if secure<CONSOLIDATE:
 		return owner+(" · 接管 %ds"%ceili(CONSOLIDATE-secure) if secure>0 else " · 争夺中")
 	return owner+(" · 可补给" if usable() else " · 敌机起降")
 
 func impact(p:Vector3,kind:String):
+	if fixed_base:return
 	if kind not in ["bomb","raid","shell","impact","rocket","fuel","tank"]:return
 	var q:=local(p)
 	if q.y>23 or absf(q.z)>half_length+20 or absf(q.x)>200:return
@@ -91,6 +95,7 @@ func impact(p:Vector3,kind:String):
 func step(d:float):
 	if traffic!=null and (traffic.dead or traffic.gone):_release()
 	_lane_cd=maxf(0,_lane_cd-d)
+	if fixed_base:return
 	if g.land.owners[index]!=us:
 		us=g.land.owners[index]
 		secure=0.0
@@ -120,7 +125,7 @@ func step(d:float):
 
 func occupied_by_player()->bool:
 	var f=g.f
-	if f.state=="dead" or us==g.japanese:return false
+	if f.state in ["dead","ground"] or us==g.japanese:return false
 	if f.state!="air":return f.runway and g.field==self
 	var q:=local(f.p)
 	return absf(q.x)<270 and q.z> -half_length-100 and q.z<half_length+1790 and q.y<236 and (f.gear_cmd>0 or g.guidance or g.approach.armed)
@@ -166,7 +171,7 @@ func _leave(a,climb:bool):
 	a.airbase=-1
 	if _lane_friend:
 		a.state="waveoff" if climb else "return"
-		a.status="转回母舰"
+		a.status="复飞" if fixed_base else "转回母舰"
 		a.timer=5
 	else:
 		a.returning=true

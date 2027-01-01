@@ -9,6 +9,8 @@ const Surface=preload("res://surface.gd")
 var fleet
 var raids
 var land
+var east_air
+const EastBase=preload("res://east_base.gd")
 var bay
 var armor
 var field
@@ -114,7 +116,7 @@ func _ready():
 	if not headless:
 		var cfg:=ConfigFile.new()
 		if cfg.load("user://flight_records.cfg")==OK:
-			for code in ["strike","defend","escort","recon","training","fleet","jp_fleet","jp_strike","jp_defend","jp_escort","jp_recon","jp_training","iwo","jp_iwo","okinawa","jp_okinawa"]:
+			for code in ["strike","defend","escort","recon","training","fleet","jp_fleet","jp_strike","jp_defend","jp_escort","jp_recon","jp_training","iwo","jp_iwo","okinawa","jp_okinawa","su_seelow","de_seelow","su_berlin","de_berlin"]:
 				records[code]=clampi(int(cfg.get_value("stars",code,0)),0,3)
 	sky=Sea.new()
 	add_child(sky)
@@ -151,6 +153,7 @@ func landing_base():
 # A chosen field stays locked through final, rollout and the service blackout.
 # Flying onto a particular final has precedence over a closer parallel field.
 func select_base():
+	if ops.id in Ops.EAST:return
 	if f.state!="air" or guidance or approach.armed:return
 	if not navigate:carrier_only=false
 	var closest:float=INF
@@ -187,6 +190,7 @@ func airbase_for(friendly:bool):
 	return base
 
 func record_id(id:String)->String:
+	if id in Ops.EAST:return ("de_" if japanese else "su_")+id
 	return "jp_"+id if japanese else id
 
 func flip_side():
@@ -219,6 +223,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	fields.clear()
 	carrier_only=false
 	land=null
+	east_air=null
 	world = Node3D.new()
 	add_child(world)
 	ships.clear()
@@ -257,6 +262,34 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	zoom=false
 	view=0
 	rear=false
+	sky.landscape(ops.id)
+	if ops.id in Ops.EAST:
+		home=null
+		flagship=null
+		f=Flight.new()
+		f.tips=hints
+		f.japanese=japanese
+		f.state="ground"
+		aircraft=null
+		land=IslandOps.new()
+		world.add_child(land)
+		chart=preload("res://ground_chart.gd").new(self)
+		ops.deploy()
+		for side in 2:
+			fields.append(EastBase.field(self,side))
+			EastBase.build(land,side)
+			for design in 2:
+				if Frame.ready_for_launch(bool(side),design,true):continue
+				var demo=Frame.new()
+				demo.east=true
+				demo.build("player",bool(side),design)
+				demo.free()
+		home=fields[int(japanese)]
+		field=home
+		east_air=preload("res://east_air.gd").new(self)
+		selected=land
+		capture()
+		return
 	home=add_ship("carrier",true,Vector3.ZERO,0)
 	flagship=null
 	f=Flight.new()
@@ -309,6 +342,23 @@ func capture():
 	if headless: return
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mode=="flying" else Input.MOUSE_MODE_VISIBLE
 
+func eastern_flight(design:int):
+	# The active runway is reserved before the AI can ask for a slot.
+	field=home
+	east_air.reserve()
+	land.driver=null
+	f.variant=design
+	f.east=true
+	f.use_strip(field)
+	f.respot(field)
+	loadout=0
+	apply_loadout()
+	aircraft=replace_model(null,japanese,design)
+	aircraft.stabilize_player_shading()
+	sync_model()
+	look(0)
+	ops.radio(field.label+"  /  "+EastBase.NAMES[int(japanese)][design]+" 待命，航程已压缩。")
+
 func add_ship(k:String,ally:bool,pos:Vector3,angle:float):
 	var m=Marine.new()
 	world.add_child(m)
@@ -325,7 +375,7 @@ func new_enemy(k:String,pos:Vector3,yaw:float,side:float,from_deck:=false):
 		for i in planes.size():
 			var old=planes[i]
 			if not old.gone or old==selected or old.deck_launch!=from_deck:continue
-			if not from_deck and old.kind!=k:continue
+			if (not from_deck or land.east) and old.kind!=k:continue
 			slot=i
 			break
 	var m
@@ -336,6 +386,7 @@ func new_enemy(k:String,pos:Vector3,yaw:float,side:float,from_deck:=false):
 			if a.intercept_id==slot:a.intercept_id=-1
 	else:
 		m=Frame.new()
+		m.east=ops.id in Ops.EAST
 		world.add_child(m)
 	var enemy=Enemy.new()
 	enemy.pose_phase=(slot if slot>=0 else planes.size())%3
@@ -384,7 +435,7 @@ func airfield_rules()->bool:
 
 func apply_loadout():
 	cockpit.sight.gun=true
-	f.ammo=Flight.stores(f.variant,loadout,land!=null,airfield_rules())
+	f.ammo=EastBase.stores(japanese,f.variant,loadout) if ops.id in Ops.EAST else Flight.stores(f.variant,loadout,land!=null,airfield_rules())
 	war.weapon="rocket"
 	if f.ammo.torpedo>0 and (f.variant==2 or loadout==2):war.weapon="torpedo"
 	elif f.ammo.bomb>0 and (f.variant!=0 or loadout==2):war.weapon="bomb"
@@ -393,10 +444,12 @@ func apply_loadout():
 	war.overheated=false
 
 func loadout_name()->String:
+	if ops.id in Ops.EAST:return EastBase.equipment(japanese,f.variant,loadout)
 	return Flight.store_name(f.variant,loadout,land!=null,airfield_rules())
 
 func replace_model(old,side:bool,type:int):
 	var craft=Frame.new()
+	craft.east=ops.id in Ops.EAST
 	world.add_child(craft)
 	craft.build("player",side,type)
 	if is_instance_valid(old):
@@ -422,16 +475,20 @@ func change_airframe(type:=-1):
 	if field!=null and f.runway and not field.usable():
 		f.notify("机场无法换机  /  "+field.status())
 		return
-	if type<0:type=(int(f.variant)+1)%Flight.VARIANTS.size()
-	if type>=Flight.VARIANTS.size():return
+	var limit:=2 if ops.id in Ops.EAST else Flight.VARIANTS.size()
+	if type<0:type=(int(f.variant)+1)%limit
+	if type>=limit:return
 	set_airframe(type)
 	loadout=1 if airfield_rules() else 0
 	apply_loadout()
 	if online!=null and online.active:online.configuration_changed()
 	sync_model()
-	f.notify(Flight.VARIANTS[type]+"   /   "+loadout_name(),2.6)
+	f.notify((EastBase.NAMES[int(japanese)][type] if ops.id in Ops.EAST else Flight.VARIANTS[type])+"   /   "+loadout_name(),2.6)
 
 func change_loadout():
+	if ops.id in Ops.EAST and f.variant==0:
+		f.notify("截击机仅装机枪和机炮")
+		return
 	if practice: return
 	if field!=null and f.runway and not field.usable():
 		f.notify("机场无法补给  /  "+field.status(),3)
@@ -540,9 +597,33 @@ func finish_crash():
 func replace_aircraft():
 	approach.reset()
 	pointer.reset()
-	if mode!="reserve" or reserves==0 or not home.usable() or f.mission_failed: return
+	if mode!="reserve" or reserves==0 or (ops.id not in Ops.EAST and not home.usable()) or f.mission_failed: return
 	if reserves>0:reserves-=1
 	replacements+=1
+	if ops.id in Ops.EAST:
+		land.driver=null
+		armor=null
+		f.reason=""
+		drive.reset(not keys.classic)
+		sound.reset_scene()
+		ambience.reset()
+		crash=Aftermath.new(self)
+		if is_instance_valid(aircraft):
+			aircraft.hide()
+			aircraft.queue_free()
+			aircraft=null
+		f.use_strip()
+		f.state="ground"
+		view=0
+		zoom=false
+		rear=false
+		guidance=false
+		navigate=false
+		war.cooldown=0
+		war.heavy_cd=0
+		war.hit_time=0
+		resume_game()
+		return
 	if armor!=null:
 		land.driver=null
 		armor=null
@@ -617,7 +698,7 @@ func _resolve_sortie(old:Vector3,d:float,contact:Array):
 			guidance=false
 			guns_safe=true
 		return
-	if f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05):
+	if ops.id in Ops.EAST or f.state=="parked" or (f.state=="deck" and f.brakes and f.ground_v<0.05):
 		ops.grade(f.state=="parked")
 		_debrief("clear")
 	elif ops.stars==0:
@@ -642,7 +723,8 @@ func choose(i:int):
 		flip_side()
 		return
 	if mode=="hangar":
-		if i in [9,10]: bay.open(Ops.LAND[i-9])
+		if i in [13,14]:bay.open(Ops.EAST[i-13])
+		elif i in [9,10]: bay.open(Ops.LAND[i-9])
 		elif i==0: restart(false)
 		elif i>=1 and i<Ops.IDS.size(): restart(false,false,Ops.IDS[i])
 		elif i==5: restart(true)
@@ -695,6 +777,7 @@ func _input(ev):
 	pilot.event(ev)
 
 func flight_key(key:int,token:int=KEY_L):
+	if key==KEY_H and f.east:return
 	if school.active:
 		match key:
 			KEY_ESCAPE:
@@ -744,7 +827,7 @@ func flight_key(key:int,token:int=KEY_L):
 		KEY_J: change_loadout()
 		KEY_P: change_airframe()
 		KEY_N:
-			if field!=null and f.state=="air":
+			if field!=null and f.state=="air" and ops.id not in Ops.EAST:
 				navigate=not navigate or f.runway
 				carrier_only=navigate
 				if navigate:f.use_strip()
@@ -801,6 +884,9 @@ func airborne_allies()->int:
 
 func airborne_units(d:float):
 	if not combat: return
+	if east_air!=null:
+		east_air.step(d)
+		return
 	raids.step(self,d)
 	wing.step(d)
 	for a in planes: a.update(d,self)
@@ -836,9 +922,10 @@ func simulate(d:float,throttle:=0.0,turn:=0.0,rudder:=0.0,dive:=0.0,boost:=false
 			braking=approach.wheel_brake()
 	if f.launches>0 and not practice and not combat:
 		combat=true
-		raids.start(self)
-		launch_support()
-		wing.enable_rotation()
+		if ops.id not in Ops.EAST:
+			raids.start(self)
+			launch_support()
+			wing.enable_rotation()
 	if fleet!=null and combat: fleet.step(d)
 	for s in ships: s.update(d,self)
 	if fleet!=null and combat and frames%240==0: chart.sample_tracks()
@@ -892,6 +979,7 @@ func sync_model():
 	_sync_wires()
 
 func _sync_wires():
+	if ops.id in Ops.EAST:return
 	if f.runway and field==null: return
 	var lift:=0.0
 	var pull:=0.0
@@ -1057,7 +1145,7 @@ func look(d:float):
 	cam.fov=lerpf(cam.fov,fov,minf(1,d*11)) if d>0 else fov
 	cam.position=place
 	cam.position.y=maxf(cam.position.y,1.1)
-	if absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
+	if not f.runway and absf(place.x-home.pos.x)<18 and absf(place.z-home.pos.z)<128: cam.position.y=maxf(16.8,cam.position.y)
 	if land!=null:
 		cam.position.y=maxf(cam.position.y,land.terrain.height_at(cam.position)+1.2)
 	elif online!=null and online.active and online.ground!=null:

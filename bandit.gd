@@ -49,7 +49,9 @@ func setup(mesh, type:String, xyz:Vector3, direction:float, side:float, swap_sid
 	heading = direction
 	vel = -Basis(Vector3.UP,-heading).z*(85 if bomber else 103)
 	deck_launch=from_deck
-	if not refit:model.build("player" if from_deck else type,not swap_sides if from_deck else swap_sides)
+	if not refit:
+		if from_deck and model.get("east")==true:model.build("player",not swap_sides,int(bomber))
+		else:model.build("player" if from_deck else type,not swap_sides if from_deck else swap_sides)
 	model.transform = Transform3D(Basis(Vector3.UP,-heading),pos)
 	attack_time = randf_range(1.0,4.0)
 	model.pose(0,0.9,0,0,0,0,0,{},hp)
@@ -181,7 +183,7 @@ func _fighter(g, d:float) -> Vector3:
 func stores()->Dictionary:
 	if not bomber or spent:return {}
 	if torpedo_run:return {"torpedo":1}
-	return {"bomb":2 if ground_attack else 1}
+	return {"bomb":cas.left if ground_attack else 1}
 
 func _outbound(d:float) -> Vector3:
 	if _withdraw<=0:
@@ -278,7 +280,10 @@ func update(d:float,g):
 			speed=64+age*(3.8 if bomber else 5.0)
 			desired=pos+climb_axis*420+Vector3.UP*112
 		elif returning and deck_launch and (g.land!=null or not bomber):
-			desired=_outbound(d)
+			if g.land!=null and g.land.east:
+				var field=g.fields[int(not g.japanese)]
+				desired=field.world(Vector3(765*cos(age*0.11),300,1030+765*sin(age*0.11)))
+			else:desired=_outbound(d)
 			if gone:return
 		elif ground_attack:
 			if g.land==null or g.land.phase>=g.land.zones.size(): returning=true

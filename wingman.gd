@@ -60,7 +60,10 @@ func setup(g, task:String, objective, index:int, mission:bool, heavy:=false):
 	if model==null:
 		model=Frame.new()
 		g.world.add_child(model)
-		model.build("player",g.japanese)
+		if land!=null and land.east:
+			model.east=true
+			model.build("player",g.japanese,int(bomber))
+		else:model.build("player",g.japanese)
 	contact.gear=0.0
 	contact.strut=Vector3.ZERO
 	contact.state="air"
@@ -92,7 +95,7 @@ func hit(point:Vector3, weapon:String, g, damage_scale:=1.0):
 		status="损失"
 		g.wing.losses+=1
 		g.fx.explode(pos,4.8)
-		g.ops.radio("舰桥 · "+label+" 失联")
+		g.ops.radio(("前线 · " if land!=null and land.east else "舰桥 · ")+label+" 失联")
 	elif total<4.35 and not returning and not vip:
 		# A lightly damaged bomber already on final attack can clear the
 		# defended area sooner by completing its run than turning across it.
@@ -118,7 +121,7 @@ func _fly(d:float, goal:Vector3, cruise:float, omega:float):
 	var limit:float=omega*(0.62+0.38*minf(hp.left,hp.right))
 	var turn:=clampf(yaw/d,-limit,limit)
 	var target_bank:=atan(turn*speed/9.81)
-	if state=="climb":
+	if state=="climb" and (land==null or not land.east):
 		# The aircraft can lift off over the planks, before the bow. Ease
 		# into a shallow departure bank only once the wingtips are clear.
 		var clearance:=smoothstep(127.0,179.0,contact._deck_origin.z-pos.z)
@@ -138,6 +141,7 @@ func _pick_threat(g,center:Vector3,course:Vector3)->int:
 	for i in g.planes.size():
 		var enemy=g.planes[i]
 		if enemy.dead or enemy.gone or (enemy.bomber and enemy.returning): continue
+		if land!=null and land.east and enemy.airbase>=0 and g.fields[enemy.airbase].traffic==enemy:continue
 		var dist:float=center.distance_to(enemy.pos)
 		var range_m:float=pos.distance_to(enemy.pos)
 		var raid:bool=enemy.bomber
@@ -169,6 +173,7 @@ func _screen(g) -> Array:
 	# player's aircraft becomes their lead. CAP defends the home carrier.
 	var center:Vector3=g.home.pos
 	var course:Vector3=g.home.vel
+	if land!=null and land.east:center=land.goal()
 	if order=="escort":
 		if g.f.state=="air":
 			center=g.f.p
@@ -334,6 +339,7 @@ func _mission(d:float,g):
 		# Stagger relief instead of withdrawing a complete screen together.
 		endurance=(53.0 if serial<=2 else 83.0)+(16.0 if slot>0 else 0.0)
 		if intercept_id>=0: endurance+=18.0
+		if land!=null and land.east:endurance=129.0+8.0*slot
 	if g.land==null and not automatic and order=="escort":
 		for a in g.allies:
 			if a.bomber and not a.dead and not a.gone and a.pos.distance_to(g.home.pos)>1800:
@@ -370,6 +376,11 @@ func _mission(d:float,g):
 
 
 func _approach(d:float,g,wing):
+	if land!=null and land.east:
+		status="等待跑道"
+		var orbit:=Vector3(780*cos(age*0.11),245+slot*33,1010+780*sin(age*0.11))
+		_fly(d,g.home.world(orbit),90,0.32)
+		return
 	# Form a staggered downwind stack astern. Only the cleared aircraft
 	# descends to base, others orbit separate fixes away from the runway.
 	var relative:Vector3=pos-g.home.pos
@@ -559,7 +570,9 @@ func step(d:float,g,wing):
 					timer=4.6
 					speed=vel.length()
 			"climb":
-				_fly(d,pos+Vector3(slot*(98 if bomber else 138),102 if bomber else 154,-455),91,0.25)
+				var vector:=Vector3(slot*(98 if bomber else 138),102 if bomber else 154,-455)
+				if land!=null and land.east:vector=g.home.basis*vector
+				_fly(d,pos+vector,91,0.25)
 				if timer<=0: state="return" if returning else "mission"
 			"mission": _mission(d,g)
 			"egress":
@@ -573,7 +586,9 @@ func step(d:float,g,wing):
 			"rollout","wire": _roll(d,g,wing)
 			"secure","tow": _clear_deck(d,g)
 			"waveoff":
-				_fly(d,pos+Vector3(slot*240,175,-530),89,0.31)
+				var vector:=Vector3(slot*240,175,-530)
+				if land!=null and land.east:vector=g.home.basis*vector
+				_fly(d,pos+vector,89,0.31)
 				if timer<=0:
 					state="return"
 					status="重新进场"
