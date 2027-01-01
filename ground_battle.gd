@@ -13,6 +13,8 @@ var terrain
 var forts
 var models
 var units: Array=[]
+var field_guns:Array=[]
+var _street_probes:=0
 # Five interleaved groups leave the sixth 60 Hz frame for front upkeep.
 # Five is coprime to both the three-tick distant and nine-tick sight clocks.
 var _groups:=[[],[],[],[],[]]
@@ -74,7 +76,7 @@ func _arrivals():
 		if contact.size()==2:
 			var victim=contact[1]
 			if victim.dead or not is_instance_valid(victim.model):continue
-			if contact[0].distance_squared_to(victim.pos)>(21.0 if victim.kind=="tank" else 4.0):
+			if contact[0].distance_squared_to(victim.pos)>(21.0 if victim.kind in ["tank","at"] else 4.0):
 				if shell[2]=="rifle":continue
 				contact=[contact[0]]
 		hit(contact,shell[2],shell[3],false,shell[4])
@@ -235,7 +237,12 @@ func hit(contact:Array,kind:String,team:int,cas:=false,shot:Dictionary={})->Stri
 		var armed:bool=u.mg_ready()
 		var killed:=false
 		var resolution:Dictionary={}
-		if u.armor!=null:
+		if u.piece!=null:
+			var mm:=caliber if caliber>0 else (20.0 if kind=="gun" else 7.62)
+			var impact_note:String=u.piece.damage(u,p,damage,u==direct,single,mm)
+			if u.turret<=0:killed=u.destroy(models)
+			if team==0 and u==direct and not u.friendly:note=u.label+" · "+impact_note
+		elif u.armor!=null:
 			resolution=_armour_hit(u,p,kind,team,damage,u==direct,shot)
 			killed=u.dead
 			if not killed and u==direct:g.fx.flash(p,0.85)
@@ -299,6 +306,7 @@ func _screened(a:Vector3,b:Vector3)->bool:
 # may be acquired again after a wall is breached.
 func _scan(u):
 	var infantry:bool=u.kind=="rifle"
+	var fixed:bool=u.kind=="at"
 	var closest:=235.0 if infantry else 600.0
 	var limit:=closest*closest
 	var candidate=null
@@ -330,11 +338,17 @@ func _scan(u):
 			# Perceiving an approaching tank and having the means to
 			# engage it are separate decisions.
 			if other.kind=="tank":armor_threats.append(Vector2(range_m,i))
+			elif other.kind=="at":ranked.append(Vector2(range_m-15.0,i))
 			continue
 		# Allied tanks prioritise the gun that can kill them, then AA
 		# threatening the pilot. Cover still prevents target acquisition.
 		var score:=range_m
-		if u.kind=="tank":
+		if fixed:
+			if not u.piece.valid_target(u,b) or range_m<14.0:continue
+			if other.kind=="tank":score-=600.0
+			elif other.kind=="at":score-=60.0
+			elif range_m>210.0:continue
+		elif u.kind=="tank":
 			if u.spec.aa or u.vehicle=="tk94":
 				# A machine gun crew covers infantry and open mounts instead of
 				# expending every burst on the glacis of a heavy tank.
@@ -342,6 +356,7 @@ func _scan(u):
 				elif other.kind=="tank" and other.spec.plates.y>u.spec.pen:score+=380
 				elif other.kind=="landing":continue
 			elif other.kind=="tank" and other.turret>0: score-=360.0
+			elif other.kind=="at" and other.turret>0:score-=300.0
 			elif other.kind=="aa" and other.turret>0: score-=85.0
 			elif other.kind=="landing" and other.cargo.is_empty(): continue
 		ranked.append(Vector2(score,i))
@@ -375,6 +390,10 @@ func _scan(u):
 		break
 
 func _weapon(u,ammo_type:String)->Dictionary:
+	if u.kind=="at":
+		var id:="zis2" if u.us else "pak40"
+		return {"vehicle":id,"source":id,"ammo_type":ammo_type,"serial":u.serial,
+			"caliber":u.spec.caliber,"speed":u.spec.velocity,"secondary":false}
 	var secondary:bool=ammo_type=="mg" and not u.vehicle in ["m16","tk94"]
 	return {
 		"vehicle":u.vehicle,"source":"rifle" if secondary else u.vehicle,
@@ -413,7 +432,7 @@ func _vehicle_shot(u,weapon:Dictionary,dir:Vector3,team:int,air:=false):
 		if team==0:u.mg_cooldown=weapon.gap
 	else:
 		u.recoil=1.0 if caliber>=35.0 else 0.19
-		u.reload=u.spec.reload*u.armor.reload_factor()
+		u.reload=u.spec.reload*(u.piece.reload_factor() if u.piece!=null else u.armor.reload_factor())
 	if caliber>=35:g.fx.smoke(a,1.3,false,true)
 	var volume:=0.94 if team==0 else 0.54
 	if weapon.secondary:volume*=0.76 if caliber>10 else 0.55
@@ -479,13 +498,14 @@ func _roof_burst(u,guns,i:int,aircraft):
 func _support_guns(u,d:float):
 	if not Stations.ROSTER.has(u.vehicle):return
 	var enemy=u.target
-	var valid:bool=enemy!=null and not enemy.dead and enemy.us!=u.us and enemy.kind in ["rifle","aa"]
+	var valid:bool=enemy!=null and not enemy.dead and enemy.us!=u.us and enemy.kind in ["rifle","aa","at"]
 	if valid and u.pos.distance_squared_to(enemy.pos)>280.0*280.0:valid=false
 	var aircraft=_roof_track(u)
 	if not valid and aircraft==null:return
 	if u.auxiliaries==null:u.auxiliaries=Stations.new(u.vehicle)
 	var guns=u.auxiliaries
 	var point:Vector3=enemy.aim_point() if valid else u.aim_point()+u.gun_axis()
+	if valid and enemy.kind=="at":point=enemy.piece.exposed(enemy)
 	guns.step(d,u.armor,u.pos,u.model.basis,u.mount.rotation.y,u.gun.rotation.x,point-u.aim_point())
 	var active:bool=u.suppressed<=0 and fmod(clock+u.serial*0.61,2.9)<0.56
 	for i in guns.stations.size():
@@ -524,16 +544,19 @@ func fire_driver(ammo_type:String)->bool:
 func _fire(u,d:float)->bool:
 	var v=u.target
 	if v==null or v.dead or u.repairing:return false
+	var fixed:bool=u.kind=="at"
+	if fixed and (u.suppressed>0 or u.turret<=0):return false
 	# A running rifleman faces his destination. Aiming during a dash
 	# would turn him straight back into the fire he was trying to avoid.
 	var moving:bool=u.encounter.phase!="march" and u.vel.length_squared()>0.01
 	if u.kind=="rifle" and moving:return false
 	var p:Vector3=v.aim_point()
+	if u.kind=="rifle" and v.kind=="at":p=v.piece.exposed(v)
 	if not u.train(p,d) or u.reload>0:return true
 	if moving and u.kind=="tank" and u.spec.caliber>=30:return true
 	var a:Vector3=u.barrel()
 	var r:=p.distance_to(a)
-	var tank:bool=u.kind=="tank"
+	var tank:bool=u.kind=="tank" or fixed
 	if r<0.7 or r>(630 if tank else 251):return false
 	var team:=1 if u.friendly else 2
 	var speed:=530.0
@@ -546,6 +569,7 @@ func _fire(u,d:float)->bool:
 	var error:float=(0.0041 if tank else 0.016)*r
 	var lead:Vector3=p+v.vel*(r/speed)
 	u.reload=0.29
+	if fixed and (not u.piece.valid_target(u,lead) or not trace(u.aim_point(),a,0.03,true,u.serial).is_empty()):return true
 	if ammo_type=="he":
 		for ally in _near(lead,9):
 			if ally.us!=u.us or ally.dead or ally==u:continue
@@ -565,7 +589,7 @@ func _fire(u,d:float)->bool:
 			weapon.direction=dir.normalized()
 			weapon.distance=a.distance_to(strike[0])
 			_incoming.append([clock+weapon.distance/speed,strike,"gun" if tank else "rifle",team,weapon])
-		if tank:u.reload=u.spec.reload*u.armor.reload_factor()
+		if tank:u.reload=u.spec.reload*(u.piece.reload_factor() if fixed else u.armor.reload_factor())
 	elif tank:
 		var time:=r/speed
 		dir.y+=4.905*time*(time+1.0/60.0)
@@ -582,6 +606,7 @@ func _fire(u,d:float)->bool:
 		var miss:=dir.normalized().cross(lead-a).length()
 		if miss<4.5:v.encounter.incoming(clock,0.95 if tank else 0.42)
 	ground_rounds[team]+=1
+	if fixed:u.piece.fired+=1
 	if tank:
 		if u.spec.caliber<30:
 			u.volley=(u.volley+1)%5
@@ -753,11 +778,50 @@ func _traversable(u,p:Vector3)->bool:
 		if gap<radius*radius and gap<u.pos.distance_squared_to(driver.pos):return false
 	var clearance:=1.15 if u.kind=="tank" else 0.33
 	if east and u.kind=="tank":clearance=u.spec.size.x*0.49
+	if code=="berlin":
+		var keep:=(clearance+1.44)*(clearance+1.44)
+		for mount in field_guns:
+			var gap:=p.distance_squared_to(mount.pos)
+			if gap<keep and not mount.dead and gap<u.pos.distance_squared_to(mount.pos):return false
 	var above:=Vector3.UP*(clearance+0.33)
 	return forts.trace(u.pos+above,p+above,clearance).is_empty()
 
+func _street_detour(u,goal:Vector3,angle:float):
+	# Probe only when the direct step was blocked. Follow an opening long
+	# enough to clear a corner; never use a waypoint to bypass the swept
+	# collision test. A later blast can open the direct route again.
+	if clock<u.detour_next or _street_probes>=4:return
+	_street_probes+=1
+	u.detour_next=clock+0.77+0.047*(u.serial%7)
+	var tank:bool=u.kind=="tank"
+	var pad:float=u.spec.size.x*0.49 if tank else 0.33
+	var rise:=Vector3.UP*(pad+0.33)
+	var reach:=9.0 if tank else 5.4
+	var best:=INF
+	for turn:float in [0.78,-0.78,1.52,-1.52,2.06,-2.06]:
+		var yaw:float=angle+turn*u.route_side
+		var p:Vector3=u.pos+Vector3(sin(yaw),0,-cos(yaw))*reach
+		p.y=terrain.height_at(p)
+		if not _traversable(u,p) or terrain.blocked(u.pos.lerp(p,0.5)) or forts.obstructed(p,pad):continue
+		var cost:=p.distance_to(goal)+absf(turn)
+		var next:=p.move_toward(goal,reach+4.0)
+		if terrain.blocked(next) or not forts.trace(p+rise,next+rise,pad).is_empty():cost+=reach
+		if cost>=best:continue
+		best=cost
+		u.detour=p
+		u.detour_until=clock+3.3
+	if best<INF:
+		u.blocked=0.0
+		u.detour_next=clock+1.45
+
 func _move_unit(u,d:float,goal:Vector3,speed:float):
 	u.vel=Vector3.ZERO
+	var urban:=code=="berlin"
+	if urban:
+		speed*=forts.rubble_speed(u.pos)
+		if u.detour_until>clock:
+			if u.pos.distance_squared_to(u.detour)>1.4 and u.encounter.phase!="evade":goal=u.detour
+			else:u.detour_until=-1.0
 	var delta:Vector3=goal-u.pos
 	delta.y=0.0
 	if delta.length_squared()<1.0 or u.tracks<=0.0: return
@@ -777,12 +841,17 @@ func _move_unit(u,d:float,goal:Vector3,speed:float):
 		var dir:=Vector3(sin(course),0,-cos(course))
 		var p:Vector3=u.pos+dir*amount
 		p.y=terrain.height_at(p)
-		if not _traversable(u,p): continue
+		if not _traversable(u,p):
+			if urban and diff==0 and not reverse and u.detour_until<=clock:
+				_street_detour(u,goal,facing)
+				if u.detour_until>clock:
+					u.route_side=1.0 if wrapf(atan2(u.detour.x-u.pos.x,u.pos.z-u.detour.z)-u.heading,-PI,PI)>0 else -1.0
+			continue
 		u.vel=(p-u.pos)/d
 		u.pos=p
 		if diff!=0.0:
 			u.heading=course
-			u.blocked=1.5
+			u.blocked=0.0 if urban and u.detour_until>clock else 1.5
 			if diff<0: u.route_side=-u.route_side
 		return
 

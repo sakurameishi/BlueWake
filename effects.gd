@@ -15,6 +15,12 @@ static var _trails: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _particles: Array = []
 var economy:=false
+var _high:=false
+var _simple:Material
+var _billows:ShaderMaterial
+var _flash:OmniLight3D
+var _eye:=Vector3.ZERO
+var _flash_life:=0.0
 var _batches: Array[MultiMesh] = []
 var _wakes: Array[MeshInstance3D] = []
 var _aa_batches:Array[MultiMesh]=[]
@@ -72,6 +78,39 @@ func _ensure() -> void:
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		_batches.append(batch)
+	_simple=_batches[SMOKE].mesh.material
+
+func quality(high:bool):
+	_ensure()
+	_high=high
+	if high and _billows==null:
+		_billows=ShaderMaterial.new()
+		_billows.shader=preload("res://billows.gdshader")
+		_billows.set_shader_parameter("puff",_maps[SMOKE])
+		_billows.set_shader_parameter("curl",_maps[4])
+		# One unshadowed light for the nearest blast, regardless of how
+		# many rounds are passing through the particle pool.
+		_flash=OmniLight3D.new()
+		_flash.light_color=Color("ff9c48")
+		_flash.omni_attenuation=0.65
+		_flash.shadow_enabled=false
+		_flash.hide()
+		add_child(_flash)
+	_batches[SMOKE].mesh.material=_billows if high else _simple
+	if not high and _flash!=null:
+		_flash_life=0.0
+		_flash.hide()
+
+func _illuminate(pos:Vector3,size:float):
+	if not _high or economy or size<1.0:return
+	var distance:=_eye.distance_squared_to(pos)
+	if distance>360000.0:return
+	if _flash_life>0.095 and distance>_eye.distance_squared_to(_flash.position):return
+	_flash.position=pos+Vector3.UP*minf(2.7,size*0.27)
+	_flash.omni_range=clampf(size*3.4,5.0,36.0)
+	_flash_life=0.21
+	_flash.light_energy=4.0
+	_flash.show()
 
 func _material(texture: Texture2D, additive: bool = false) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -152,6 +191,7 @@ func station_flash(s:Dictionary):
 	_particles.back().station=s
 
 func flash(pos: Vector3, size: float) -> void:
+	_illuminate(pos,size)
 	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*4.29,0.16,FIRE,0.69)
 	_emit(GLOW,pos,Vector3.ZERO,Vector2.ONE*size*2.42,0.119,HOT,0.2)
 	_emit(GLOW,pos,Vector3.ZERO,Vector2(8.82,0.72)*size,0.09,HOT,0.24,0.0,_rng.randf_range(-0.32,0.32))
@@ -161,6 +201,7 @@ func _battery_scale(kind: String) -> float:
 
 func broadside(source: Vector3, direction: Vector3, kind: String) -> void:
 	var scale_ := _battery_scale(kind)
+	_illuminate(source,7.2*scale_)
 	var axis := direction.normalized()
 	var lateral := axis.cross(Vector3.UP).normalized()
 	# The hot jet grows down the bore line. Gas rolls out to both sides,
@@ -251,6 +292,7 @@ func falling_trail(pos:Vector3, velocity:Vector3, dt:float, close:bool) -> void:
 # brief flash and a rolling smoke cloud leave the interior of the blast visible.
 func deck_blast(pos:Vector3, velocity:Vector3, scale_:float) -> void:
 	var centre:=pos+Vector3.UP*3.2*scale_
+	_illuminate(centre,6.0*scale_)
 	_emit(GLOW,centre,velocity,Vector2(23,8)*scale_,0.19,HOT,0.62)
 	_emit(GLOW,centre,velocity,Vector2.ONE*11.0*scale_,0.30,FIRE,0.47)
 	for i in 12:
@@ -396,6 +438,11 @@ func foam(pos: Vector3, size: float) -> void:
 
 func step(d: float, ships: Array, eye: Vector3) -> void:
 	_ensure()
+	_eye=eye
+	if _flash_life>0.0:
+		_flash_life=0.0 if economy else maxf(0.0,_flash_life-d)
+		_flash.light_energy=4.0*pow(_flash_life/0.21,2.0)
+		_flash.visible=_flash_life>0.0
 	if not _aa_batches.is_empty(): _draw_aa(d,eye)
 	_update_wakes(ships,d)
 	var counts := [0,0,0,0]

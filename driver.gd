@@ -274,6 +274,7 @@ func move(d:float,throttle:float,steer:float,braking:bool,repair:bool):
 	var heavy:bool=u.vehicle in ["pershing","is2","isu152"]
 	var top:float=u.spec.speed
 	var scale:float=u.armor.speed_factor()
+	if l.east:scale*=l.forts.rubble_speed(u.pos)
 	var grade:float=-u.model.basis.z.y*signf(throttle)
 	_throttle=throttle
 	var braking_now:bool=braking or repair or scale==0

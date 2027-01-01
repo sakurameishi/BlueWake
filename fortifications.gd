@@ -1,8 +1,11 @@
 extends Node3D
 # Island structures in simulation coordinates. Local -Z is the front.
 # Intact copies share one mesh per design, but never share health or wrecks.
+const Blocks=preload("res://berlin_blocks.gd")
+var urban
+var monuments
 const East=preload("res://east_layout.gd")
-const LABELS := {"tenement":"街区住宅","ruin":"残破街楼","barricade":"路障","poplar":"白杨","farm":"农庄","cave":"岩壁坑道口","bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
+const LABELS := {"factory":"货运仓库","archway":"过街楼","masonry":"院墙","wreck":"烧毁的卡车","tenement":"街区住宅","ruin":"残破街楼","barricade":"路障","poplar":"白杨","farm":"农庄","cave":"岩壁坑道口","bunker":"射孔碉堡","hangar":"机场机库","house":"木屋","wall":"防护墙","fuel":"燃料库","tree":"椰树",
 	"sandbags":"沙袋工事","stores":"军需物资","obstacle":"反登陆障碍",
 	"tower":"机场管制塔","revetment":"防炮掩体",
 	"post":"野战营地","shed":"军用仓舍","airframe":"停放飞机","trench":"交通壕"}
@@ -63,7 +66,7 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	assert(LABELS.has(kind))
 	var key:=kind
 	var variant:=0
-	if kind in ["tenement","ruin","farm","poplar"]:
+	if kind in ["tenement","ruin","farm","poplar","archway","factory","masonry","wreck"]:
 		variant=sites.size()%3
 		key+=str(variant)
 	if kind=="tree":
@@ -72,7 +75,8 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 	if not _catalog.has(key):
 		_parts=[]
 		match kind:
-			"tenement","ruin","farm": _masonry(kind,variant)
+			"tenement","ruin","archway","factory","masonry","wreck":Blocks.model(self,kind,variant)
+			"farm": _masonry(kind,variant)
 			"poplar": _poplar(variant)
 			"barricade": _roadblock()
 			"bunker": _bunker()
@@ -110,7 +114,8 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 		"sandbags","stores","wall","obstacle":reach=1180.0
 		"tree","revetment":reach=1930.0
 		"poplar","barricade":reach=740
-		"tenement","ruin":reach=1170
+		"tenement","ruin","factory","archway":reach=3600
+		"wreck","masonry":reach=950
 		"hangar","tower":reach=5600.0
 		"shed","airframe":reach=3400.0
 	node.visibility_range_end=reach*(0.78 if light else 1.0)
@@ -124,15 +129,17 @@ func place(kind:String,p:Vector3,yaw:=0.0)->Dictionary:
 		var part:Dictionary=ref.duplicate()
 		if part.role not in ["roof","truss"]:
 			part.seat=terrain.height_at(frame*part.bounds.get_center())
-			if kind not in ["tree","poplar","obstacle"] and _foundation(part,frame):
+			if not (urban!=null and Blocks.housing(kind)) and kind not in ["tree","poplar","obstacle"] and _foundation(part,frame):
 				adapted=true
 				bounds_local=bounds_local.merge(part.bounds)
 		members.append(part)
 	if adapted: node.mesh=_assemble(members)
+	if urban!=null and Blocks.housing(kind):node.material_override=urban.facade
 	var outer:AABB=frame*bounds_local
 	var site:={"kind":kind,"label":LABELS[kind],"pos":p,"dead":false,"id":sites.size(),
 		"parts":members,"node":node,"frame":frame,"inv":frame.inverse(),"bounds":outer}
 	_register(site,outer)
+	if urban!=null and Blocks.housing(kind):urban.attach(site,key,not adapted)
 	return site
 
 func _register(site:Dictionary,outer:AABB):
@@ -355,6 +362,12 @@ func trace(a:Vector3,b:Vector3,pad:=0.0)->Array:
 		if outer.grow(pad).intersects_segment(a,b)==null: continue
 		var start:Vector3=site.inv*a
 		var end:Vector3=site.inv*b
+		if site.kind=="landmark" and monuments!=null:
+			var strike:Array=monuments.raycast(site,start,end,pad)
+			if not strike.is_empty() and strike[0]<closest:
+				closest=strike[0]
+				hit=[a.lerp(b,closest),site,strike[1]]
+			continue
 		for part in site.parts:
 			if part.dead or part.bounds.grow(pad).intersects_segment(start,end)==null: continue
 			for shape in part.shapes:
@@ -701,8 +714,24 @@ func blast(p:Vector3,radius:float,power:float,hit:Array=[])->int:
 		candidates.append(hit[1].id)
 	for i in candidates:
 		var site:Dictionary=sites[i]
-		if site.kind=="landmark":continue
 		var direct:bool=hit.size()==3 and hit[1].id==i
+		if site.kind=="heap":
+			if not site.dead and (direct or site.bounds.grow(radius).has_point(p)):
+				var heap:Dictionary=site.parts[0]
+				var falloff:float=1.0 if direct else maxf(0.,1.-_surface_distance(site.inv*p,heap)/radius)
+				heap.hp-=power*falloff
+				if heap.hp<=0:
+					heap.dead=true
+					site.dead=true
+					var frame:Transform3D=site.pile.get_instance_transform(site.slot)
+					frame.basis.y*=.12
+					site.pile.set_instance_transform(site.slot,frame)
+					destroyed+=1
+			continue
+		if site.kind=="landmark":
+			if monuments!=null and not site.dead and (direct or site.bounds.grow(radius).has_point(p)):
+				destroyed+=monuments.damage(site,p,radius,power,hit[2] if direct else {})
+			continue
 		if not direct and not site.bounds.grow(radius).has_point(p): continue
 		var local:Vector3=site.inv*p
 		var broken:=0
@@ -728,6 +757,7 @@ func blast(p:Vector3,radius:float,power:float,hit:Array=[])->int:
 				_dirty[i]=true
 		if broken>0:
 			destroyed+=broken+_support(site,p)
+			if urban!=null and Blocks.housing(site.kind):urban.mark(site)
 		# Terrain deformation follows the hit, so settle old wrecks next tick.
 		if power>=0.70 and site.kind not in ["tree","poplar"] and not _dirty.has(i): _dirty[i]=false
 	return destroyed
@@ -748,13 +778,14 @@ func _break(site:Dictionary,part:Dictionary,impact:Vector3,power:float):
 		_ignite(p,site.id,2.1,31.0)
 	elif site.kind=="stores" and power>0.6:
 		_ignite(p,site.id,0.84,8.0)
-	elif site.kind in ["house","hangar","tower","airframe","post","shed","tenement","ruin","farm"] and power>=0.7:
+	elif site.kind in ["house","hangar","tower","airframe","post","shed","tenement","ruin","farm","factory","archway","wreck"] and power>=0.7:
 		_ignite(p,site.id,1.22 if site.kind=="house" else 1.56,13.0)
 	_scatter(p,impact,site,part,power)
 
 # Trace surviving load paths through roof sheets and trusses. Breaking one
 # wall need not bring down a whole roof, but an unsupported span must fall.
 func _support(site:Dictionary,impact:Vector3)->int:
+	if urban!=null and Blocks.housing(site.kind):return urban.support(site,impact)
 	var free:=[]
 	var fixed:=[]
 	var supports:=0
@@ -812,7 +843,7 @@ func _scatter(p:Vector3,impact:Vector3,site:Dictionary,part:Dictionary,power:flo
 	# Non-contact roof sheets can peel away from the newly opened hole.
 	# Keep some slots in reserve for them even if the walls fail first.
 	if panel and not part.bounds.grow(0.55).has_point(site.inv*impact):
-		var key:=kind+str(part.id)
+		var key:=kind+"_"+str(site.id%3)+"_"+str(part.id)
 		if not _fragments.has(key):
 			var intact:=part.duplicate()
 			intact.dead=false
@@ -933,6 +964,7 @@ func _settle(site:Dictionary):
 	for part in site.parts:
 		if part.dead: _remains(site,part)
 	_rubble=false
+	if urban!=null and Blocks.housing(site.kind):urban.detach(site)
 	site.node.mesh=_assemble(site.parts)
 
 func _fall_angle(tree:Dictionary,frame:Transform3D)->float:
@@ -946,6 +978,7 @@ func _fall_angle(tree:Dictionary,frame:Transform3D)->float:
 	return acos(clampf(rise/Vector2(offset,crown.y).length(),-0.44,0.55))+lean
 
 func step(d:float):
+	if monuments!=null:monuments.advance(d)
 	if not _dirty.is_empty():
 		for i in _dirty.keys(): _settle(sites[i])
 		_dirty.clear()
@@ -1247,6 +1280,10 @@ func _parked():
 # The monument shells belong to the scenery mesh. Insert only the surveyed
 # volumes in the same broad phase as walls, so sight and shells agree.
 func eastern(land):
+	if land.code=="berlin":
+		urban=Blocks.new(self)
+		monuments=preload("res://berlin_collapse.gd").new(self)
+		terrain.monuments=monuments
 	for entry in East.solids(land.code):
 		var size:Vector2=entry[1]
 		var h:float=entry[3]
@@ -1257,6 +1294,7 @@ func eastern(land):
 			"bounds":box,"shapes":[[Transform3D.IDENTITY,box,0.0]]}
 		_register({"kind":"landmark","label":"地标建筑","pos":p,"dead":false,"id":sites.size(),
 			"parts":[shell],"node":null,"frame":frame,"inv":frame.inverse(),"bounds":frame*box},frame*box)
+	if monuments!=null:monuments.prepare()
 	var city:bool=land.code=="berlin"
 	var scars:=[[-537,-530],[-527,-473],[-556,-416],[-417,-333],[-356,-298],[-341,-155],[-279,-130],[-233,-87],[-161,6],[-239,63],[-110,49],[-181,-74],[-43,182],[-307,214],[-544,-504]] if city else [[923,-417],[922,-351],[608,-140],[513,-185],[101,-124],[164,-286],[-137,-183],[-344,-516],[-166,-234],[-23,-194],[1584,-479]]
 	for mark in scars:
@@ -1268,11 +1306,20 @@ func eastern(land):
 			_ignite(s.pos+s.frame.basis.z*6.6,s.id,1.78,63.0)
 			land._plume(s.pos,true)
 
+	if urban!=null:urban.finish()
+
+func rubble_speed(p:Vector3)->float:
+	if urban==null:return 1.0
+	return minf(urban.speed(p),monuments.speed(p))
+
 func obstructed(p:Vector3,pad:=1.0)->bool:
 	var foot:=Vector3(pad,0.1,pad)
 	for i in _near(p-foot,p+foot):
 		var s:Dictionary=sites[i]
 		if not s.bounds.grow(pad).has_point(p):continue
+		if s.kind=="landmark" and monuments!=null:
+			if monuments.obstructs(s,p,pad):return true
+			continue
 		var q:Vector3=s.inv*(p+Vector3.UP*0.58)
 		for part in s.parts:
 			if not part.dead and part.bounds.grow(pad).has_point(q):return true

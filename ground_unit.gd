@@ -2,10 +2,12 @@ extends RefCounted
 # Simulation coordinates stay in the ship/aircraft frame, independent of the
 # camera's floating origin. Heading zero faces north, positive turns east.
 const SIZE:={"tank":Vector3(3.05,2.77,6.12),"rifle":Vector3(0.82,1.88,0.82),
+	"at":Vector3(2.2,1.60,3.5),
 	"aa":Vector3(3.88,2.63,3.8),"landing":Vector3(3.6,2.22,11.3)}
 const Armor=preload("res://armor.gd")
 var vehicle:=""
 var armor
+var piece
 var spec:Dictionary={}
 var repairing:=false
 var recoil:=0.0
@@ -39,6 +41,9 @@ var cargo:=[]
 var unload:=0.0
 var blocked:=0.0
 var route_side:=1.0
+var detour:=Vector3.ZERO
+var detour_until:=-1.0
+var detour_next:=-1.0
 var mount:Node3D
 var gun:Node3D
 var muzzle:Node3D
@@ -63,8 +68,13 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 	pos=p
 	heading=angle
 	route_side=1.0 if serial%2 else -1.0
-	label={"tank":"中型坦克","aa":"双联高炮","rifle":"步兵","landing":"登陆艇"}[kind]
+	label={"tank":"中型坦克","at":"反坦克炮","aa":"双联高炮","rifle":"步兵","landing":"登陆艇"}[kind]
 	var size:Vector3=SIZE[kind]
+	if kind=="at":
+		piece=preload("res://field_piece.gd").new()
+		spec=Armor.FIELD_GUNS["zis2" if us else "pak40"]
+		label=spec.label
+		tracks=0
 	# A sandbox replica uses the same geometry but receives damage from its host.
 	if kind=="tank" and not vehicle_id.is_empty():
 		vehicle=vehicle_id
@@ -84,7 +94,7 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		if armor==null:label="高射机枪坦克" if kind=="tank" else "轻机枪手"
 	parent.add_child(model)
 	model.transform=Transform3D(Basis(Vector3.UP,-heading),p)
-	if kind in ["tank","aa"]:
+	if kind in ["tank","aa","at"]:
 		mount=model.get_node("Turret")
 		gun=mount.get_node("Gun")
 		muzzle=gun.get_node("Muzzle")
@@ -94,6 +104,7 @@ func setup(parent:Node3D,models,type:String,american:bool,allied:bool,p:Vector3,
 		_right=model.get_node("LegR")
 
 func aim_point()->Vector3:
+	if piece!=null:return pos+model.basis.y*1.15
 	if armor!=null:return pos+model.basis.y*spec.size.y*0.49
 	return pos+Vector3.UP*SIZE[kind].y*0.55
 
@@ -102,6 +113,8 @@ func contact(a:Vector3,b:Vector3,pad:float)->Variant:
 	var hit
 	if armor!=null:
 		hit=armor.contact(inv*(a-pos),inv*(b-pos),pad,mount.rotation.y)
+	elif piece!=null:
+		hit=piece.contact(self,inv*(a-pos),inv*(b-pos),pad)
 	else:
 		hit=_volume.grow(pad).intersects_segment(inv*(a-pos),inv*(b-pos))
 	if kind=="tank" and mg_ready():
@@ -162,8 +175,11 @@ func train(point:Vector3,d:float)->bool:
 	var flak:bool=kind=="aa" or (armor!=null and spec.aa)
 	var pitch:=clampf(atan2(local.y,Vector2(local.x,local.z).length()),-0.18,1.47 if flak else 0.44)
 	var limit:float=Armor.traverse(vehicle) if armor!=null else PI
+	if piece!=null:
+		if not piece.valid_target(self,point):return false
+		limit=spec.arc
 	var outside:=absf(yaw)>limit
-	if outside and tracks>0 and vel.length_squared()<0.01 and armor.parts.engine>0:
+	if outside and armor!=null and tracks>0 and vel.length_squared()<0.01 and armor.parts.engine>0:
 		# Casemate guns can only bring distant targets into arc by pivoting
 		# the hull. A broken track leaves just the gun's mechanical traverse.
 		heading=rotate_toward(heading,atan2(dir.x,-dir.z),0.70*d*armor.speed_factor())
@@ -171,6 +187,7 @@ func train(point:Vector3,d:float)->bool:
 		if limit<PI:mount.rotation.y=move_toward(mount.rotation.y,clampf(yaw,-limit,limit),d*0.52)
 		else:mount.rotation.y=rotate_toward(mount.rotation.y,yaw,d*(2.62 if flak else 0.85))
 	gun.rotation.x=move_toward(gun.rotation.x,pitch,d*1.6)
+	if piece!=null:return not outside and absf(mount.rotation.y-yaw)<0.008 and absf(gun.rotation.x-pitch)<0.009
 	return not outside and (armor==null or armor.parts.breech>0) and absf(wrapf(mount.rotation.y-yaw,-PI,PI))<0.11 and absf(gun.rotation.x-pitch)<0.14
 
 func pose(terrain,d:float):
@@ -179,7 +196,11 @@ func pose(terrain,d:float):
 		return
 	pos.y=maxf(0.0,terrain.height_at(pos))
 	var basis:=Basis(Vector3.UP,-heading)
-	if kind in ["tank","aa"]:
+	if piece!=null:
+		basis=Armor.slope(terrain,pos,heading,spec.size)
+		recoil=move_toward(recoil,0,2.85*d)
+		gun.position=Vector3.UP*1.15+gun.basis.z*0.52*recoil
+	elif kind in ["tank","aa"]:
 		var size:Vector3=spec.size if armor!=null else Vector3(1.04/0.38,0,1.84/0.32)
 		var half_x:float=size.x*0.38
 		basis=Armor.slope(terrain,pos,heading,size)
@@ -221,6 +242,9 @@ func hurt(amount:float,where:Vector3,models)->bool:
 	if armor!=null:
 		impact(where,(aim_point()-where).normalized(),amount,"blast" if amount>0.3 else "gun","he" if amount>0.3 else "ap")
 		return dead
+	if piece!=null:
+		piece.damage(self,where,amount,false,false,0.0)
+		return destroy(models) if turret<=0 else false
 	hp=maxf(0.0,hp-amount)
 	if hp>0:return false
 	return destroy(models)
@@ -235,6 +259,9 @@ func destroy(models)->bool:
 		model.rotation.x=PI*0.49
 		model.position.y+=0.19
 	else:
+		if piece!=null:
+			mount.get_node("Gunner").visible=false
+			mount.get_node("Loader").visible=false
 		models.burn(model)
 		for passenger in cargo: passenger.queue_free()
 		cargo.clear()

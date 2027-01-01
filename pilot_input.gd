@@ -142,11 +142,8 @@ func toggle_sound():
 	if g.mode=="hangar" and g.hangar.page!=g.hangar.SETTINGS:g.hangar.notify("声音已关闭" if g.sound.muted else "声音已开启")
 
 func toggle_quality():
-	g.low_spec=not g.low_spec
-	g.get_viewport().msaa_3d=Viewport.MSAA_DISABLED if g.low_spec else Viewport.MSAA_2X
-	for child in g.sky.get_children():
-		if child is DirectionalLight3D:child.shadow_enabled=not g.low_spec
-	var label:="轻量画质" if g.low_spec else "标准画质"
+	g.set_quality((g.quality_level()+1)%3)
+	var label:String=g.quality_name()+"画质"
 	if g.mode!="hangar":g.f.notify(label)
 	elif g.hangar.page!=g.hangar.SETTINGS:g.hangar.notify(label)
 

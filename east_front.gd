@@ -15,6 +15,13 @@ var _active:={}
 var _next_wave:=32.0
 var _heavy:=[0,0]
 
+func _open(p:Vector3,kind:String)->bool:
+	if _urban:
+		var gap:=6.0 if kind=="tank" else 3.5
+		for u in l.field_guns:
+			if p.distance_squared_to(u.pos)<gap*gap:return false
+	return super._open(p,kind)
+
 func _init(land):
 	super(land)
 	_urban=l.code=="berlin"
@@ -101,6 +108,17 @@ func _deploy_group(us:bool,from:int,to:int,n:int,armor:bool):
 			_goal_cache[u.serial]={"post":from,"mode":"","p":u.pos}
 
 func deploy():
+	for station in East.at_sites(l.code):
+		var at:Vector2=station[1]
+		var axis:Vector2=station[2]-at
+		var piece=l.spawn("at",station[0],l.point(at.x,at.y),atan2(axis.x,-axis.y))
+		# Sector fire missions can suppress the crew. Orders, ownership and
+		# the mobile replacement pool never count a fixed gun as a rifleman.
+		piece.post=l._nearest(piece.pos)
+		# The two forward guns are already laid on the crossing. Stagger
+		# the next pairs equally; spawn order gives neither side a head start.
+		piece.reload=0.8+float(piece.serial%3)*0.52
+		l.field_guns.append(piece)
 	for us in [true,false]:
 		var lanes:Array
 		if _urban:
@@ -308,7 +326,7 @@ func regroup():
 	var totals:=[[0,0],[0,0]]
 	_heavy=[0,0]
 	for u in l.units:
-		if u.dead or u==l.driver or u.post<0:continue
+		if u.dead or u==l.driver or u.post<0 or u.kind=="at":continue
 		var team:=int(u.us)
 		totals[team][int(u.kind=="tank")]+=1
 		if u.vehicle in ["is2","panther"]:_heavy[team]+=1
@@ -444,4 +462,3 @@ func action_text()->String:
 	if not order_name(l.phase).is_empty():return order_name(l.phase)+"命令执行中，炮兵可帮助打开缺口。"
 	if l.neutral(l.phase):return "争夺中，护送步兵进入控制圈。"
 	return "掩护步兵反击，切断敌方增援。" if l.g.japanese else "循路突进，掩护步兵控制路口。"
-

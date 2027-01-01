@@ -8,6 +8,7 @@ const SETTINGS := 22
 const SEA := 23
 const ISLANDS := 24
 const EAST := 32
+const BENCH := 33
 const SOUND := 25
 const QUALITY := 26
 const BACK := 27
@@ -20,7 +21,7 @@ const PAGES := {
 	HOME:[DEPLOY,TRAIN,SETTINGS,6],
 	DEPLOY:[SEA,ISLANDS,EAST,11,SANDBOX,BACK],
 	TRAIN:[5,12,BACK],
-	SETTINGS:[8,SOUND,QUALITY,BACK],
+	SETTINGS:[8,SOUND,QUALITY,BENCH,BACK],
 	SEA:[0,1,2,3,4,BACK],
 	ISLANDS:[9,10,BACK],
 	EAST:[13,14,BACK],
@@ -91,6 +92,7 @@ func activate(id:int):
 		7,8,11:g.choose(id)
 		SOUND:g.pilot.toggle_sound()
 		QUALITY:g.pilot.toggle_quality()
+		BENCH:g.benchmark.begin()
 		_:
 			selected=id
 			_before_brief=page

@@ -5,6 +5,13 @@ extends RefCounted
 const ROSTERS:=[["sherman","pershing","m16"],["chi_ha","ha_go","tk94","ta_se"]]
 # Campaign-only. Network seat numbers still index the Pacific roster.
 const EAST_ROSTERS:=[["t3485","is2","isu152"],["pz4","panther","stug3"]]
+# Field guns have ballistics but no selectable chassis or network seat.
+# Penetration, dispersion and sustained reload use the vehicle game scale.
+const FIELD_GUNS:={
+	"zis2":{"label":"ZiS-2 反坦克炮","caliber":57.0,"velocity":990.0,
+		"pen":115.0,"reload":5.6,"arc":deg_to_rad(28.0),"size":Vector3(2.2,1.6,3.4)},
+	"pak40":{"label":"PaK 40 反坦克炮","caliber":75.0,"velocity":790.0,
+		"pen":128.0,"reload":6.8,"arc":deg_to_rad(32.5),"size":Vector3(2.3,1.6,3.6)}}
 const TYPES:={
 	"t3485":{
 		"label":"T-34-85","class_label":"中型坦克","us":true,"aa":false,
@@ -380,6 +387,9 @@ func strike(local_point:Vector3,local_dir:Vector3,range_m:float,source:String,am
 	elif source in ["aa","gun"]:
 		caliber=20.0
 		pen=33.0 if source=="gun" else 30.0
+	elif FIELD_GUNS.has(source) and ammo_type!="mg":
+		caliber=FIELD_GUNS[source].caliber
+		pen=FIELD_GUNS[source].pen
 	elif TYPES.has(source) and (ammo_type!="mg" or source in ["tk94","m16"]):
 		caliber=TYPES[source].caliber
 		pen=TYPES[source].pen

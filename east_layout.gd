@@ -82,14 +82,16 @@ static func spawn(code:String,side:int)->Vector2:
 
 static func routes(code:String)->Array:
 	if code=="berlin":
-		return [[0,1,Vector2(-538,-553),Vector2(-592,-474)],
+		return [[0,1,Vector2(-539,-557),Vector2(-571,-515),Vector2(-593,-479)],
 			[1,2,Vector2(-532,-395),Vector2(-464,-332)],
-			[2,3,Vector2(-386,-252),Vector2(-342,-212)],
-			[2,4,Vector2(-389,-313)], [3,4,Vector2(-346,-238)],
-			[3,6,Vector2(-295,-152),Vector2(-241,-128)],
-			[4,5,Vector2(-349,-244),Vector2(-304,-178),Vector2(-308,-121)],
+			[2,3,Vector2(-382,-255),Vector2(-347,-221)],
+			[2,4,Vector2(-388,-318),Vector2(-352,-320)], [3,4,Vector2(-346,-238),Vector2(-344,-271)],
+			[3,6,Vector2(-288,-180),Vector2(-252,-149),Vector2(-243,-98)],
+			[4,5,Vector2(-355,-261),Vector2(-354,-224),Vector2(-330,-170),Vector2(-308,-121)],
+			[4,6,Vector2(-330,-323),Vector2(-241,-332),Vector2(-236,-268),
+				Vector2(-232,-181),Vector2(-222,-143),Vector2(-224,-89)],
 			[5,6,Vector2(-267,-43)],
-			[5,8,Vector2(-294,43),Vector2(-285,154),Vector2(-256,255)],
+			[5,8,Vector2(-294,43),Vector2(-283,111),Vector2(-223,129),Vector2(-213,257)],
 			[6,7,Vector2(-191,-42),Vector2(-133,-28)],
 			[6,8,Vector2(-229,58),Vector2(-137,55),Vector2(-89,125),Vector2(-69,225)],
 			[7,8,Vector2(-81,91),Vector2(39,107)]]
@@ -119,10 +121,20 @@ static func roads(code:String)->Array:
 	var a:=[]
 	if code=="berlin":
 		for points in [
-			[Vector2(-942,-492),Vector2(-592,-474),Vector2(-538,-553),Vector2(-307,-564)],
+			[Vector2(-942,-492),Vector2(-592,-474),Vector2(-538,-553),Vector2(-313,-564)],
+			[Vector2(-872,-710),Vector2(-685,-682),Vector2(-595,-676),Vector2(-566,-556),Vector2(-544,-525),Vector2(-500,-470)],
+			[Vector2(-706,-977),Vector2(-693,-776),Vector2(-681,-563),Vector2(-676,-489)],
+			[Vector2(-946,-788),Vector2(-697,-763),Vector2(-563,-729),Vector2(-537,-623),Vector2(-498,-583)],
+			[Vector2(-552,-590),Vector2(-412,-595),Vector2(-382,-650),Vector2(-407,-793)],
+			[Vector2(-575,-494),Vector2(-495,-463),Vector2(-438,-484),Vector2(-354,-529)],
+			[Vector2(-700,-280),Vector2(-617,-332),Vector2(-546,-444),Vector2(-493,-479)],
 			[Vector2(-592,-474),Vector2(-577,-437),Vector2(-418,-289),Vector2(-295,-152),Vector2(-241,-128)],
 			[Vector2(-418,-289),Vector2(-388,-318),Vector2(-280,-329),Vector2(-99,-333)],
 			[Vector2(-346,-240),Vector2(-346,-346),Vector2(-328,-410)],
+			[Vector2(-247,-396),Vector2(-241,-332),Vector2(-233,-181),Vector2(-229,-105)],
+			[Vector2(-303,-222),Vector2(-241,-228),Vector2(-108,-241),Vector2(-88,-184)],
+			[Vector2(-192,-176),Vector2(-170,-123),Vector2(-83,-128)],
+			[Vector2(-447,-240),Vector2(-476,-173),Vector2(-552,-109),Vector2(-597,-53)],
 			[Vector2(-333,-184),Vector2(-125,-196),Vector2(-44,-186)],
 			[Vector2(-674,-69),Vector2(-483,-86),Vector2(-306,-95),Vector2(-124,-105),Vector2(63,-118)],
 			[Vector2(-475,-84),Vector2(-457,125),Vector2(-444,275)],
@@ -132,7 +144,17 @@ static func roads(code:String)->Array:
 			[Vector2(65,-83),Vector2(76,122),Vector2(79,235)],
 			[Vector2(-465,127),Vector2(-278,115),Vector2(-81,97),Vector2(85,85),Vector2(372,68)],
 			[Vector2(-980,310),Vector2(-259,264),Vector2(110,242),Vector2(411,221)],
-			[Vector2(80,488),Vector2(72,250),Vector2(69,117)]]:
+			[Vector2(80,488),Vector2(72,250),Vector2(69,117)],
+			[Vector2(274,490),Vector2(263,387),Vector2(239,223),Vector2(228,61),Vector2(220,-16)],
+			[Vector2(115,389),Vector2(255,373),Vector2(405,360)],
+			[Vector2(287,-1101),Vector2(316,-753),Vector2(332,-402),Vector2(351,-133)],
+			[Vector2(24,-1031),Vector2(72,-683),Vector2(80,-519),Vector2(105,-221),Vector2(133,-162)],
+			[Vector2(-171,-612),Vector2(72,-655),Vector2(310,-685)],
+			[Vector2(-65,-444),Vector2(111,-464),Vector2(332,-492)],
+			[Vector2(-111,-788),Vector2(62,-808),Vector2(319,-846)],
+			[Vector2(108,-260),Vector2(309,-291)],
+			[Vector2(-399,130),Vector2(-487,238),Vector2(-636,334),Vector2(-904,417)],
+			[Vector2(-229,261),Vector2(-134,393),Vector2(-82,521)]]:
 			a.append(PackedVector2Array(points))
 	else:
 		a.append(PackedVector2Array(HIGHWAY))
@@ -172,7 +194,17 @@ static func river(code:String)->PackedVector2Array:
 		_river.append_array(back)
 	return _river
 
-static func blocked(code:String,p:Vector2)->bool:
+static func at_sites(code:String)->Array:
+	# Positions and reference points for the gun sectors, in local metres.
+	if code!="berlin":return []
+	return [[true,Vector2(-598,-437),Vector2(-433,-298)],
+		[true,Vector2(-548,-431),Vector2(-392,-303)],
+		[true,Vector2(-399,-514),Vector2(-346,-259)],
+		[false,Vector2(-421,-276),Vector2(-576,-439)],
+		[false,Vector2(-310,-142),Vector2(-349,-243)],
+		[false,Vector2(-99,-68),Vector2(-265,-38)]]
+
+static func physical_barrier(code:String,p:Vector2)->bool:
 	if not bounds(code).has_point(p):return true
 	if code=="berlin":
 		if p.y<0 and Geometry2D.is_point_in_polygon(p,river(code)):
@@ -183,6 +215,10 @@ static func blocked(code:String,p:Vector2)->bool:
 	elif p.x>575 and p.x<1630:
 		for pair in DRAINS:
 			if Geometry2D.get_closest_point_to_segment(p,pair[0],pair[1]).distance_squared_to(p)<11:return true
+	return false
+
+static func blocked(code:String,p:Vector2)->bool:
+	if physical_barrier(code,p):return true
 	for row in solids(code):
 		var q:Vector2=p-row[0]
 		if absf(q.x)>140 or absf(q.y)>140:continue
@@ -218,107 +254,66 @@ static func _safe(code:String,p:Vector2,r:float)->bool:
 		if q.distance_squared_to(p)<(r+14)*(r+14):return false
 	return true
 
-static func _rank(a:Array,paths:Array,code:String,first:Vector2,last:Vector2,kind:String,spacing:float,seed_value:int):
+static func _rank(a:Array,paths:Array,code:String,first:Vector2,last:Vector2,kind:String,spacing:float):
 	var n:=floori(first.distance_to(last)/spacing)+1
 	var heading:=-(last-first).angle()
-	var s:=9.5 if kind=="tenement" else (6.8 if kind=="farm" else 3.1)
+	var s:=6.8 if kind=="farm" else 3.1
 	for i in n:
 		var p:=first.lerp(last,float(i)/maxi(n-1,1))
 		if not _safe(code,p,s) or not _clear(p,paths,s+6):continue
-		if kind=="tenement" and (blocked(code,p+Vector2(0,13)) or blocked(code,p-Vector2(0,13))):continue
-		if kind=="tenement" and (blocked(code,p+Vector2(12,0)) or blocked(code,p-Vector2(12,0))):continue
 		var neighbour:=false
 		for item in a:
 			if p.distance_squared_to(item[1])<0.88*spacing*spacing:
 				neighbour=true
 				break
 		if neighbour:continue
-		var type:=kind
-		if kind=="tenement" and (i*3+seed_value*7)%8<4:type="ruin"
-		a.append([type,p,heading])
+		a.append([kind,p,heading])
 
 static func fortifications(code:String)->Array:
-	var a:=[]
-	var positions:Array
 	var tracks:=lines(code)
 	if code=="berlin":
-		# Invalidenstraße/Alt-Moabit, Alsen quarter, embassy lots, east bank,
-		# and the west end of Unter den Linden. Leave the Königsplatz clear.
-		var blocks:=[
-			[-736,-615,-557,-602],[-748,-569,-589,-560],[-829,-516,-626,-501],
-			[-795,-465,-641,-454],[-638,-552,-634,-524],[-734,-442,-703,-273],
-			[-420,-608,-293,-604],[-833,-385,-766,-314],[-618,-728,-606,-649],
-			[-405,-692,-253,-680],[-378,-556,-251,-552],[-337,-865,-345,-702],
-			[-286,-219,-151,-229],[-221,-260,-218,-308],[-164,-258,-168,-302],
-			[-225,-359,-116,-367],[-185,-407,-265,-404],[-274,-309,-317,-306],
-			[-111,-301,-100,-221],[-268,-170,-110,-173],[-166,-152,-158,-121],
-			[-557,-113,-491,-116],[-451,-122,-380,-125],[-526,-201,-542,-161],
-			[109,-27,115,47],[147,33,288,24],[126,93,131,178],[155,132,343,122],
-			[153,175,335,164],[143,295,345,283],[117,332,126,467],[78,337,79,461],
-			[250,-334,240,-141],[205,-224,101,-223],[172,-313,38,-388]]
-		for i in blocks.size():
-			var b:Array=blocks[i]
-			_rank(a,tracks,code,Vector2(b[0],b[1]),Vector2(b[2],b[3]),"tenement",16.4,i)
-		for r in [[-859,239,-521,221],[-618,175,-478,162],[-635,101,-544,36],[-125,182,12,161],[-921,334,-377,304],[-586,447,-394,396]]:
-			_rank(a,tracks,code,Vector2(r[0],r[1]),Vector2(r[2],r[3]),"poplar",25.0,0)
-		positions=[
-			["stores",-458,-599,0.09],["sandbags",-469,-551,-0.8],["stores",-529,-610,-0.3],
-			["sandbags",-608,-448,-0.5],["barricade",-559,-456,0.7],
-			["sandbags",-434,-269,0.79],["barricade",-402,-315,0.8],
-			["sandbags",-387,-274,0.6],["sandbags",-364,-264,1.0],
-			["barricade",-355,-198,0.82],["sandbags",-313,-208,0.73],
-			["barricade",-311,-252,1.6],["stores",-329,-254,-0.08],
-			["trench",-285,-72,1.63],["sandbags",-329,-22,0.25],
-			["sandbags",-318,24,1.53],["barricade",-281,57,1.48],
-			["sandbags",-257,-9,0.84],["trench",-216,-93,1.53],
-			["sandbags",-175,-74,1.42],["sandbags",-174,-10,1.72],
-			["trench",-166,17,1.61],["sandbags",-166,95,1.41],
-			["barricade",-102,-53,1.5],["sandbags",-113,18,1.74],
-			["barricade",-70,38,1.61],["stores",-59,-45,1.62],
-			["sandbags",-63,72,1.22],["sandbags",-62,-73,1.8],
-			["trench",-34,-94,0.05],["sandbags",26,156,0.75],
-			["stores",77,266,1.67],["barricade",-16,266,1.45]]
-	else:
-		var parcels:=[
-			[-1239,162,-1111,130],[-1146,216,-1085,198],[-998,84,-906,72],[-831,77,-697,40],
-			[-913,152,-756,132],[-752,135,-574,58],[-677,85,-656,229],[-562,46,-419,-8],
-			[-1061,-28,-883,-79],[-812,-43,-696,-77],[-765,341,-490,327],
-			[-967,231,-891,211],[-1289,-68,-1182,-32],[-1024,344,-882,322],
-			[-168,-256,-151,-190],[259,-256,310,-288],[137,-277,185,-308]]
-		for i in parcels.size():
-			var b:Array=parcels[i]
-			_rank(a,tracks,code,Vector2(b[0],b[1]),Vector2(b[2],b[3]),"farm",20.5,i)
-		for r in [[-293,-694,-174,-584],[-464,-616,-320,-502],[-629,-379,-482,-261],
-			[-400,145,-195,253],[-303,188,-92,392],[415,-388,529,-414],[382,-170,634,-222],
-			[1248,-299,1491,-357],[743,175,788,332],[-243,500,83,602]]:
-			_rank(a,tracks,code,Vector2(r[0],r[1]),Vector2(r[2],r[3]),"poplar",16.2,0)
-		# Defensive lines at the rail platform, defile and forward slope
-		# rather than uniformly distributed rings around every objective.
-		positions=[
-			["stores",2242,-532,0.25],["post",2216,-598,0.22],["sandbags",2179,-585,1.73],
-			["trench",1536,-445,1.9],["stores",1592,-391,0.27],["sandbags",1421,-408,1.85],
-			["trench",1062,-678,1.72],["sandbags",1031,-659,1.93],
-			["trench",678,-160,-1.35],["sandbags",623,-223,-1.34],
-			["barricade",571,-162,1.8],["sandbags",595,-257,-1.8],
-			["trench",131,-350,-1.47],["sandbags",150,-210,-1.27],
-			["trench",-75,-553,-1.54],["revetment",-70,-464,-1.52],
-			["bunker",-72,-401,-1.50],["sandbags",-61,-338,-1.77],
-			["post",-120,-438,0.15],["trench",-66,-287,-1.28],
-			["barricade",-32,-94,-1.38],["sandbags",-48,-130,-1.22],
-			["sandbags",-110,-86,-1.03],["trench",-143,-140,-1.45],
-			["bunker",-156,-44,-1.2],["trench",-144,-28,-1.3],
-			["bunker",-262,-191,-1.9],["trench",-212,-217,-1.13],
-			["sandbags",-342,-108,-1.8],["barricade",-307,-53,-1.32],
-			["revetment",-287,-15,-1.5],["trench",-241,-2,-1.26],
-			["trench",-343,-516,-1.07],["bunker",-367,-478,-1.47],
-			["sandbags",-401,-567,-1.91],["stores",-499,-530,0.83],
-			["barricade",-843,97,1.51],["stores",-939,135,-0.09],["post",-784,38,0.52]]
+		return preload("res://berlin_layout.gd").new().build(tracks,roads(code),posts(code),at_sites(code),CITY,blocked)
+	var a:=[]
+	var parcels:=[
+		[-1239,162,-1111,130],[-1146,216,-1085,198],[-998,84,-906,72],[-831,77,-697,40],
+		[-913,152,-756,132],[-752,135,-574,58],[-677,85,-656,229],[-562,46,-419,-8],
+		[-1061,-28,-883,-79],[-812,-43,-696,-77],[-765,341,-490,327],
+		[-967,231,-891,211],[-1289,-68,-1182,-32],[-1024,344,-882,322],
+		[-168,-256,-151,-190],[259,-256,310,-288],[137,-277,185,-308]]
+	for i in parcels.size():
+		var b:Array=parcels[i]
+		_rank(a,tracks,code,Vector2(b[0],b[1]),Vector2(b[2],b[3]),"farm",20.5)
+	for r in [[-293,-694,-174,-584],[-464,-616,-320,-502],[-629,-379,-482,-261],
+		[-400,145,-195,253],[-303,188,-92,392],[415,-388,529,-414],[382,-170,634,-222],
+		[1248,-299,1491,-357],[743,175,788,332],[-243,500,83,602]]:
+		_rank(a,tracks,code,Vector2(r[0],r[1]),Vector2(r[2],r[3]),"poplar",16.2)
+	# Defensive lines at the rail platform, defile and forward slope
+	# rather than uniformly distributed rings around every objective.
+	var positions:=[
+		["stores",2242,-532,0.25],["post",2216,-598,0.22],["sandbags",2179,-585,1.73],
+		["trench",1536,-445,1.9],["stores",1592,-391,0.27],["sandbags",1421,-408,1.85],
+		["trench",1062,-678,1.72],["sandbags",1031,-659,1.93],
+		["trench",678,-160,-1.35],["sandbags",623,-223,-1.34],
+		["barricade",571,-162,1.8],["sandbags",595,-257,-1.8],
+		["trench",131,-350,-1.47],["sandbags",150,-210,-1.27],
+		["trench",-75,-553,-1.54],["revetment",-70,-464,-1.52],
+		["bunker",-72,-401,-1.50],["sandbags",-61,-338,-1.77],
+		["post",-120,-438,0.15],["trench",-66,-287,-1.28],
+		["barricade",-32,-94,-1.38],["sandbags",-48,-130,-1.22],
+		["sandbags",-110,-86,-1.03],["trench",-143,-140,-1.45],
+		["bunker",-156,-44,-1.2],["trench",-144,-28,-1.3],
+		["bunker",-262,-191,-1.9],["trench",-212,-217,-1.13],
+		["sandbags",-342,-108,-1.8],["barricade",-307,-53,-1.32],
+		["revetment",-287,-15,-1.5],["trench",-241,-2,-1.26],
+		["trench",-343,-516,-1.07],["bunker",-367,-478,-1.47],
+		["sandbags",-401,-567,-1.91],["stores",-499,-530,0.83],
+		["barricade",-843,97,1.51],["stores",-939,135,-0.09],["post",-784,38,0.52]]
 	for row in positions:
 		var p:=Vector2(row[1],row[2])
 		if not _safe(code,p,4.0) or not _clear(p,tracks,8):continue
 		var valid:=true
 		for prior in a:
-			var gap:=14.0 if prior[0] in ["ruin","tenement","farm"] else 7.5
+			var gap:=14.0 if prior[0]=="farm" else 7.5
 			if p.distance_squared_to(prior[1])<gap*gap:
 				valid=false
 				break

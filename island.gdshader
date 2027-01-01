@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
+global uniform bool bw_high_detail;
 
 uniform sampler2D grain : filter_linear_mipmap,repeat_enable;
 uniform sampler2D earthworks : hint_default_black, filter_linear_mipmap, repeat_disable;
@@ -231,4 +232,22 @@ void fragment(){
 		ALBEDO*=1.0+near_ground*(0.64*(grit-0.5)+0.45*(scuff-0.5));
 	}
 	ROUGHNESS=1.0;
+	if(bw_high_detail){
+		float footprint=length(fwidth(q));
+		float fine=texture(grain,q.yx/.73).r-.5;
+		float scoria=texture(grain,q/2.73).r-.5;
+		float damp=1.-smoothstep(1.6,11.0,UV.x+scoria*4.3);
+		float scrub=grass*(1.-pavement)*(1.-blast)*(1.-damp);
+		float flecks=smoothstep(.05,.23,fine+.55*scoria);
+		ALBEDO*=1.+.48*fine+.26*scoria+.17*flecks*(1.-scrub);
+		ALBEDO=mix(ALBEDO,ALBEDO*vec3(.67,.76,.84),damp);
+		ALBEDO*=mix(vec3(1.),vec3(.80,1.05,.76),scrub*flecks);
+		float h=(.006*fine+.017*scoria+.012*flecks)*(.53+.9*bluff+.56*blast);
+		vec2 dx=dFdx(p);
+		vec2 dy=dFdy(p);
+		float det=dx.x*dy.y-dx.y*dy.x;
+		vec2 grad=(dy.yx*dFdx(h)-dx.yx*dFdy(h))*vec2(1.,-1.)*sign(det)/max(abs(det),.0000001);
+		grad*=1.-smoothstep(.14,.85,footprint);
+		NORMAL=normalize(NORMAL-mat3(VIEW_MATRIX)*vec3(grad.x,0.,grad.y)/max(1.,length(grad)*2.5));
+	}
 }

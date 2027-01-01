@@ -2,6 +2,13 @@ extends Node3D
 ## Static masonry and waterways share the same map anchors as East.solids.
 ## Breakable housing and field positions are handled by Fortifications.
 const East=preload("res://east_layout.gd")
+const Berlin=preload("res://berlin_layout.gd")
+# Simplified river continuations outside the playable bounds. Prevent the
+# scenery skyline from stepping across the Spree during an aircraft pass.
+const EAST_BANK:=[Vector2(415,-98),Vector2(567,-175),Vector2(631,-227),Vector2(734,-322),
+	Vector2(829,-400),Vector2(907,-415),Vector2(1056,-431),Vector2(1300,-404),Vector2(1800,-240)]
+const WEST_BANK:=[Vector2(-975,-35),Vector2(-1067,48),Vector2(-1154,111),Vector2(-1270,135),
+	Vector2(-1450,118),Vector2(-1660,46),Vector2(-2050,70)]
 var ground
 var city:=false
 var rng:=RandomNumberGenerator.new()
@@ -12,6 +19,7 @@ var colors:=PackedColorArray()
 var indexes:=PackedInt32Array()
 var origin:=Transform3D.IDENTITY
 var up:=Vector3.UP
+var _landmark_id:=-1
 
 func build(code:String,terrain):
 	ground=terrain
@@ -29,6 +37,8 @@ func build(code:String,terrain):
 		wall.shader=preload("res://east_stone.gdshader")
 		wall.set_shader_parameter("grit",atlas)
 		_stone=wall
+		_dressing=wall.duplicate()
+		_dressing.set_shader_parameter("street",true)
 
 	if city:
 		_waterways()
@@ -39,6 +49,10 @@ func build(code:String,terrain):
 		_gate()
 		_shelling()
 		_city_dressing()
+		_sidings()
+		_debris()
+		_tiergarten()
+		_station_forecourt()
 	else:
 		_village()
 		_tracks()
@@ -60,10 +74,43 @@ const OCHRE:=Color("876843")
 var sparse:=PackedInt32Array()
 var detail:=false
 var _stone:Material
+var _dressing:ShaderMaterial
+var _holes:Image
+var _cutout:ImageTexture
+const STREET_MIN:=Vector2(-1280,-1280)
+const SAMPLE:=2.0
+const SIDE:=1024
+var _upload_queued:=false
+
+# Static street dressing is batched. Excavate road edges, street furniture
+# and scattered bricks without rebuilding every kerb when a bomb lands.
+func excavate(center:Vector2,radius:float):
+	if _dressing==null or not Rect2(STREET_MIN,Vector2.ONE*SIDE*SAMPLE).grow(radius).has_point(center):return
+	if _holes==null:
+		_holes=Image.create_empty(SIDE,SIDE,false,Image.FORMAT_R8)
+		_cutout=ImageTexture.create_from_image(_holes)
+		_dressing.set_shader_parameter("street_mask",_cutout)
+	var uv:=(center-STREET_MIN)/SAMPLE
+	var r:=(radius+1.0)/SAMPLE
+	for y in range(maxi(0,floori(uv.y-r)),mini(SIDE,ceili(uv.y+r))):
+		var dy:=float(y)+.5-uv.y
+		var dx:=sqrt(maxf(.0,r*r-dy*dy))
+		var left:=maxi(0,floori(uv.x-dx))
+		var right:=mini(SIDE,ceili(uv.x+dx))
+		if right>left:_holes.fill_rect(Rect2i(left,y,right-left,1),Color.WHITE)
+	if not _upload_queued:
+		_upload_queued=true
+		_upload.call_deferred()
+
+func _upload():
+	_upload_queued=false
+	_cutout.update(_holes)
 
 func _flush(label:String,shadows:=true,limit:=0.0):
 	origin=Transform3D.IDENTITY
 	detail=false
+	var group_id:=_landmark_id
+	_landmark_id=-1
 	if indexes.is_empty():return
 	var arrays:=[]
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -76,9 +123,12 @@ func _flush(label:String,shadows:=true,limit:=0.0):
 	var mesh:=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],lod)
 	var piece:=MeshInstance3D.new()
+	if group_id>=0:piece.set_meta("berlin_id",group_id)
 	piece.name=label
 	piece.mesh=mesh
 	piece.material_override=_stone if _stone!=null and shadows else material
+	if _dressing!=null and not shadows and limit>0 and group_id<0 and label!="Stadtbahn":
+		piece.material_override=_dressing
 	if label.begins_with("City silhouette"):
 		var facade:=ShaderMaterial.new()
 		facade.shader=preload("res://east_blocks.gdshader")
@@ -104,16 +154,20 @@ func _anchor(p:Vector2,yaw:float):
 
 func _landmark(i:int):
 	var s:Array=East.CITY[i] if city else East.COUNTRY[i]
+	if city:_landmark_id=0 if i==1 else (4 if i==5 else i)
 	_anchor(s[0],s[2])
 
 func _face(a:Vector3,b:Vector3,c:Vector3,d:Vector3,color:Color):
 	var i:=vertices.size()
 	var normal:=origin.basis*((c-a).cross(d-b)).normalized()
-	for v in [a,b,c,d]:
+	# Brick piles, broken crowns and gables terminate at a single apex.
+	# Do not send a second, degenerate triangle to the renderer.
+	var tri:=c==d
+	for v in ([a,b,c] if tri else [a,b,c,d]):
 		vertices.append(origin*v)
 		normals.append(normal)
 		colors.append(color)
-	var rect:=PackedInt32Array([i,i+2,i+1,i,i+3,i+2])
+	var rect:=PackedInt32Array([i,i+2,i+1] if tri else [i,i+2,i+1,i,i+3,i+2])
 	indexes.append_array(rect)
 	if not detail:sparse.append_array(rect)
 
@@ -385,9 +439,26 @@ func _waterways():
 		var a:Array=East.HARBOUR[i-1]
 		var b:Array=East.HARBOUR[i]
 		_ripple(_ground(a[0],0.052),_ground(a[1],0.052),_ground(b[1],0.052),_ground(b[0],0.052))
+	for channel in [EAST_BANK,WEST_BANK]:
+		var l:Vector2=left[-1] if channel==EAST_BANK else right[0]
+		var r:Vector2=right[-1] if channel==EAST_BANK else left[0]
+		for i in range(1,channel.size()):
+			var a:Vector2=channel[i-1]
+			var b:Vector2=channel[i]
+			var side:=a.direction_to(b).orthogonal()
+			var n:=ceili(a.distance_to(b)/26)
+			for k in n:
+				var p:=a.lerp(b,(k+1.0)/n)
+				var nl:=p+side*30.0
+				var nr:=p-side*30.0
+				_ripple(_ground(l,0.092),_ground(nl,0.092),_ground(nr,0.092),_ground(r,0.092))
+				l=nl
+				r=nr
 	_flush("Spree",false)
 	var water:=ShaderMaterial.new()
 	water.shader=preload("res://east_river.gdshader")
+	water.set_shader_parameter("bridge_center",East.BRIDGE)
+	water.set_shader_parameter("bridge_axis",East.BRIDGE_AXIS)
 	get_child(-1).material_override=water
 	for s in 2:
 		for i in range(1,East.HARBOUR.size()):
@@ -526,28 +597,34 @@ func _city_dressing():
 	for i in 4:
 		for depth in 6:
 			for j in 48:
-				var delta:float=depth*78+rng.randf_range(-8,8)
+				var district:float=sin(i*6.73+depth*1.77+floorf(j/5.0)*3.61)
+				var delta:float=depth*78+rng.randf_range(-8,8)+district*14
 				var p:=Vector2(-1181.0+42*j,-1150.0-delta)
 				if i==1:p=Vector2(421.0+delta,-1190.0+42*j)
 				elif i==2:p=Vector2(-978.0-delta,-1190.0+30*j)
 				elif i==3:p=Vector2(-950.0+35*j,571.0+delta)
-				if absf(p.y+71)<65 or rng.randf()<0.09:continue
+				if not East._clear(p,[PackedVector2Array(EAST_BANK),PackedVector2Array(WEST_BANK)],75):continue
+				if (i==0 and absf(p.x+303)<82) or rng.randf()<0.09:continue
 				if i==3 and p.x< -160 and depth<2:continue
+				if i==2 and p.y> -269:continue
+				if i==3 and p.x< -301 and depth<4:continue
+				p+=(Vector2.RIGHT if i==0 or i==3 else Vector2.DOWN)*sin(1.42*depth+i)*17.6
 				var h:=rng.randf_range(12.0,29.2)
-				var c:=BURNT.lerp(STONE,rng.randf_range(0.12,0.82))
+				var c:=Color("282422").lerp(Color("684a37"),rng.randf_range(0.13,0.91))
 				var width:=rng.randf_range(29.0,47.5)
-				_box(_ground(p,h*0.5),Vector3(width,h+1,37),c)
-				var top:=_ground(p,h+0.42)
-				_box(top,Vector3(width+1.1,0.69,38),c.lightened(.08))
+				_anchor(p,district*0.13+float(i%2)*PI/2)
+				_box(up*(h*0.5),Vector3(width,h+2,37),c)
+				var top:=up*(h+0.42)
+				_box(top,Vector3(width+1.1,0.69,38),c.lightened(.025))
 				if (j+depth)%5!=0:
 					var y:=3.3+float(j%4)
-					_roof(top+up*0.34,width+1.1,38,y,ZINC if j%3==0 else BRICK.darkened(.25))
+					_roof(top+up*0.34,width+1.1,38,y,ZINC.darkened(.4) if j%3==0 else BRICK.darkened(.53))
 					if j%2==1:_box(top+Vector3(8,y,0),Vector3(1.5,5.3,1.6),BURNT)
 				else:
 					_box(top+Vector3(-7,1,4),Vector3(2,2,26),BURNT)
 				if j%19==3:
 					var rise:=rng.randf_range(16,36)
-					_box(_ground(p,h+rise*0.5),Vector3(5,rise,4),BURNT)
+					_box(up*(h+rise*0.5),Vector3(5,rise,4),BURNT.darkened(.32))
 		_flush("City silhouette "+str(i),false)
 	for pos:Vector2 in [Vector2(-617,-553),Vector2(-469,-512),Vector2(-665,-362),
 			Vector2(-698,-229),Vector2(-417,-563),Vector2(-235,-153),Vector2(-260,-118),
@@ -566,8 +643,14 @@ func _city_dressing():
 			var a:=_ground(p+Vector2(3.9*i,1.25*i))
 			var b:=a+Vector3(3.9,0,1.25)
 			var h:=rng.randf_range(0.33,1.08)
-			_beam(a,b,1.2,BRICK,h)
-			if i%3==1:_box(a+up*0.63,Vector3(0.73,1.59,0.82),ASH)
+			var x:=(b-a).normalized()
+			var z:=x.cross(up)
+			var tint:=BRICK.lerp(ASH,.55).darkened(.21)
+			_chip(a.lerp(b,.5)-up*.08,x*2.15,z*.63,h*.59,tint)
+			for j in 8:
+				var chip:=a.lerp(b,(j+.5)/8.)+z*sin(j*3.7+i)*.57
+				var tilt:=Basis.from_euler(Vector3(.5*sin(j+i),j*.91,.28*cos(j)))
+				_box(chip+up*h*.2,Vector3(.51,.26,.32),tint.lightened(j%3*.043),tilt)
 	_flush("Shattered blocks",false,590)
 	# Only the four corner lamps closest to the bridge still have bases.
 	for side:float in [-1.0,1.0]:
@@ -588,7 +671,7 @@ func _city_dressing():
 		var p:=Vector2(rng.randf_range(-962,-216),rng.randf_range(65,608))
 		if absf(p.y-245+p.x*0.064)<15 or p.x> -334:continue
 		_tree(_ground(p),rng.randf_range(3.3,11.6))
-	_flush("Tiergarten",false,840)
+	_flush("Tiergarten",false,1740)
 
 func _village():
 	_landmark(0)
@@ -785,3 +868,288 @@ func _shelling():
 						var f:=mark+offset+axis*k*0.004
 						_face(f-x,f-y,f+x,f+y,BURNT.darkened(rng.randf_range(0.05,0.47)))
 		_flush("Rubble "+str(anchor),false,480)
+
+# The Lehrter passenger platforms and the irregular west-bank freight sidings
+# use different alignments. Unlike the tracked vehicles, rails are scenery.
+func _sidings():
+	for lane in Berlin.RAIL_BEDS:
+		for j in range(1,lane.size()):
+			var a:Vector2=lane[j-1]
+			var b:Vector2=lane[j]
+			var side:=a.direction_to(b).orthogonal()
+			var n:=ceili(a.distance_to(b)/2.2)
+			_beam(_ground(a),_ground(b),3.47,ASH,0.14)
+			for sx:float in [-0.72,0.72]:
+				var shift:=side*sx
+				_beam(_ground(a+shift,0.21),_ground(b+shift,0.21),0.15,ZINC,0.15)
+			for k in n:
+				var v:=a.lerp(b,(k+0.5)/n)
+				_beam(_ground(v-side*1.29,0.09),_ground(v+side*1.29,0.09),0.26,BURNT,0.16)
+				if k%22!=9:continue
+				var mast:=_ground(v+side*2.7)
+				_beam(mast,mast+up*5.5,0.16,ZINC)
+				var arm:=mast+up*5.08+Vector3(side.x,0.24,side.y)*1.31
+				_beam(mast+up*5.08,arm,0.27,BRICK)
+				_box(arm,Vector3(0.41,0.4,0.38),DARK)
+	_flush("Goods tracks",false,1290)
+	# The elevated city railway crossed above the north end of the terminal.
+	# Leave breaks at bomb-damaged spans instead of complete floating track.
+	for j in range(1,Berlin.VIADUCT.size()):
+		var a:Vector2=Berlin.VIADUCT[j-1]
+		var b:Vector2=Berlin.VIADUCT[j]
+		var side:=a.direction_to(b).orthogonal()
+		var spans:=ceili(a.distance_to(b)/20)
+		for n in spans:
+			var p:=a.lerp(b,float(n)/spans)
+			var q:=a.lerp(b,(n+1.0)/spans)
+			var gap:bool=(j*4+n)%17==4 and p.x> -150
+			var lower:=East.physical_barrier("berlin",p)
+			for s:float in [-1,1]:
+				var shift:=side*(4.2*s)
+				var base:=_ground(p+shift)
+				var cap:=base+up*8.1
+				var end:=_ground(q+shift,8.1)
+				_beam(base,cap,0.52,ZINC)
+				_beam(cap-up*2,_ground(p.lerp(q,0.16)+shift,7.83),0.31,ZINC)
+				if gap:continue
+				_beam(cap,end,0.74,BURNT,1.21)
+				for rail:float in [1.72,3.18]:
+					var off:=side*(rail*s)
+					_beam(_ground(p+off,9.12),_ground(q+off,9.12),0.21,ZINC)
+				if lower:
+					var high:=cap+up*3.92
+					_beam(high,end+up*3.92,0.42,ZINC)
+					_beam(high,cap,0.42,ZINC)
+					_beam(high,end,0.33,BURNT)
+					_beam(cap,end+up*3.92,0.30,BURNT)
+			if gap:continue
+			_beam(_ground(p,8.73),_ground(q,8.73),9.16,ASH,0.55)
+			_beam(_ground(p+side*4.5,7.6),_ground(p-side*4.5,7.6),1.07,BURNT,0.63)
+	_flush("Stadtbahn",false)
+	# Fragments of freight and platform furniture alongside the station.
+	for parcel in [[-555,-614,-597,-624],[-420,-614,-363,-608],[-688,-390,-840,-333],
+			[-519,-511,-484,-519],[-500,-604,-430,-609],[-351,-672,-336,-609]]:
+		var p:=Vector2(parcel[0],parcel[1])
+		var q:=Vector2(parcel[2],parcel[3])
+		var axis:=p.direction_to(q)
+		for i in ceili(p.distance_to(q)/6.0):
+			var at:=p+axis*6.0*i
+			if East.physical_barrier("berlin",at):continue
+			var pose:=Basis(Vector3.UP,-axis.angle())
+			var h:=rng.randf_range(0.43,1.04)
+			var foot:=_ground(at)
+			_box(foot+up*h*0.5,Vector3(1.73,h,1.03),OCHRE.darkened(0.31),pose)
+			for side:float in [-1.0,1.0]:
+				_box(foot+up*h*0.5+pose.x*side*0.48,Vector3(0.09,h+0.071,1.09),BURNT,pose)
+			if i%3==0:_splinters(foot+pose.x*2.4,0.61)
+	_flush("Station parcels",false,470)
+
+func _debris():
+	# Crumbled edges around the redesigned lanes. Keep the centre of each
+	# road free of fake cover. All large walls and wrecks are damageable.
+	for section in [[-603,-484,-619,-388],[-552,-594,-439,-594],[-457,-559,-388,-559],
+			[-479,-456,-414,-473],[-647,-458,-808,-474],[-555,-374,-587,-360],
+			[-405,-321,-361,-342],[-365,-259,-365,-294],[-318,-302,-269,-299],
+			[-308,-211,-261,-218],[-266,-165,-274,-118],[-218,-252,-150,-258],
+			[-176,-148,-100,-155],[-251,-49,-255,32],[-125,13,-137,46],
+			[-115,67,-75,76],[53,218,121,198],[30,269,117,286]]:
+		var p:=Vector2(section[0],section[1])
+		var q:=Vector2(section[2],section[3])
+		var side:=p.direction_to(q).orthogonal()
+		var axis:=Basis(Vector3.UP,-(q-p).angle())
+		var n:=maxi(6,ceili(p.distance_to(q)/3.8))
+		for k in n:
+			if k%5==2:continue
+			var u:=p.lerp(q,k/float(n))+side*rng.randf_range(-2.2,2.2)
+			if East.blocked("berlin",u):continue
+			var h:=rng.randf_range(0.12,0.39)
+			var bank:=_ground(u,-.06)
+			var span:=rng.randf_range(1.2,3.85)
+			var pose:=axis*Basis(Vector3.UP,rng.randf_range(-.52,.52))
+			var tone:=BRICK.lerp(ASH,rng.randf_range(.37,.91)).darkened(.26)
+			_chip(bank,pose.x*span*.53,pose.z*(.54+h),h*1.2,tone)
+			for j in 8:
+				var delta:=pose*Vector3(rng.randf_range(-.7,.7)*span,0,rng.randf_range(-1.,1.))
+				var tilt:=Basis.from_euler(Vector3(.45*sin(j),j*1.64,.39*cos(j)))
+				var width:=rng.randf_range(.2,.64)
+				_box(bank+delta+up*.11,Vector3(width,.21,width*.61),tone.lightened(rng.randf_range(.0,.21)),tilt)
+			if k%4==1:_splinters(_ground(u),rng.randf_range(0.47,0.93))
+	_flush("Crumbled street edges",false,520)
+	_court_debris()
+	# Shattered trunks and old paths west of the open square. The Tiergarten
+	# was a park scarred by artillery, never an extension of the tenement grid.
+	for j in 5:
+		var center:=Vector2(-772+float(j%3)*281,150+float(j/3)*246)
+		for i in 95:
+			var p:=center+Vector2(rng.randf_range(-187,147),rng.randf_range(-101,121))
+			if absf(p.y-245+p.x*0.064)<21 or p.x> -110:continue
+			var h:=rng.randf_range(0.65,2.7)
+			var stem:=_ground(p)
+			_beam(stem,stem+up*h,0.42,BURNT)
+			var arm:=Vector3.RIGHT.rotated(up,rng.randf()*TAU)
+			if i%4==0:_beam(stem+up*h*0.53,stem+up*(h+0.63)+arm,0.21,ASH)
+			if i%2==0:
+				var trunk:=stem+arm*rng.randf_range(4.1,8.6)
+				_beam(stem+up*0.26,trunk+up*0.23,0.49,BURNT)
+				_beam(trunk-arm*1.5,trunk+arm.rotated(up,1.3)*2+up*0.68,0.18,BURNT)
+	_flush("Splintered wood",false,1170)
+	for i in 4:
+		# Low detail blackened tree line outside the play area.
+		for j in 86:
+			var v:=Vector2(-1560+i*350+rng.randf_range(-84,282),rng.randf_range(504,697))
+			if v.x> -178:continue
+			_tree(_ground(v),rng.randf_range(4.0,14.8))
+		_flush("Old park "+str(i),false,1680)
+
+func _chip(p:Vector3,x:Vector3,z:Vector3,h:float,c:Color):
+	# Bottom vertices penetrate the actual ground. No horizontal decals or
+	# coincident overlays remain at shallow angles through the gunsight.
+	var peak:=p+up*h+x*0.12+z*0.37
+	_face(p+x-z,p-x-z,peak,peak,c.darkened(.14))
+	_face(p+x+z,p+x-z,peak,peak,c)
+	_face(p-x+z,p+x+z,peak,peak,c.lightened(.04))
+	_face(p-x-z,p-x+z,peak,peak,c)
+
+func _court_debris():
+	# Use the same frontage positions as the destructible scene. Bucket
+	# nearby courts into small batches, so a gunner sees only local debris.
+	var buckets:={}
+	for site in East.fortifications("berlin"):
+		if site[0] not in ["factory","ruin","archway","masonry","tenement"]:continue
+		var cell:=Vector2i(floori(site[1].x/384),floori(site[1].y/384))
+		if not buckets.has(cell):buckets[cell]=[]
+		buckets[cell].append(site)
+	for cell in buckets:
+		for site in buckets[cell]:
+			var axis:=Vector2.RIGHT.rotated(-site[2])
+			var side:=axis.orthogonal()
+			var half:Vector2=Berlin.SIZES[site[0]]*0.5
+			var destroyed:bool=site[0] in ["ruin","factory"]
+			for k:int in [-1,1]:
+				if not destroyed and rng.randf()>0.42:continue
+				var a:Vector2=site[1]+side*(half.y+rng.randf_range(0.9,1.8))*k
+				a+=axis*half.x*rng.randf_range(-0.61,0.61)
+				if site[0]=="archway":a+=axis*(4.2 if k>0 else -4.2)
+				if East.physical_barrier("berlin",a):continue
+				var span:float=2.55 if destroyed else 1.6
+				var dim:float=0.83 if destroyed else 0.48
+				var bank:=_ground(a,-0.06)
+				var x:=Vector3(axis.x,0,axis.y)
+				var z:=Vector3(side.x,0,side.y)
+				_chip(bank,x*span,-z*dim,dim*.69,ASH.darkened(.46))
+				for j in (8 if destroyed else 4):
+					var p:=a+side*rng.randf_range(-1.28,1.27)+axis*rng.randf_range(-span,span)
+					var dir:=x.rotated(up,rng.randf_range(-1.1,1.1))
+					var size:=rng.randf_range(.13,dim)
+					var tint:=BRICK.lerp(ASH,rng.randf_range(0.01,.99)).darkened(rng.randf_range(.28,.65))
+					_chip(_ground(p,-0.06),dir*size,dir.cross(up)*size*.52,size*.85+.08,tint)
+				if site[0]=="factory" and k==1:
+					_beam(bank+x*1.1+up*.49,bank-x*1.91+up*.14,.21,BURNT)
+		_flush("Brick spalls "+str(cell.x)+" "+str(cell.y),false,620)
+
+# Coarse tree silhouettes persist in the overview. Keep the surviving
+# foliage muted and discontinuous, with broken canopies in the inner park.
+func _snag(p:Vector2,height:float,shadow:float):
+	var o:=_ground(p,-0.18)
+	var d:=Vector3(0.1,height,0.02)
+	var v:=Vector3.RIGHT.rotated(up,rng.randf()*TAU)
+	var u:=v.cross(up)
+	var a:=o+d*.61
+	var c:=BURNT.darkened(rng.randf_range(.15,.56))
+	var r:=clampf(height*.031,.24,.52)
+	_face(o-v*r,o+v*r,o+d+v*r*.37,o+d-v*r*.37,c)
+	_face(o+u*r,o-u*r,o+d-u*r*.37,o+d+u*r*.37,c)
+	_face(o+v*r,o-v*r,o+d-v*r*.37,o+d+v*r*.37,c)
+	_face(o-u*r,o+u*r,o+d+u*r*.37,o+d-u*r*.37,c)
+	for i in 3:
+		var axis:=v.rotated(up,i*2.11)
+		var bend:=a+axis*height*.22+up*height*.17
+		var span:=axis.cross(up)*r*.61
+		_face(a-span,a+span,bend,bend,c)
+		_face(a+span,a-span,bend,bend,c)
+		if shadow<0.08:continue
+		var w:=height*shadow*rng.randf_range(.11,.23)
+		var leaf:=Color("302c20").lerp(Color("514d33"),rng.randf_range(.0,.93))
+		var top:=bend+up*w*1.52
+		var left:=bend-axis*w
+		var right:=bend+axis*w
+		var z:=axis.cross(up)*w
+		_face(right,left+z,top,top,leaf.darkened(.18))
+		_face(left+z,left-z,top,top,leaf)
+		_face(left-z,right,top,top,leaf.darkened(.42))
+		_face(left-z,left+z,right,right,leaf.darkened(.5))
+	# Dark patches of burned scrub at the tree line break up the bare ground.
+	if height>7 and rng.randf()<.57:
+		_chip(o,v*height*.41,u*height*.28,.81+height*.042,Color("383123"))
+
+func _tiergarten():
+	# The actual strip between west avenue and the government buildings.
+	# Do not plant the Königsplatz, the cleared station approach or the river.
+	for side:int in [-1,1]:
+		for j in 58:
+			var x:float=-1240+j*21.6
+			var z:float=249-x*.065+side*21.6
+			if rng.randf()<0.21:continue
+			var p:=Vector2(x,z+rng.randf_range(-2.8,2.8))
+			if x> -317 and x< -185:continue
+			var h:=rng.randf_range(2.5,15.0)
+			_snag(p,h,.72 if h>10.5 else 0.)
+			if j%3==1:_beam(_ground(p),_ground(p+Vector2(7,4),.52),.43,BURNT)
+	_flush("Charlottenburger Chaussee",false,2580)
+	for i in 6:
+		var x:float=-1370+213*i
+		for k in 16:
+			var p:=Vector2(x+rng.randf_range(-116,106),rng.randf_range(61,674))
+			if p.x< -954 and p.y<185:continue
+			if absf(p.y-249+p.x*.065)<37:continue
+			if p.x> -470 and p.y<136:continue
+			var width:=rng.randf_range(21,65)
+			var along:=Vector2.RIGHT.rotated(rng.randf_range(-.71,.71))
+			var depth:=along.orthogonal()
+			for j in 19:
+				var at:=p+along*rng.randf_range(-width,width)+depth*rng.randf_range(-24,24)
+				if absf(at.y-249+at.x*.065)<18:continue
+				if at.x> -346 and at.y<134:continue
+				var tall:=rng.randf_range(3.8,16.8)
+				var leaves:=rng.randf_range(.34,.92) if tall>9.0 else 0.0
+				_snag(at,tall,leaves)
+			# A low crescent of churned soil. Actual traverses with cover
+			# and collision are the separately damageable trench features.
+			for j in 6:
+				var at:=p+along*width*((j-2.5)/3.0)+depth*absf(j-2.5)*3.8
+				var yaw:=Vector3(along.x,0,along.y)
+				_chip(_ground(at,-.17),yaw*width*.27,yaw.cross(up)*4.31,rng.randf_range(.57,1.36),Color("51412e"))
+		_flush("Tiergarten reserve "+str(i),false,2670)
+	# Fragments of former lawns and small copses east of the large enclosure.
+	for j in 110:
+		var p:=Vector2(rng.randf_range(-177,32),rng.randf_range(288,508))
+		if absf(p.x+p.y*0.54)<19:continue
+		_snag(p,rng.randf_range(4,14),rng.randf_range(0,.66))
+	_flush("Torn canopy",false,2410)
+
+func _station_forecourt():
+	# Short fan of goods tracks and the embedded track of a damaged tramway.
+	for line in [[-880,-319,-747,-362],[-805,-291,-708,-327],[-637,-413,-627,-483],
+			[-538,-552,-570,-514],[-570,-514,-593,-478],[-593,-478,-579,-441],
+			[-537,-551,-429,-560],[-429,-560,-347,-565]]:
+		var p:=Vector2(line[0],line[1])
+		var q:=Vector2(line[2],line[3])
+		var side:=p.direction_to(q).orthogonal()
+		for s:float in [-.725,.725]:
+			_beam(_ground(p+side*s,.037),_ground(q+side*s,.037),.14,Color("302c2a"),.14)
+	# Broken rails and cable standards. Wire pieces sag above road clearance.
+	var run:=[Vector2(-411,-550),Vector2(-458,-548),Vector2(-498,-545),Vector2(-535,-539),
+		Vector2(-559,-513),Vector2(-576,-486),Vector2(-570,-449)]
+	for i in run.size():
+		var q:Vector2=run[i]
+		var p:=_ground(q)
+		var top:=p+up*(6.3 if i!=4 else 4.1)
+		_beam(p,top,.17,ZINC)
+		_beam(p,p+up*1.5,.32,BURNT)
+		_beam(top-Vector3(1.87,.19,.84),top+Vector3(1.87,.0,.84),.18,ZINC)
+		if i==0 or i==4 or i==5:continue
+		var previous:=_ground(run[i-1],6.3)
+		var middle:=top.lerp(previous,.54)-up*.76
+		_beam(top,middle,.055,DARK)
+		_beam(middle,previous,.055,DARK)
+	_flush("Station street furniture",false,725)

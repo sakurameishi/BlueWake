@@ -12,7 +12,7 @@ const INFO:={
 	20:["出击","SORTIE"],21:["训练","TRAINING"],22:["设置","SETTINGS"],
 	23:["海空作战","NAVAL OPERATIONS"],24:["岛屿战役","ISLAND CAMPAIGN"],32:["东线陆战","EASTERN FRONT   /   APR 1945"],
 	31:["沙盒编辑器","SANDBOX"],6:["退出游戏","EXIT"],11:["联机对战","4 × 4"],8:["操纵设置",""],
-	25:["声音",""],26:["画质",""],27:["返回",""],29:["确认退出",""]
+	33:["性能测试",""],25:["声音",""],26:["画质",""],27:["返回",""],29:["确认退出",""]
 }
 const CODES:={0:"strike",1:"defend",2:"escort",3:"recon",4:"fleet",5:"training",9:"iwo",10:"okinawa",13:"seelow",14:"berlin",12:"school"}
 const TYPES:={0:"对舰攻击",1:"舰队防空",2:"编队护航",3:"武装侦察",4:"舰队掩护",5:"进场挂索",9:"1945.02",10:"1945.04",13:"04.16 – 19",14:"04.28 – 05.02",12:"高空机动"}
@@ -267,7 +267,8 @@ func _list():
 		var right:String=TYPES.get(id,"")
 		if page==20:right={23:"5 项任务",24:"2 场战役",32:"苏军 / 德军",11:"4 对 4",31:"单人 / 联机"}[id]
 		if id==25:right="关闭" if g.sound.muted else "开启"
-		if id==26:right="轻量" if g.low_spec else "标准"
+		if id==26:right=g.quality_name()
+		if id==33:right="柏林  /  22 秒"
 		u.txt(106,y+8,label,23,c,u.bold)
 		u.fit(323,y+7,113,right,17,secondary,u.regular,2)
 		if page!=6:_shortcut(r.end.x-48,y,id,secondary)

@@ -64,7 +64,7 @@ func page(expected:int,focus:int):
 		for other in regions:
 			check(not rect.intersects(other),"disjoint targets "+str(id))
 		regions.append(rect)
-	for id in [0,1,2,3,4,5,6,7,8,9,10,11,12,20,21,22,23,24,25,26,27,28,29,31,32,13,14]:
+	for id in [0,1,2,3,4,5,6,7,8,9,10,11,12,20,21,22,23,24,25,26,27,28,29,31,32,33,13,14]:
 		if id not in visible:
 			check(not g.ui.button_rect(id).has_area(),"no hidden target "+str(id))
 	g.ui.queue_redraw()
@@ -134,6 +134,8 @@ func run():
 	key(KEY_M)
 	check(g.sound.muted,"sound shortcut")
 	pick(26)
+	check(g.high_spec and root.msaa_3d==Viewport.MSAA_4X,"high quality")
+	key(KEY_F3)
 	check(g.low_spec and root.msaa_3d==Viewport.MSAA_DISABLED,"light quality")
 	key(KEY_F3)
 	check(not g.low_spec and root.msaa_3d==Viewport.MSAA_2X,"standard quality")

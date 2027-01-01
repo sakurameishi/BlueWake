@@ -23,6 +23,7 @@ const THICK := [0.0, 0.041, 0.059, 0.066, 0.053, 0.032, 0.004]
 
 static var _cache: Dictionary = {}
 static var _paints: Dictionary = {}
+static var _lacquer:ImageTexture
 var _v := PackedVector3Array()
 var _n := PackedVector3Array()
 var _c := PackedColorArray()
@@ -132,7 +133,22 @@ func build(kind: String, swap_sides: bool = false, aircraft_variant: int = 0) ->
 		_stores()
 		_scars()
 
-func stabilize_player_shading() -> void:
+static func _finish_map()->ImageTexture:
+	if _lacquer==null:
+		# A shallow variation in gloss above the painted metal. Project
+		# in part space so the texture follows the hinged controls.
+		var noise:=FastNoiseLite.new()
+		noise.seed=470
+		noise.frequency=.069
+		noise.fractal_octaves=4
+		var data:=noise.get_seamless_image(128,128).get_data()
+		for i in data.size():data[i]=144+roundi(data[i]*.42)
+		var coat:=Image.create_from_data(128,128,false,Image.FORMAT_L8,data)
+		coat.generate_mipmaps()
+		_lacquer=ImageTexture.create_from_image(coat)
+	return _lacquer
+
+func stabilize_player_shading(high:=false) -> void:
 	# The chase camera can resolve several screen pixels per shadow texel.
 	# Keep the moving shadow grid off the local model without changing the
 	# shared wingman meshes, their materials or the silhouette cast on deck.
@@ -143,6 +159,17 @@ func stabilize_player_shading() -> void:
 		if not overrides.has(paint):
 			var local_paint:StandardMaterial3D = paint.duplicate()
 			local_paint.disable_receive_shadows = true
+			if high and paint.transparency==BaseMaterial3D.TRANSPARENCY_DISABLED:
+				local_paint.roughness_texture=_finish_map()
+				local_paint.roughness=.53
+				local_paint.metallic=.17
+				local_paint.uv1_triplanar=true
+				local_paint.uv1_scale=Vector3.ONE*.62
+				local_paint.uv1_triplanar_sharpness=2.2
+				local_paint.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			elif high:
+				local_paint.roughness=.24
+				local_paint.metallic=.05
 			overrides[paint] = local_paint
 		part.material_override = overrides[paint]
 

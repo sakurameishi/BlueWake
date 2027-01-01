@@ -216,7 +216,7 @@ func goal()->Vector3:
 		var cost:float=u.pos.distance_to(at)
 		if cost>FRONT:continue
 		if u.kind=="tank" and u.turret>0:cost-=193
-		elif u.kind=="aa" and u.turret>0:cost-=110
+		elif u.kind in ["aa","at"] and u.turret>0:cost-=110
 		if cost<best:
 			best=cost
 			choice=u.aim_point()
@@ -518,6 +518,7 @@ func _coordinate_next():
 	_sector_cursor+=1
 
 func step(d:float):
+	_street_probes=0
 	forts.step(d)
 	while not forts.secondary.is_empty():
 		hit([forts.secondary.pop_back()],"fuel",1)
@@ -598,6 +599,9 @@ func _step_group(group:Array,cycle:int,delta:float):
 				continue
 		if u.kind=="aa":
 			_anti_air(u,dt)
+		elif u.kind=="at":
+			if slot%9==0:_scan(u)
+			_fire(u,dt)
 		else:
 			if slot%9==0:_scan(u)
 			_drive(u,dt)

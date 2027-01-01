@@ -13,6 +13,9 @@ var _last_frame:=0
 var _load:=0.0
 var _recovery:=0.0
 var economy:=false
+var _level:=1
+var _menu:=false
+var _scene_id:=""
 
 # Use wall time: physics can run several times for each displayed frame.
 # Hysteresis keeps the graphics settings stable across isolated long frames.
@@ -45,12 +48,40 @@ func _budget(enable:bool):
 	economy=enable
 	_load=0
 	_recovery=0
-	# The deck/wing near cascade stays at 40.7 m in both modes.
-	var reach:=155.0 if enable else 370.0
+	_apply_budget()
+
+func quality(level:int,menu:bool):
+	_level=level
+	_menu=menu
+	economy=level==0
+	var high:=level==2
+	_sun.shadow_enabled=level>0
+	if not menu:
+		_sun.light_energy=(0.93 if _scene_id in ["berlin","seelow"] else 1.14) if high else 1.18
+		_sun.light_color=Color("fff4e5" if high else "fff0da")
+		_sun.shadow_bias=0.035 if high else 0.045
+		_sun.shadow_normal_bias=1.15 if high else 1.45
+	weather.ambient_light_energy=0.45 if high else 0.48
+	weather.tonemap_mode=Environment.TONE_MAPPER_FILMIC if high else Environment.TONE_MAPPER_LINEAR
+	weather.tonemap_white=2.15 if high else 1.0
+	weather.tonemap_exposure=.94 if high else 1.0
+	weather.sky.sky_material.set_shader_parameter("high_detail",high)
+	_atmosphere()
+	_apply_budget()
+
+func _apply_budget():
+	var high:=_level==2 and not economy
+	# Retain the close deck/wing cascade at 40.7 m, even when the far
+	# cascades fall back. Never resize the atlas on a frame-time spike.
+	var reach:=94.0 if _menu else (155.0 if economy else (720.0 if high else 370.0))
+	_sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if high else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	_sun.directional_shadow_max_distance=reach
-	_sun.directional_shadow_split_1=40.7/reach
-	sea_material.set_shader_parameter("economy",enable)
-	get_viewport().mesh_lod_threshold=2.35 if enable else 1.0
+	_sun.directional_shadow_split_1=0.11 if _menu else 40.7/reach
+	_sun.directional_shadow_split_2=0.29 if _menu else 0.195
+	_sun.directional_shadow_split_3=0.58 if _menu else 0.46
+	sea_material.set_shader_parameter("economy",economy)
+	RenderingServer.global_shader_parameter_set("bw_high_detail",high)
+	get_viewport().mesh_lod_threshold=2.35 if economy else (0.62 if high else 1.0)
 
 func _map(path: String) -> ImageTexture:
 	# These are deliberately delivered as ordinary PNGs so the playable
@@ -119,13 +150,39 @@ func build() -> void:
 	_islands()
 
 func landscape(id:String):
+	_scene_id=id
 	var east:=id in ["seelow","berlin"]
 	ocean.visible=not east
 	get_node("Outlying islands").visible=not east
+	_atmosphere()
+
+func _atmosphere():
+	var id:=_scene_id
+	var east:=id in ["seelow","berlin"]
+	weather.fog_mode=Environment.FOG_MODE_EXPONENTIAL
+	weather.fog_sun_scatter=0.05
+	weather.sky.sky_material.set_shader_parameter("inland",east and _level==2)
 	weather.fog_density=(0.00115 if id=="berlin" else 0.00060) if east else 0.000056
 	weather.fog_light_color=Color("bcb8aa" if east else "bed0da")
 	weather.fog_sky_affect=0.35 if east else 0.0
 	weather.ambient_light_color=Color("d7d4cf" if east else "b0c9e0")
+	if _level==2:
+		weather.ambient_light_color=Color("bac9dc" if east else "b3d1ee")
+		if east:
+			# Exponential fog bleached the city at tactical flight height
+			# but still exposed the edge of the finite terrain. Match the
+			# final depth band to the sky before the last ground tiles.
+			weather.fog_mode=Environment.FOG_MODE_DEPTH
+			weather.fog_depth_begin=36.
+			weather.fog_depth_end=3100. if id=="berlin" else 3650.
+			weather.fog_depth_curve=.76
+			weather.fog_density=1.
+			weather.fog_sky_affect=.14
+			weather.fog_sun_scatter=0.
+			weather.fog_light_color=Color("99a5b0" if id=="berlin" else "a2afba")
+			weather.sky.sky_material.set_shader_parameter("horizon",weather.fog_light_color)
+		else:
+			weather.fog_density*=.84
 
 func tick(t: float, camera_pos: Vector3) -> void:
 	if not ocean.visible:return

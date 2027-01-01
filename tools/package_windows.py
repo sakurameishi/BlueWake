@@ -48,7 +48,7 @@ def main():
     cli.add_argument("--godot", type=Path, required=True,
                      help="Path to the Windows x64 Godot editor binary, not the console shim")
     cli.add_argument("--output", type=Path, default=PROJECT / "dist")
-    cli.add_argument("--version", default="0.23.0-test.1")
+    cli.add_argument("--version", default="0.24.0-test.1")
     cli.add_argument("--jobs", type=int, default=1, choices=range(1, 5),
                      help="Concurrent headless test processes (default 1)")
     options = cli.parse_args()
@@ -103,7 +103,9 @@ def main():
         if "res://main.tscn" not in report:
             raise RuntimeError("Packaged game did not load its main scene")
         print("Boot OK", flush=True)
-        suites = [("east_campaign", "EAST CAMPAIGN "), ("east_models", "EAST MODELS "),
+        suites = [("berlin_layout", "BERLIN LAYOUT "), ("berlin_guns", "BERLIN GUNS "),
+                  ("berlin_collapse", "BERLIN COLLAPSE "), ("quality", "QUALITY "),
+                  ("field_benchmark", "FIELD BENCHMARK "), ("east_campaign", "EAST CAMPAIGN "), ("east_models", "EAST MODELS "),
                   ("east_armor", "EAST ARMOR "), ("east_front", "EAST FRONT "),
                   ("east_flight", "EAST FLIGHT "), ("east_air_ai", "EAST AIR AI "),
                   ("tank_guns", "TANK GUNS "), ("mounted_fire", "MOUNTED FIRE "),

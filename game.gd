@@ -84,12 +84,15 @@ var _chase_level := Basis.IDENTITY
 var _level_return := false
 var online
 var sim_only := false
+var benchmark
 var frames := 0
 var t := 0.0
 var menu_time := 0.0
 var seconds := 0.0
 var smoke_t := 0.0
 var low_spec := false
+var high_spec := false
+const DISPLAY_FILE := "user://display.cfg"
 var rear := false
 var show_info := true
 var keys
@@ -99,6 +102,42 @@ var headless := DisplayServer.get_name()=="headless"
 var cable_mesh:MeshInstance3D
 var cable_geo:ImmediateMesh
 var cable_mat:StandardMaterial3D
+
+func quality_level()->int:
+	return 0 if low_spec else (2 if high_spec else 1)
+
+func quality_name()->String:
+	return ["轻量","标准","高"][quality_level()]
+
+func _read_quality(path:=DISPLAY_FILE)->int:
+	var profile:=ConfigFile.new()
+	if profile.load(path)!=OK:return 1
+	var saved=profile.get_value("graphics","quality",1)
+	return saved if saved is int and saved>=0 and saved<=2 else 1
+
+func _save_quality(path:=DISPLAY_FILE)->Error:
+	var profile:=ConfigFile.new()
+	profile.set_value("graphics","quality",quality_level())
+	return profile.save(path)
+
+func set_quality(level:int,save:=true):
+	low_spec=level<=0
+	high_spec=level>=2
+	var viewport:=get_viewport()
+	viewport.msaa_3d=Viewport.MSAA_DISABLED if low_spec else (Viewport.MSAA_4X if high_spec else Viewport.MSAA_2X)
+	viewport.anisotropic_filtering_level=Viewport.ANISOTROPY_16X if high_spec else Viewport.ANISOTROPY_4X
+	RenderingServer.directional_shadow_atlas_set_size(4096 if high_spec else 2048,false)
+	sky.reset_budget()
+	_apply_quality()
+	if is_instance_valid(aircraft):aircraft.stabilize_player_shading(high_spec)
+	if save and not headless and _save_quality()!=OK:
+		push_warning("无法保存画质设置，本次切换仍有效。")
+
+func _apply_quality():
+	sky.quality(quality_level(),mode=="hangar" and not headless)
+	if fx!=null:
+		fx.economy=sky.economy
+		fx.quality(high_spec)
 
 func _ready():
 	approach=preload("res://approach.gd").new(self)
@@ -110,6 +149,7 @@ func _ready():
 	pilot=Pilot.new(self)
 	bay=preload("res://vehicle_bay.gd").new(self)
 	hangar=preload("res://hangar.gd").new(self)
+	benchmark=preload("res://field_benchmark.gd").new(self)
 	editor=preload("res://sandbox_editor.gd").new(self)
 	school=preload("res://acro_school.gd").new(self)
 	pointer=preload("res://pointer_roll.gd").new(self)
@@ -132,6 +172,7 @@ func _ready():
 	sound=Sound.new()
 	add_child(sound)
 	restart(false,true)
+	if not headless:set_quality(_read_quality(),false)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	ui=Dashboard.new()
@@ -211,7 +252,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	pilot.close_aim()
 	pointer.reset()
 	drive.reset(not keys.classic and not drill and not menu)
-	if not menu:hints.begin(drill)
+	if not menu and not benchmark.active:hints.begin(drill)
 	school.active=false
 	school.demo.playing=false
 	_level_return=false
@@ -263,6 +304,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	view=0
 	rear=false
 	sky.landscape(ops.id)
+	_apply_quality()
 	if ops.id in Ops.EAST:
 		home=null
 		flagship=null
@@ -323,7 +365,7 @@ func restart(drill:bool,menu:=false,sortie:="strike"):
 	if not drill and not menu and (online==null or not online.active):
 		prime_aircraft(not japanese)
 		for design in range(1,Flight.VARIANTS.size()):prime_aircraft(japanese,design)
-	aircraft.stabilize_player_shading()
+	aircraft.stabilize_player_shading(high_spec)
 	if menu:hangar.display.deck()
 	cable_mesh=MeshInstance3D.new()
 	cable_geo=ImmediateMesh.new()
@@ -354,7 +396,7 @@ func eastern_flight(design:int):
 	loadout=0
 	apply_loadout()
 	aircraft=replace_model(null,japanese,design)
-	aircraft.stabilize_player_shading()
+	aircraft.stabilize_player_shading(high_spec)
 	sync_model()
 	look(0)
 	ops.radio(field.label+"  /  "+EastBase.NAMES[int(japanese)][design]+" 待命，航程已压缩。")
@@ -465,7 +507,7 @@ func set_airframe(type:int):
 	if f.variant==type and aircraft.variant==type:return
 	f.variant=type
 	aircraft=replace_model(aircraft,japanese,type)
-	aircraft.stabilize_player_shading()
+	aircraft.stabilize_player_shading(high_spec)
 
 func change_airframe(type:=-1):
 	if practice or armor!=null or school.active:return
@@ -517,6 +559,10 @@ func pick(delta:=1):
 	navigate=false
 
 func _notification(what):
+	if mode=="benchmark" and what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_IN]:
+		benchmark.focused=what==NOTIFICATION_APPLICATION_FOCUS_IN
+		benchmark.previous=0
+		return
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and mode=="flying" and not headless:
 		approach.clear_confirmation()
 		if online!=null and online.active:
@@ -756,6 +802,9 @@ func choose(i:int):
 
 func _input(ev):
 	if headless and sim_only:return
+	if mode=="benchmark":
+		benchmark.input(ev)
+		return
 	if mode=="bay":
 		bay.event(ev)
 		return
@@ -859,6 +908,9 @@ func wave_off():
 
 func _physics_process(d:float):
 	if sim_only: return
+	if mode=="benchmark":
+		benchmark.tick(d)
+		return
 	if online!=null and (mode=="connect" or online.active): online.poll()
 	if online!=null and online.active and (mode=="bay" or armor!=null):
 		online.tick(d,0,0,0,0,false,false,false,false)
@@ -1039,6 +1091,10 @@ func _sync_wires():
 
 func _process(d:float):
 	if sim_only: return
+	if mode=="benchmark":
+		benchmark.step(Time.get_ticks_usec())
+		ui.queue_redraw()
+		return
 	if mode=="bay":bay.update(d)
 	if mode=="hangar": menu_time+=d
 	if mode in ["flying","hangar","crash"]:

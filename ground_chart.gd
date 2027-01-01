@@ -50,7 +50,7 @@ func _observe():
 		if not u.friendly:
 			if at.distance_squared_to(u.pos)<reach*reach:_confirm(at,u)
 			continue
-		if u==l.driver or u.kind not in ["rifle","tank"]:continue
+		if u==l.driver or u.kind not in ["rifle","tank","at"]:continue
 		if u.target!=null and not u.target.dead:_confirm(u.aim_point(),u.target)
 		# A soldier may have sighted an armoured threat that he cannot
 		# engage. Confirm it again rather than projecting its new location.
@@ -446,6 +446,16 @@ func draw(ui):
 		elif unit.kind=="aa":
 			ui.ring(p,5.1,col,2)
 			ui.line(p.x-7,p.y,p.x+7,p.y,col)
+		elif unit.kind=="at":
+			var axis:=Vector2.UP.rotated(unit.heading)
+			var side:=axis.orthogonal()
+			ui.draw_line(p+side*5,p-side*5,col,2.1)
+			ui.draw_line(p,p+axis*10,col,2.2)
+			for flank:float in [-1.0,1.0]:
+				ui.draw_line(p,p-axis*5+side*flank*4,col,1.6)
+			if scale>OVERVIEW:
+				var phi:=axis.angle()
+				ui.draw_arc(p,13,phi-unit.spec.arc,phi+unit.spec.arc,9,col,1.5,true)
 		else:
 			ui.gem(p,5.8,col,2.4)
 			var end:=p+Vector2(sin(unit.heading),-cos(unit.heading))*10
@@ -526,5 +536,6 @@ func draw(ui):
 	if land.east:status="我方控制 %d / %d 个要点"%[land.controlled(not g.japanese),land.key_posts().size()]
 	if g.hints.visible:status+="    /    %s 选令，%s 确认"%[ui.pair("up","down"),ui.key("accept")]
 	ui.fit(924,784,464,status,15,ui.DIM)
-	ui.txt(44,741,"蓝  我方    /    红  目视敌军    /    灰  争夺中    /    菱形  车辆    /    圆点  步兵    /    琥珀色虚环  求援",15,ui.DIM)
+	var gun_key:="    /    炮形  反坦克炮" if land.code=="berlin" else ""
+	ui.fit(44,741,826,"蓝  我方    /    红  目视敌军    /    灰  争夺中    /    菱形  车辆    /    圆点  步兵"+gun_key+"    /    琥珀色虚环  求援",15,ui.DIM)
 	if not g.ops.messages.is_empty(): ui.fit(44,784,826,g.ops.messages[-1],17,ui.IVORY,ui.bold)

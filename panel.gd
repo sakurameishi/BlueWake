@@ -110,6 +110,7 @@ func _draw():
 		return
 	hovered=g.pilot.cursor if g.pilot.menu_active else button_at(get_local_mouse_position())
 	match g.mode:
+		"benchmark": g.benchmark.draw(self)
 		"bay": g.bay.draw(self)
 		"sandbox": g.editor.draw(self)
 		"hangar": g.hangar.display.draw(self)
@@ -186,7 +187,7 @@ func manual():
 	line(553,120,553,688,GRID)
 	txt(610,146,"操纵与火控",23,IVORY,bold)
 	settings_link()
-	fit(1283,146,269,key("quality")+"   画质 · "+("轻量" if g.low_spec else "标准"),15,DIM,regular,2)
+	fit(1283,146,269,key("quality")+"   画质 · "+g.quality_name(),15,DIM,regular,2)
 	var keys:=[
 		[pair("pitch_up","pitch_down"),"拉杆 / 推杆",pair("roll_left","roll_right"),"向左 / 向右滚转"],
 		[pair("yaw_left","yaw_right"),"左右方向舵",pair("throttle_up","throttle_down"),"增减油门"],

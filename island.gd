@@ -4,6 +4,7 @@ extends Node3D
 const Base=preload("res://east_base.gd")
 const East=preload("res://east_layout.gd")
 var eastern:=""
+var monuments
 const TERRAIN=preload("res://island.gdshader")
 const SurveyGrid=preload("res://sandbox_terrain.gd")
 const Field=SurveyGrid.Field
@@ -177,6 +178,8 @@ func _horizon():
 	add_child(mesh)
 
 func blocked(p:Vector3)->bool:
+	if monuments!=null:
+		return East.physical_barrier(eastern,Vector2(p.x-position.x,p.z-position.z)) or monuments.blocked(p)
 	return not eastern.is_empty() and East.blocked(eastern,Vector2(p.x-position.x,p.z-position.z))
 
 func _near_strip(point:Vector2,margin:float)->bool:
@@ -552,6 +555,9 @@ func crater(p:Vector3,radius:float,depth:float):
 	for id in split:_reindex(_tiles[id])
 	for batch in changed:_resurface(batch[0],batch[1],batch[2],batch[3],batch[4])
 	_thin(centre,reach+2.6)
+	if monuments!=null:
+		monuments.excavate(p,reach)
+		get_node("Spreebogen").excavate(centre,r)
 
 # Engineers re-grade only the runway and a feathered shoulder. Leave all
 # impact scars on the neighbouring apron and other objectives intact.

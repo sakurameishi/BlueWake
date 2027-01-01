@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert, ambient_light_disabled, specular_disabled, fog_disabled;
+global uniform bool bw_high_detail;
 
 uniform sampler2D cloud_map : source_color, filter_linear_mipmap, repeat_enable;
 // RG is the wave gradient, B is the signed height remapped to [0, 1],
@@ -51,6 +52,16 @@ void fragment() {
 	vec2 slope = (ground_swell.rg - 0.5) * 0.30 + (main_wind.rg - 0.5) * 0.56;
 	slope += (chop.gr - 0.5) * 0.53 + (ripple.rg - 0.5) * 0.42;
 	slope += (long_wind.gr - 0.5) * 0.19;
+	float spray=0.0;
+	if(bw_high_detail){
+		// Optical-scale capillaries disappear into the mip chain before
+		// they can alias at low grazing angles or during a fast roll.
+		vec2 capillary=vec2(p.x*.82+p.y*.42,p.y*.82-p.x*.42);
+		vec4 cap=texture(swell,capillary/1.42+elapsed*vec2(.074,-.083));
+		float detail=1.0-smoothstep(.018,.21,max(length(dx),length(dy)));
+		slope+=(cap.rg-.5)*.26*detail;
+		spray=(cap.a-.5)*detail;
+	}
 	vec3 n = normalize(vec3(slope.x, 1.0, slope.y));
 	float facing = clamp(dot(eye, n), 0.0, 1.0);
 	float fresnel = 0.056 + 0.80 * pow(1.0 - facing, 4.35);
@@ -69,14 +80,24 @@ void fragment() {
 	// Whitecaps ride only the steepest overlapping crests.
 	float peak = main_wind.b + 0.43 * (chop.b - 0.35) + 0.21 * (ripple.a - 0.5);
 	float foam = smoothstep(0.812, 1.035, peak) * (0.32 + 0.65 * chop.a);
+	if(bw_high_detail){
+		float broken=smoothstep(.74,1.04,peak+spray*.29);
+		foam=max(foam,broken*(.36+.50*ripple.a));
+		float backlight=pow(max(0.,dot(-eye,toward_sun)),3.);
+		water+=vec3(.018,.13,.102)*backlight*smoothstep(.38,.73,ridges);
+	}
 	water = mix(water, vec3(0.80, 0.89, 0.91), foam);
 	float alignment = clamp(dot(reflected, toward_sun), 0.0, 1.0);
 	float sun_path = pow(alignment, 68.0) * 0.23 + pow(alignment, 640.0) * 1.52;
+	if(bw_high_detail){
+		float fade=1.-smoothstep(170.,820.,dist);
+		sun_path+=pow(alignment,1340.)*.43*fade*(1.-foam);
+	}
 	water += vec3(1.0, 0.875, 0.645) * sun_path;
 
 	// Give close passes a crisp dark-blue surface and blend distant water
 	// into the same layer of salt haze as the ship silhouettes.
-	float fog = 1.0 - exp(-dist * 0.000058);
+	float fog = 1.0 - exp(-dist * (bw_high_detail ? 0.000048 : 0.000058));
 	fog = mix(fog, 1.0, smoothstep(17500.0, 30500.0, dist));
 	float halo = max(dot(-eye, toward_sun), 0.0);
 	vec3 haze = vec3(0.741, 0.816, 0.851) + vec3(0.063, 0.031, 0.012) * halo * halo;

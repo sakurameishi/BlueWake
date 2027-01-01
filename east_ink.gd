@@ -1,12 +1,15 @@
 extends RefCounted
 ## Shared cartography for the command map and the driver's scrolling map.
 const East=preload("res://east_layout.gd")
+const Berlin=preload("res://berlin_layout.gd")
 const WALL:=Color("352f29")
 const RAIL:=Color("221e1b")
 const QUAY:=Color("c9b187")
 const DITCH:=Color("234e61")
-const HOUSING:={"farm":Vector2(11,8),"tenement":Vector2(16,13),"ruin":Vector2(16,13)}
-const COVER:={"bunker":Vector2(10,7),"sandbags":Vector2(6,2),"barricade":Vector2(6,1.2)}
+const HOUSING:={"farm":Vector2(11,8),"tenement":Vector2(16,13),"ruin":Vector2(16,13),
+	"factory":Vector2(22,13),"archway":Vector2(16,13)}
+const COVER:={"bunker":Vector2(10,7),"sandbags":Vector2(6,2),"barricade":Vector2(6,1.2),
+	"masonry":Vector2(8,0.55),"wreck":Vector2(5.6,2.2)}
 
 static func draw(img:Image,land,offset:Vector2,scale:float):
 	var river:=East.river(land.code)
@@ -17,6 +20,17 @@ static func draw(img:Image,land,offset:Vector2,scale:float):
 		var bridge:=offset+East.BRIDGE*scale
 		_box(img,bridge,East.BRIDGE_AXIS,Vector2(84,25)*scale,WALL)
 		_box(img,bridge,East.BRIDGE_AXIS,Vector2(84,16)*scale,QUAY)
+		for line in [Berlin.VIADUCT]+Berlin.RAIL_BEDS:
+			var width:=maxf(1.14,scale*(8 if line==Berlin.VIADUCT else 2.5))
+			for i in range(1,line.size()):
+				var a:Vector2=offset+line[i-1]*scale
+				var b:Vector2=offset+line[i]*scale
+				var d:=a.distance_to(b)
+				_box(img,(a+b)*0.5,a.direction_to(b),Vector2(d,width),RAIL)
+				if line==Berlin.VIADUCT:
+					var gap:=maxf(4.2,scale*15)
+					for j in ceili(d/gap):
+						_box(img,a+a.direction_to(b)*(j+0.25)*gap,a.direction_to(b),Vector2(1.2,width+2),RAIL)
 	else:
 		# Two dark rails and regularly spaced sleepers stay legible at
 		# overview scale. The road cutting crosses the track east of town.
@@ -58,7 +72,10 @@ static func draw(img:Image,land,offset:Vector2,scale:float):
 		elif HOUSING.has(site.kind):
 			var size:Vector2=HOUSING[site.kind]*scale
 			var color:=Color("625343") if site.kind=="ruin" else Color("433b32")
+			if site.kind=="factory":color=Color("383633")
 			_box(img,center,axis,size.max(Vector2(1,1)),color)
+			if site.kind=="archway" and scale>0.14:
+				_box(img,center,axis,Vector2(5.6*scale,size.y),QUAY)
 		elif site.kind=="trench":
 			for j in range(-2,3):
 				var p:=center+axis*(5.78*j*scale)-axis.orthogonal()*(1.05*scale*signi(j)*(absi(j)%2))
@@ -92,4 +109,3 @@ static func _polygon(img:Image,points:PackedVector2Array,color:Color):
 			var left:=maxi(0,floori(row[j-1]))
 			var right:=mini(img.get_width(),ceili(row[j]))
 			if left<right:img.fill_rect(Rect2i(left,y,right-left,1),color)
-

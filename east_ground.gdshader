@@ -1,6 +1,7 @@
 shader_type spatial;
-render_mode diffuse_lambert, specular_disabled;
-uniform sampler2D grain : filter_linear_mipmap,repeat_enable;
+render_mode diffuse_lambert, specular_schlick_ggx;
+global uniform bool bw_high_detail;
+uniform sampler2D grain : filter_linear_mipmap_anisotropic,repeat_enable;
 uniform sampler2D paths : hint_default_black, filter_linear_mipmap, repeat_disable;
 uniform bool city=false;
 uniform vec4 base0;
@@ -40,7 +41,16 @@ void fragment(){
 	vec3 surface;
 	if(city){
 		soil=mix(vec3(.22,.195,.16),vec3(.515,.451,.38),noise);
-		soil*=.9+.14*step(.65,grit);
+		soil*=.82+.14*smoothstep(.46,.76,grit);
+		// Tiergarten, interrupted by the east-west axis and fire scars.
+		float axis=p.y+.065*p.x;
+		float boundary=(grain_b-.5)*23.+(grain_a-.5)*72.;
+		float park=max(smoothstep(99.,145.,axis+boundary)*(1.-smoothstep(48.,88.,p.x-boundary)),
+			(1.-smoothstep(-494.,-446.,p.x+boundary))*smoothstep(-88.,-34.,axis+boundary));
+		float slope=smoothstep(.26,.64,grain_b*.36+grain_a*.44+grit*.20);
+		vec3 verge=mix(vec3(.155,.143,.104),vec3(.31,.337,.201),slope);
+		park*=smoothstep(15.,23.,abs(axis-249.)+grit*3.);
+		soil=mix(soil,verge*(.57+.78*grit),park*(.61+.38*slope));
 		vec2 stone=p*vec2(4.5,6.3);
 		stone.x+=mod(floor(stone.y),2.0)*.5;
 		vec2 f=abs(fract(stone)-.5);
@@ -58,10 +68,59 @@ void fragment(){
 	}
 	float wear=smoothstep(.30,.62,road+.18*(grain_b-.5));
 	vec3 ground=mix(soil,surface,wear);
+	float relief=0.;
+	float wet=0.;
+	float close=1.-smoothstep(.025,.19,aa);
+	if(bw_high_detail){
+		// Project stone courses and dirt into the same metric frame as
+		// the road mask. Filter out details smaller than a screen pixel.
+		float chips=texture(grain,(p.yx+vec2(.42,-.37))/.54).r;
+		float grit_mask=smoothstep(.50,.75,fleck*.64+chips*.36);
+		float fine=(chips-.5)*close;
+		vec2 slab=p*vec2(4.5,6.3)+vec2(.21,.13)*(fleck-.5);
+		slab.x+=mod(floor(slab.y),2.)*.5;
+		vec2 stone=abs(fract(slab)-.5);
+		float joint=smoothstep(.37,.495,max(stone.x,stone.y)+.19*fine)*close;
+		float mineral=fract(dot(fract(floor(slab)*vec2(.311,.173)),vec2(27.17,19.41)));
+		float wheel=1.-smoothstep(.022,.105+aa*.09,abs(road-.69+.06*(grit-.5)));
+		float damp=smoothstep(.51,.71,grain_b*.38+grit*.42+grain_a*.20);
+		wet=damp*wear*(.39+.55*wheel+.12*joint);
+		ground*=1.+fine*.72+grit_mask*.16-.17*wheel*wear;
+		relief=.007*fine+.012*(fleck-.5)-.019*wheel*wear;
+		if(city){
+			float broken=smoothstep(.54,.67,grit*.50+grain_b*.30+fleck*.20);
+			vec3 debris=vec3(.465,.325,.244)*(.60+.87*chips);
+			float exposed=wear*(1.-broken);
+			ground*=1.+exposed*((mineral-.5)*close*.29-joint*.18);
+			ground=mix(ground,debris,broken*(.3+.34*grit_mask));
+			relief+=exposed*(.004*(mineral-.5)*close-.011*joint)+.021*grit_mask*broken;
+		}else{
+			// Thin grassy verges and irregular clods along raised wheel ruts.
+			float verge=(1.-wear)*smoothstep(.05,.26,road)*smoothstep(.34,.70,grit);
+			ground=mix(ground,vec3(.27,.298,.15)*(.63+fleck),verge*.6);
+			relief+=(.025*grit_mask+.012*fine)*(1.-.65*wear);
+		}
+		ground*=mix(vec3(1.),vec3(.65,.70,.77),wet);
+	}
 	ground=runway(ground,base0,p,noise,aa);
 	ground=runway(ground,base1,p,noise,aa);
 	float blast=smoothstep(.01,.55,UV2.x*(.65+.9*grit));
 	vec3 spoil=vec3(.195,.142,.11)*(.43+.85*grit+.4*grain_b+.78*UV2.y);
-	ALBEDO=mix(ground,spoil,blast)*(.58+.45*fleck+.39*grit);
+	ALBEDO=mix(ground,spoil,blast)*(.61+.31*fleck+.38*grit);
 	ROUGHNESS=.94;
+	SPECULAR=0.;
+	if(bw_high_detail){
+		// Terrain tiles have no tangents. Recover the surface gradient
+		// from the view-space derivatives without displacing collisions.
+		float height=mix(relief,.027*(grit+fleck-.9),blast);
+		vec3 dx=dFdx(VERTEX);
+		vec3 dy=dFdy(VERTEX);
+		vec3 a=cross(dy,NORMAL);
+		vec3 b=cross(NORMAL,dx);
+		float det=dot(dx,a);
+		vec3 grad=(a*dFdx(height)+b*dFdy(height))*sign(det)/max(.0000001,abs(det));
+		NORMAL=normalize(NORMAL-grad/max(1.65,length(grad)*3.25));
+		ROUGHNESS=mix(.92,.63,wet*(1.-blast));
+		SPECULAR=.048+.14*wet;
+	}
 }
